@@ -1,0 +1,68 @@
+name: FinderTools
+options:
+  bundleIdPrefix: local.findertools
+  deploymentTarget:
+    macOS: "27.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: "6.0"
+    # Ad-hoc signing until there is an Apple Development identity. TCC grants
+    # (Full Disk Access) reset on every rebuild while this is "-".
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: YES
+
+packages:
+  FinderToolsCore:
+    path: Packages/FinderToolsCore
+
+targets:
+  FinderTools:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies:
+      - package: FinderToolsCore
+      - target: FinderToolsExtension
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Finder Tools
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        CFBundleURLTypes:
+          - CFBundleURLName: local.findertools.command
+            CFBundleURLSchemes: [findertools]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools
+
+  FinderToolsExtension:
+    type: app-extension
+    platform: macOS
+    sources: [Extension]
+    dependencies:
+      - package: FinderToolsCore
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: Finder Tools
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.FinderSync
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderSync
+          NSExtensionAttributes: {}
+    entitlements:
+      path: Extension/FinderToolsExtension.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools.Extension
