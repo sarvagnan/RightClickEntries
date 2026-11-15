@@ -1,0 +1,72 @@
+#!/bin/bash
+# Runs inside a fresh Tart clone only (started by scripts/vm-check.sh). Installs the app,
+# enables the extension, sets up fixtures and runs the Finder UI tests.
+set -euo pipefail
+shared='/Volumes/My Shared Files'
+[ -d "$shared/run/products" ] || { echo 'Run this only through scripts/vm-check.sh' >&2; exit 2; }
+run=/private/tmp/findertools-run
+app_id=local.findertools.FinderTools
+ext_id=$app_id.Extension
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+s() { echo admin | sudo -S -p "" "$@"; }
+
+rm -rf "$run"
+mkdir -p "$run" "$shared/run/diagnostics"
+ditto "$shared/run/products" "$run/products"
+
+finish() {
+    local diag="$shared/run/diagnostics"
+    pluginkit -mAvvv -p com.apple.FinderSync > "$diag/pluginkit.txt" 2>&1 || true
+    pgrep -lf FinderTools > "$diag/processes.txt" 2>&1 || true
+    pbpaste > "$diag/clipboard.txt" 2>&1 || true
+    log show --last 15m --info --style compact \
+        --predicate 'subsystem BEGINSWITH "local.findertools" OR process BEGINSWITH "FinderTools" OR process == "pkd"' \
+        > "$diag/log.txt" 2>&1 || true
+    cp -f ~/Library/Logs/DiagnosticReports/*FinderTools* "$diag/" 2>/dev/null || true
+    [ ! -d "$run/Tests.xcresult" ] || ditto "$run/Tests.xcresult" "$shared/run/Tests.xcresult"
+}
+trap finish EXIT
+
+# Install the app the same way scripts/install.sh does on a real Mac.
+s rm -rf /Applications/FinderTools.app
+s ditto "$run/products/Debug/FinderTools.app" /Applications/FinderTools.app
+"$lsregister" -f /Applications/FinderTools.app
+# Right after boot the plug-in daemon can drop registrations, so retry until it's enabled.
+enabled=""
+for ((i = 0; i < 30; i++)); do
+    pluginkit -a /Applications/FinderTools.app/Contents/PlugIns/FinderToolsExtension.appex || true
+    pluginkit -e use -i "$ext_id" || true
+    if pluginkit -m -i "$ext_id" | grep -q '^+'; then enabled=1; break; fi
+    sleep 2
+done
+[ -n "$enabled" ] || { echo 'The extension never registered with pluginkit' >&2; exit 1; }
+echo "Extension registered and enabled after $((i + 1)) attempt(s)"
+
+# Fixtures: a local folder and a mounted volume standing in for an external drive.
+fixtures=/Users/Shared/FinderToolsFixtures
+rm -rf "$fixtures"
+mkdir -p "$fixtures/Folder"
+echo a > "$fixtures/alpha.txt"
+echo b > "$fixtures/café with space.txt"
+hdiutil create -quiet -size 20m -fs APFS -volname FTExternal "$run/external.dmg"
+hdiutil attach -quiet "$run/external.dmg"
+echo e > /Volumes/FTExternal/external.txt
+
+# Restart Finder so it loads the extension and sees the new volume; the host stays quit.
+osascript -e "tell application id \"$app_id\" to quit" 2>/dev/null || true
+killall Finder || true
+for ((i = 0; i < 30; i++)); do
+    if pgrep -f FinderToolsExtension.appex >/dev/null; then break; fi
+    sleep 1
+done
+pgrep -f FinderToolsExtension.appex >/dev/null || { echo 'Finder did not load the extension' >&2; exit 1; }
+# Login banners and Finder's first launch can cover the window.
+sleep 20
+
+cd "$run/products"
+xctestruns=(*.xctestrun)
+[ "${#xctestruns[@]}" -eq 1 ] || { echo 'Expected one xctestrun' >&2; exit 1; }
+xcodebuild test-without-building -xctestrun "${xctestruns[0]}" \
+    -destination 'platform=macOS' -parallel-testing-enabled NO \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+    -resultBundlePath "$run/Tests.xcresult"

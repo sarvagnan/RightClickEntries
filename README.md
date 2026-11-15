@@ -24,9 +24,34 @@ pluginkit -mAvvv -p com.apple.FinderSync | grep -A1 findertools
 
 ## Tests
 
+Core logic, on this Mac:
+
 ```sh
 cd Packages/FinderToolsCore && swift test
 ```
+
+The Finder checks right-click files in a real Finder and read the clipboard, so they run in a throwaway macOS VM with [Tart](https://tart.run) and never touch this Mac's Finder or screen. One-time setup (the base image is a ~32 GB download):
+
+```sh
+brew install cirruslabs/cli/tart
+tart pull ghcr.io/cirruslabs/macos-golden-gate-base:latest
+scripts/vm-prepare.sh                 # creates the findertools-ui VM
+```
+
+The VM uses this Mac's Xcode through a read-only share, and Automation Mode is enabled without a password. That's fine for a throwaway VM; never run that step on a real Mac. Each run:
+
+```sh
+scripts/vm-check.sh /tmp/findertools-check     # an empty output folder
+```
+
+This Mac builds the app and the `FinderToolsUITests` bundle. A fresh copy of the VM then:
+
+- installs the app in its `/Applications` and enables the extension;
+- creates fixtures in `/Users/Shared/FinderToolsFixtures` and mounts a disk image as `/Volumes/FTExternal`;
+- restarts Finder with the host app quit;
+- runs the tests.
+
+The copy is deleted afterwards. The output folder holds `Tests.xcresult`, the exported screenshots and UI trees, and `diagnostics/` (pluginkit state, processes, the clipboard and logs).
 
 ## Signing
 

@@ -66,3 +66,24 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools.Extension
+
+  # Drives the real Finder. Run only in the VM: scripts/vm-check.sh
+  FinderToolsUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [UITests]
+    dependencies:
+      - target: FinderTools
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools.UITests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  FinderTools:
+    build:
+      targets:
+        FinderTools: all
+        FinderToolsUITests: [test]
+    test:
+      targets: [FinderToolsUITests]

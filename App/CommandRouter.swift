@@ -23,7 +23,7 @@ final class CommandRouter {
             fail(error.description)
             return
         }
-        log.info("\(envelope.command.rawValue) from \(String(describing: envelope.menuKind)) with \(envelope.paths.count) items")
+        log.info("\(envelope.command.rawValue, privacy: .public) from \(String(describing: envelope.menuKind), privacy: .public) with \(envelope.paths.count) items")
         run(envelope)
     }
 

@@ -1,0 +1,74 @@
+#!/bin/bash
+# Build on this Mac, then run the Finder UI tests in a throwaway clone of the prepared VM
+# (scripts/vm-prepare.sh). Nothing is installed or launched on this Mac, and its Finder
+# is never touched.
+#
+#   scripts/vm-check.sh <empty-output-dir>
+#   FINDERTOOLS_VM=<vm-name> scripts/vm-check.sh <dir>     # default: findertools-ui
+set -euo pipefail
+[ "$#" -eq 1 ] || { echo "usage: $0 <empty-output-dir>" >&2; exit 2; }
+cd "$(dirname "$0")/.."
+repo="$PWD"
+out="$1"
+mkdir -p "$out"
+[ -z "$(ls -A "$out")" ] || { echo "$out is not empty" >&2; exit 2; }
+out="$(cd "$out" && pwd)"
+vm="${FINDERTOOLS_VM:-findertools-ui}"
+command -v tart >/dev/null || { echo "vm-check needs tart" >&2; exit 2; }
+tart get "$vm" >/dev/null 2>&1 || { echo "No VM named $vm; run scripts/vm-prepare.sh first" >&2; exit 2; }
+
+run_id="$(uuidgen | tr 'A-Z' 'a-z' | cut -c1-8)"
+run="$(mktemp -d /private/tmp/findertools-vm.XXXXXX)"
+clone=""
+vm_pid=""
+cleanup() {
+    if [ -n "$clone" ]; then
+        tart stop "$clone" >/dev/null 2>&1 || true
+        [ -z "$vm_pid" ] || wait "$vm_pid" 2>/dev/null || true
+        tart delete "$clone" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$run"
+}
+trap cleanup EXIT
+
+echo "Building…"
+xcodegen generate --quiet
+xcodebuild build-for-testing -project FinderTools.xcodeproj -scheme FinderTools \
+    -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/vm-derived \
+    > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
+mkdir "$run/products"
+cp -R build/vm-derived/Build/Products/. "$run/products/"
+
+echo "Starting a throwaway copy of ${vm}…"
+clone="findertools-run-$run_id"
+tart clone "$vm" "$clone"
+developer="$(xcode-select -p)"
+tart run --no-graphics --dir="run:$run" --dir="repo:$repo:ro" \
+    --dir="xcode:${developer%/Contents/Developer}:ro" "$clone" > "$out/vm.log" 2>&1 &
+vm_pid=$!
+for ((i = 0; i < 300; i++)); do
+    if tart exec "$clone" true >/dev/null 2>&1; then break; fi
+    if ! kill -0 "$vm_pid" 2>/dev/null; then cat "$out/vm.log" >&2; exit 1; fi
+    sleep 1
+done
+tart exec "$clone" true
+
+echo "Running the Finder tests in the VM…"
+status=0
+tart exec "$clone" /bin/bash "/Volumes/My Shared Files/repo/scripts/vm-guest.sh" \
+    > "$out/guest.log" 2>&1 || status=$?
+
+[ ! -d "$run/diagnostics" ] || cp -R "$run/diagnostics" "$out/"
+if [ -d "$run/Tests.xcresult" ]; then
+    ditto "$run/Tests.xcresult" "$out/Tests.xcresult"
+    xcrun xcresulttool export attachments --path "$out/Tests.xcresult" \
+        --output-path "$out/attachments" >/dev/null 2>&1 || true
+fi
+
+grep -E "Test Case .*(passed|failed)|error:|\*\* TEST" "$out/guest.log" || true
+if [ "$status" -eq 0 ]; then
+    echo "All Finder checks passed. Results: $out"
+else
+    echo "Finder checks failed (exit $status). Results and logs: $out" >&2
+fi
+exit "$status"
