@@ -25,7 +25,7 @@ finish() {
     log show --last 15m --info --debug --style compact \
         --predicate 'subsystem BEGINSWITH "local.findertools" OR process BEGINSWITH "FinderTools" OR process == "pkd"' \
         > "$diag/log.txt" 2>&1 || true
-    cp -f ~/Library/Logs/DiagnosticReports/*FinderTools* "$diag/" 2>/dev/null || true
+    cp -f ~/Library/Logs/DiagnosticReports/*FinderTools* ~/Library/Logs/DiagnosticReports/Finder* "$diag/" 2>/dev/null || true
     [ ! -d "$run/Tests.xcresult" ] || ditto "$run/Tests.xcresult" "$shared/run/Tests.xcresult"
 }
 trap finish EXIT
@@ -58,10 +58,13 @@ echo d > "$fixtures/delete-me.txt"
 echo d > "$fixtures/delete-me-too.txt"
 for name in ren-a ren-b dates perms zip-me copy-me; do echo "$name" > "$fixtures/$name.txt"; done
 chmod 644 "$fixtures/perms.txt"
-mkdir -p "$fixtures/Dest" "$fixtures/SyncL" "$fixtures/SyncR"
-echo same > "$fixtures/SyncL/a.txt"; cp -p "$fixtures/SyncL/a.txt" "$fixtures/SyncR/a.txt"
-echo left > "$fixtures/SyncL/only-left.txt"
+mkdir -p "$fixtures/Dest" "$fixtures/SyncPair/SyncL" "$fixtures/SyncPair/SyncR"
+echo same > "$fixtures/SyncPair/SyncL/a.txt"; cp -p "$fixtures/SyncPair/SyncL/a.txt" "$fixtures/SyncPair/SyncR/a.txt"
+echo left > "$fixtures/SyncPair/SyncL/only-left.txt"
 echo acl > "$fixtures/acl.txt"
+echo root > "$fixtures/root-owned.txt"
+s chown root:wheel "$fixtures/root-owned.txt"
+s chmod 644 "$fixtures/root-owned.txt"
 mkdir -p "$fixtures/Roomy"
 echo x > "$fixtures/Roomy/x.txt"
 head -c 300000 /dev/zero > "$fixtures/Roomy/big.bin"
@@ -71,12 +74,18 @@ echo e > /Volumes/FTExternal/external.txt
 
 # Restart Finder so it loads the extension and sees the new volume; the host stays quit.
 osascript -e "tell application id \"$app_id\" to quit" 2>/dev/null || true
-killall Finder || true
-for ((i = 0; i < 30; i++)); do
-    if pgrep -f FinderToolsExtension.appex >/dev/null; then break; fi
-    sleep 1
+# Finder sometimes takes a while to bring extensions up after a restart; give it two tries.
+loaded=""
+for attempt in 1 2; do
+    killall Finder || true
+    for ((i = 0; i < 60; i++)); do
+        if pgrep -f FinderToolsExtension.appex >/dev/null; then loaded=1; break; fi
+        sleep 1
+    done
+    [ -z "$loaded" ] || break
+    echo "Finder hadn't loaded the extension after a minute; restarting it again" >&2
 done
-pgrep -f FinderToolsExtension.appex >/dev/null || { echo 'Finder did not load the extension' >&2; exit 1; }
+[ -n "$loaded" ] || { echo 'Finder did not load the extension' >&2; exit 1; }
 # Login banners and Finder's first launch can cover the window.
 sleep 20
 

@@ -47,6 +47,17 @@ The rule test area previews the menu for a sample file and shows which rules mat
 - **Shortcuts:** Copy Path, Get Checksum and Compress Files are available as actions. A shortcut that takes files can also be a Finder Quick Action.
 - **Global keyboard shortcuts:** set them in Settings ▸ General. They act on Finder's selection, and the first one you use asks for Automation permission.
 
+### Administrator operations
+
+Some changes need an administrator:
+- changing an item's owner or group;
+- changing permissions or ACLs on items you don't own;
+- deleting items you can't delete.
+
+For these, Finder Tools asks with the standard macOS administrator prompt each time, then runs just those commands as root. They're written to a private temporary script, and no root process stays running.
+
+Undo works for owner, permission and ACL changes, and asks for the password again. Because the app is ad-hoc signed, macOS shows its own generic wording in the prompt, including a note that it couldn't verify the script.
+
 ### Scripts
 
 Put scripts in `~/Library/Application Support/FinderTools/Scripts`. Supported types are executables, `.sh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`.

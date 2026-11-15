@@ -163,12 +163,23 @@ final class CommandRouter {
         let id = "permissions-\(UUID().uuidString)"
         app.windows.show(id: id, title: items.count == 1 ? "Permissions: \(items[0].lastPathComponent)" : "Permissions: \(items.count) Items",
                          size: CGSize(width: 520, height: 420)) {
-            PermissionsView(files: items, onApply: { [app] change in
+            PermissionsView(files: items, onApply: { [app] change, owner, group in
                 app.windows.close(id)
+                let ownsAll = items.allSatisfy { (try? FileAttributes.read($0))?.isOwnedByCurrentUser == true }
                 Task {
+                    if ownsAll, owner == nil, group == nil {
+                        await app.jobs.run("Change permissions") { _, _ in
+                            let entry = try FileAttributes.setPermissions(change, on: items)
+                            return (entry, "Set permissions to \(String(change.mode, radix: 8)) (\(FileAttributes.symbolic(change.mode)))")
+                        }
+                        return
+                    }
+                    let what = items.count == 1 ? items[0].lastPathComponent : "\(items.count) items"
                     await app.jobs.run("Change permissions") { _, _ in
-                        let entry = try FileAttributes.setPermissions(change, on: items)
-                        return (entry, "Set permissions to \(String(change.mode, radix: 8)) (\(FileAttributes.symbolic(change.mode)))")
+                        let (commands, undo) = try FileAttributes.adminPermissionCommands(change, owner: owner, group: group, on: items)
+                        try Admin.run(commands, reason: "Finder Tools needs to change the owner or permissions of \(what).")
+                        return (JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo),
+                                "Changed \(what) as an administrator")
                     }
                 }
             }, onCancel: { [app] in app.windows.close(id) })
@@ -369,10 +380,26 @@ final class CommandRouter {
         let model = ACLModel(url: item)
         app.windows.show(id: id, title: "Access Control: \(item.lastPathComponent)", size: CGSize(width: 760, height: 560)) {
             ACLView(model: model, onApply: { [app] model in
-                let (entries, url) = (model.entries, model.url)
+                let (entries, previous, url) = (model.entries, model.original, model.url)
                 Task {
+                    let denied = CancelFlag()  // set when the ACL can only be changed as root
                     await app.jobs.run("Change ACL") { _, _ in
-                        (try ACL.write(entries, to: url), "Changed the ACL of \(url.lastPathComponent)")
+                        do {
+                            return (try ACL.write(entries, to: url), "Changed the ACL of \(url.lastPathComponent)")
+                        } catch let error as ACLError where error.description.contains("not permitted") {
+                            denied.cancel()
+                            return (nil, "Changing the ACL of \(url.lastPathComponent) needs an administrator")
+                        }
+                    }
+                    if denied.isCancelled {
+                        let path = PathFormat.posixPath(url)
+                        await app.jobs.run("Change ACL as administrator") { _, _ in
+                            try Admin.run(Admin.replaceACL(entries, path: path),
+                                          reason: "Finder Tools needs to change the access control list of \(url.lastPathComponent).")
+                            return (JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [],
+                                                 adminUndo: Admin.replaceACL(previous, path: path)),
+                                    "Changed the ACL of \(url.lastPathComponent) as an administrator")
+                        }
                     }
                     model.reload()
                 }
@@ -399,9 +426,23 @@ final class CommandRouter {
         let failures = await Task.detached { Delete.apply(plan) }.value
         if failures.isEmpty {
             succeed("Deleted \(plan.summary)")
-        } else {
-            let names = failures.map { "\($0.url.lastPathComponent): \($0.message)" }.joined(separator: "\n")
+            return
+        }
+        let names = failures.map { "\($0.url.lastPathComponent): \($0.message)" }.joined(separator: "\n")
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Couldn't delete \(count(failures.map(\.url), "item"))"
+        alert.informativeText = names + "\n\nDelete as an administrator instead? This can't be undone."
+        alert.addButton(withTitle: "Delete as Administrator…")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons[0].hasDestructiveAction = true
+        guard await app.windows.runModal(alert) == .alertFirstButtonReturn else {
             throw Failure("Couldn't delete \(count(failures.map(\.url), "item")):\n\(names)")
+        }
+        let paths = failures.map { PathFormat.posixPath($0.url) }
+        await app.jobs.run("Delete as administrator") { _, _ in
+            try Admin.run([Admin.remove(paths)], reason: "Finder Tools needs to permanently delete \(paths.count) item\(paths.count == 1 ? "" : "s").")
+            return (nil, "Deleted \(paths.count) item\(paths.count == 1 ? "" : "s") as an administrator")
         }
     }
 

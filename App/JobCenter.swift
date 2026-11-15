@@ -58,7 +58,7 @@ final class JobCenter {
                     return false
                 }
                 fail("\(title) failed: \(partial.message)" + (partial.entry.steps.isEmpty ? "" : " Undo reverses what was done."))
-            } else if error is CancellationError {
+            } else if error is CancellationError || (error as? Admin.Failure)?.cancelled == true {
                 activity.record("\(title) cancelled.")
             } else {
                 fail("\(title) failed: \(describe(error))")
@@ -82,6 +82,19 @@ final class JobCenter {
 
     func undoLast() async {
         guard let entry = undoable.last else { return }
+        if let commands = entry.adminUndo, !commands.isEmpty {
+            do {
+                try await Task.detached { try Admin.run(commands, reason: "Finder Tools needs to undo “\(entry.title)”.") }.value
+                try? journal.remove(entry.id)
+                undoable = journal.entries()
+                activity.record("Undid \(entry.title)")
+            } catch let failure as Admin.Failure where failure.cancelled {
+                activity.record("Undo of \(entry.title) cancelled.")
+            } catch {
+                fail("Couldn't undo \(entry.title): \(describe(error))")
+            }
+            return
+        }
         let failures = await Task.detached { Undo.undo(entry) }.value
         try? journal.remove(entry.id)
         undoable = journal.entries()
@@ -103,6 +116,8 @@ final class JobCenter {
         switch error {
         case let error as ArchiveError: error.description
         case let error as TransferError: error.description
+        case let error as Admin.Failure: error.description
+        case let error as ACLError: error.description
         case let error as CustomStringConvertible where !(error is NSError): error.description
         default: error.localizedDescription
         }

@@ -122,24 +122,36 @@ private struct DateRow: View {
 
 struct PermissionsView: View {
     let files: [URL]
-    let onApply: (FileAttributes.PermissionChange) -> Void
+    /// The new mode, plus a new owner and group (nil leaves them unchanged).
+    let onApply: (FileAttributes.PermissionChange, String?, String?) -> Void
     let onCancel: () -> Void
     private let infos: [FileAttributes.Info]
+    private let users: [String]
+    private let groups: [String]
     @State private var mode: Int
     @State private var octal: String
     @State private var recursive = false
+    @State private var owner: String?
+    @State private var group: String?
 
-    init(files: [URL], onApply: @escaping (FileAttributes.PermissionChange) -> Void, onCancel: @escaping () -> Void) {
+    init(files: [URL], onApply: @escaping (FileAttributes.PermissionChange, String?, String?) -> Void, onCancel: @escaping () -> Void) {
         self.files = files
         self.onApply = onApply
         self.onCancel = onCancel
-        infos = files.compactMap { try? FileAttributes.read($0) }
+        let infos = files.compactMap { try? FileAttributes.read($0) }
+        self.infos = infos
+        let principals = ACL.principals()
+        users = Array(Set(principals.filter { !$0.isGroup }.map(\.name) + infos.map(\.owner))).sorted()
+        groups = Array(Set(principals.filter(\.isGroup).map(\.name) + infos.map(\.group))).sorted()
         let start = infos.first?.permissions ?? 0o644
         _mode = State(initialValue: start)
         _octal = State(initialValue: String(start, radix: 8))
     }
 
     private var notOwned: [FileAttributes.Info] { infos.filter { !$0.isOwnedByCurrentUser } }
+    private var needsAdmin: Bool { !notOwned.isEmpty || owner != nil || group != nil }
+    private var currentOwner: String { Set(infos.map(\.owner)).count == 1 ? infos[0].owner : "Mixed" }
+    private var currentGroup: String { Set(infos.map(\.group)).count == 1 ? infos[0].group : "Mixed" }
     private var hasFolders: Bool { infos.contains(where: \.isDirectory) }
     private var isMixed: Bool { Set(infos.map(\.permissions)).count > 1 }
 
@@ -157,6 +169,14 @@ struct PermissionsView: View {
                         row("Owner", shift: 6, who: infos.count == 1 ? infos[0].owner : nil)
                         row("Group", shift: 3, who: infos.count == 1 ? infos[0].group : nil)
                         row("Everyone", shift: 0, who: nil)
+                    }
+                    Picker("Owner", selection: $owner) {
+                        Text("\(currentOwner) (unchanged)").tag(String?.none)
+                        ForEach(users.filter { $0 != currentOwner }, id: \.self) { Text($0).tag(String?.some($0)) }
+                    }
+                    Picker("Group", selection: $group) {
+                        Text("\(currentGroup) (unchanged)").tag(String?.none)
+                        ForEach(groups.filter { $0 != currentGroup }, id: \.self) { Text($0).tag(String?.some($0)) }
                     }
                     HStack(spacing: 16) {
                         bit("Set User ID", 0o4000)
@@ -183,8 +203,9 @@ struct PermissionsView: View {
                         }
                     }
                 } footer: {
-                    if !notOwned.isEmpty {
-                        Label("You don't own \(notOwned.map { $0.url.lastPathComponent }.joined(separator: ", ")). Changing it needs the privileged helper, planned for Phase 4.",
+                    if needsAdmin {
+                        Label(notOwned.isEmpty ? "Changing the owner or group asks for an administrator password."
+                              : "You don't own \(notOwned.map { $0.url.lastPathComponent }.joined(separator: ", ")), so applying asks for an administrator password.",
                               systemImage: "lock")
                             .foregroundStyle(.orange)
                     } else {
@@ -203,10 +224,9 @@ struct PermissionsView: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
-                Button("Apply") { onApply(.init(mode: mode, recursive: recursive)) }
+                Button(needsAdmin ? "Apply as Administrator…" : "Apply") { onApply(.init(mode: mode, recursive: recursive), owner, group) }
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("permissions-apply")
-                    .disabled(!notOwned.isEmpty)
             }
             .padding(12)
         }

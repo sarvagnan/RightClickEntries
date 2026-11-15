@@ -304,7 +304,8 @@ final class FinderMenuTests: XCTestCase {
         let statusItem = host.statusItems.firstMatch
         XCTAssertTrue(statusItem.waitForExistence(timeout: 5), "No menu bar item")
         statusItem.click()
-        let undo = host.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Undo '")).firstMatch
+        // Search only the status item's menu: the app menu bar has its own Edit ▸ Undo.
+        let undo = statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Undo '")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "No Undo item")
         XCTAssertEqual(undo.title, "Undo Copy copy-me.txt")
         undo.click()
@@ -316,9 +317,10 @@ final class FinderMenuTests: XCTestCase {
     // MARK: Phase 3
 
     func test18_compareFoldersAndSync() throws {
-        let window = openFolder(Self.fixtures)
+        // The pair has a folder of its own, so Select All picks exactly the two of them.
+        let window = openFolder("\(Self.fixtures)/SyncPair")
         item(named: "SyncL", in: window).click()
-        XCUIElement.perform(withKeyModifiers: .command) { item(named: "SyncR", in: window).click() }
+        finder.typeKey("a", modifierFlags: .command)
         item(named: "SyncR", in: window).rightClick()
         choose("Compare Folders…")
         let sync = hostWindow("Compare SyncL and SyncR")
@@ -328,7 +330,7 @@ final class FinderMenuTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 15), .completed, "Nothing to sync")
         screenshot(sync, "Compare Folders")
         apply.click()
-        let right = openFolder("\(Self.fixtures)/SyncR")
+        let right = openFolder("\(Self.fixtures)/SyncPair/SyncR")
         XCTAssertTrue(item(named: "only-left.txt", in: right).exists)
     }
 
@@ -398,6 +400,42 @@ final class FinderMenuTests: XCTestCase {
 
     // MARK: Phase 4
 
+    /// A root-owned file: Apply goes through the administrator prompt (the VM's admin/admin).
+    func test85_permissionsAsAdministrator() throws {
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "root-owned.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Permissions…")
+        var perms = hostWindow("Permissions: root-owned.txt")
+        let octal = perms.textFields["octal"]
+        octal.doubleClick()
+        octal.typeKey("a", modifierFlags: .command)
+        octal.typeText("640")
+        XCTAssertEqual(perms.buttons["permissions-apply"].label, "Apply as Administrator…")
+        perms.buttons["permissions-apply"].click()
+
+        let agent = XCUIApplication(bundleIdentifier: "com.apple.SecurityAgent")
+        let password = agent.secureTextFields.firstMatch
+        if !password.waitForExistence(timeout: 20) {
+            attach(agent.debugDescription, named: "security agent")
+            XCTFail("No administrator prompt")
+        }
+        screenshot(agent.windows.firstMatch, "Administrator prompt")
+        password.click()
+        password.typeText("admin\r")
+
+        sleep(3)
+        finder.activate()
+        file.rightClick()
+        choose("Permissions…")
+        perms = hostWindow("Permissions: root-owned.txt")
+        let symbolic = perms.staticTexts["symbolic"]
+        XCTAssertTrue(symbolic.waitForExistence(timeout: 5))
+        XCTAssertEqual(symbolic.value as? String ?? symbolic.label, "rw-r-----")
+        perms.typeKey(.escape, modifierFlags: [])
+    }
+
     /// Calls the Copy POSIX Path service the way the Services menu does.
     func test80_servicesCopyPath() throws {
         if !hostIsRunning { host.launch() }
@@ -447,7 +485,8 @@ final class FinderMenuTests: XCTestCase {
         let statusItem = host.statusItems.firstMatch
         XCTAssertTrue(statusItem.waitForExistence(timeout: 10))
         statusItem.click()
-        host.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Settings'")).firstMatch.click()
+        // The status item's own Settings…, not Finder Tools ▸ Settings… in the app menu bar.
+        statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Settings'")).firstMatch.click()
         // The Settings window is titled after its current tab.
         let window = host.windows.matching(NSPredicate(format: "title IN %@", ["General", "Menu", "System Setup"])).firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10), "Settings didn't open")

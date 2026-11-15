@@ -26,6 +26,8 @@ pluginkit -r "$BUILT/Contents/PlugIns/FinderToolsExtension.appex" 2>/dev/null ||
 "$LSREGISTER" -f "$INSTALLED"
 pluginkit -a "$INSTALLED/Contents/PlugIns/FinderToolsExtension.appex"
 pluginkit -e use -i "$EXT_ID"
+# Pick up the app's Services now rather than at the next login.
+/System/Library/CoreServices/pbs -update || true
 
 # Finder only picks up a changed extension binary after it restarts.
 killall Finder

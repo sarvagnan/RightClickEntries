@@ -41,10 +41,14 @@ public struct JournalEntry: Codable, Hashable, Identifiable, Sendable {
     /// What the operation was, for "Undo <title>".
     public var title: String
     public var steps: [UndoStep]
+    /// For operations done as an administrator: commands that reverse them, run behind the
+    /// administrator prompt instead of `steps`.
+    public var adminUndo: [Admin.Command]?
 
-    public init(title: String, steps: [UndoStep]) {
+    public init(title: String, steps: [UndoStep], adminUndo: [Admin.Command]? = nil) {
         self.title = title
         self.steps = steps
+        self.adminUndo = adminUndo
     }
 }
 
@@ -65,7 +69,7 @@ public struct Journal: Sendable {
     }
 
     public func append(_ entry: JournalEntry) throws {
-        guard !entry.steps.isEmpty else { return }
+        guard !entry.steps.isEmpty || !(entry.adminUndo ?? []).isEmpty else { return }
         try save((entries() + [entry]).suffix(Self.limit))
     }
 
