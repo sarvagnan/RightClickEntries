@@ -181,9 +181,153 @@ final class FinderMenuTests: XCTestCase {
         screenshot.name = "System Setup"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+        window.typeKey("w", modifierFlags: .command)
+    }
+
+    // MARK: Phase 2
+
+    func test12_batchRename() throws {
+        let window = openFolder(Self.fixtures)
+        item(named: "ren-a.txt", in: window).click()
+        XCUIElement.perform(withKeyModifiers: .command) { item(named: "ren-b.txt", in: window).click() }
+        item(named: "ren-b.txt", in: window).rightClick()
+        choose("Batch Rename…")
+        let rename = hostWindow("Rename 2 Items")
+        rename.textFields["rule-find"].click()
+        rename.textFields["rule-find"].typeText("ren-")
+        rename.textFields["rule-replacement"].click()
+        rename.textFields["rule-replacement"].typeText("done-")
+        screenshot(rename, "Rename preview")
+        rename.buttons["rename-apply"].click()
+        XCTAssertTrue(waitForDisappearance(of: "ren-a.txt", in: window))
+        XCTAssertTrue(item(named: "done-a.txt", in: window).exists)
+        XCTAssertTrue(item(named: "done-b.txt", in: window).exists)
+    }
+
+    func test13_changeDates() throws {
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "dates.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Change Dates…")
+        var dates = hostWindow("Dates: dates.txt")
+        dates.checkBoxes["Modified"].click()
+        let unix = dates.textFields["unix-modified"]
+        unix.doubleClick()
+        unix.typeKey("a", modifierFlags: .command)
+        unix.typeText("946684800")
+        dates.buttons["dates-apply"].click()
+
+        // Read it back through a fresh Dates window. The file is still selected, and
+        // clicking it again would start Finder's inline rename, so only right-click.
+        finder.activate()
+        file.rightClick()
+        choose("Change Dates…")
+        dates = hostWindow("Dates: dates.txt")
+        let current = dates.staticTexts["current-modified"]
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        XCTAssertTrue((current.value as? String ?? current.label).contains("2000"), "Modified is \(current.label)")
+        dates.typeKey(.escape, modifierFlags: [])
+    }
+
+    func test14_permissions() throws {
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "perms.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Permissions…")
+        var perms = hostWindow("Permissions: perms.txt")
+        let octal = perms.textFields["octal"]
+        octal.doubleClick()
+        octal.typeKey("a", modifierFlags: .command)
+        octal.typeText("600")
+        perms.buttons["permissions-apply"].click()
+
+        finder.activate()
+        file.rightClick()
+        choose("Permissions…")
+        perms = hostWindow("Permissions: perms.txt")
+        let symbolic = perms.staticTexts["symbolic"]
+        XCTAssertTrue(symbolic.waitForExistence(timeout: 5))
+        XCTAssertEqual(symbolic.value as? String ?? symbolic.label, "rw-------")
+        perms.typeKey(.escape, modifierFlags: [])
+    }
+
+    func test15_compressAndExpand() throws {
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "zip-me.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Compress", "ZIP")
+        let archive = item(named: "zip-me.txt.zip", in: window)
+        archive.click()
+        archive.rightClick()
+        choose("Expand")
+        XCTAssertTrue(item(named: "zip-me 2.txt", in: window).exists)
+    }
+
+    func test16_copyToChosenFolderThenRecentWithConflict() throws {
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "copy-me.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Copy To", "Choose Folder…")
+        let panel = host.sheets.firstMatch.exists ? host.sheets.firstMatch : host.windows.firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 10), "No folder picker")
+        panel.typeKey("g", modifierFlags: [.command, .shift])
+        let path = host.textFields.matching(NSPredicate(format: "value BEGINSWITH '/' OR placeholderValue != nil")).firstMatch
+        XCTAssertTrue(path.waitForExistence(timeout: 5))
+        path.typeKey("a", modifierFlags: .command)
+        path.typeText("\(Self.fixtures)/Dest\r")
+        sleep(1)
+        host.buttons["Copy"].firstMatch.click()
+
+        let dest = openFolder("\(Self.fixtures)/Dest")
+        XCTAssertTrue(item(named: "copy-me.txt", in: dest).exists)
+
+        // Again, through the recent-folder entry: a conflict, resolved with Keep Both.
+        let source = openFolder(Self.fixtures)
+        let again = item(named: "copy-me.txt", in: source)
+        again.click()
+        again.rightClick()
+        choose("Copy To", "Dest")
+        let conflict = hostWindow("Copy to Dest")
+        screenshot(conflict, "Conflict sheet")
+        conflict.buttons["transfer-start"].click()
+        let destAgain = openFolder("\(Self.fixtures)/Dest")
+        XCTAssertTrue(item(named: "copy-me 2.txt", in: destAgain).exists)
+    }
+
+    func test17_undoLastFromTheMenuBar() throws {
+        let statusItem = host.statusItems.firstMatch
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 5), "No menu bar item")
+        statusItem.click()
+        let undo = host.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Undo '")).firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "No Undo item")
+        XCTAssertEqual(undo.title, "Undo Copy copy-me.txt")
+        undo.click()
+        let dest = openFolder("\(Self.fixtures)/Dest")
+        XCTAssertTrue(waitForDisappearance(of: "copy-me 2.txt", in: dest))
+        XCTAssertTrue(item(named: "copy-me.txt", in: dest).exists)
     }
 
     // MARK: Helpers
+
+    private func hostWindow(_ title: String) -> XCUIElement {
+        let window = host.windows[title]
+        if !window.waitForExistence(timeout: 15) {
+            attach(host.debugDescription, named: "host tree")
+            XCTFail("No window titled \(title)")
+        }
+        return window
+    }
+
+    private func screenshot(_ element: XCUIElement, _ name: String) {
+        let shot = XCTAttachment(screenshot: element.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 
     private var hostIsRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: Self.hostID).isEmpty
@@ -237,11 +381,15 @@ final class FinderMenuTests: XCTestCase {
         window.outlines["ListView"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
     }
 
+    /// An item our extension added. Finder gives every extension item the identifier
+    /// `executePlugInCommand:`, which tells them apart from Finder's own items and from the
+    /// menu bar (File ▸ Compress, Window ▸ <window title>…) with the same titles.
     private func menuItem(_ title: String) -> XCUIElement {
-        let item = finder.menuItems[title].firstMatch
+        let predicate = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", title)
+        let item = finder.menuItems.matching(predicate).firstMatch
         if !item.waitForExistence(timeout: 5) {
-            attach(finder.menus.firstMatch.debugDescription, named: "context menu")
-            XCTFail("\(title) isn't in the menu")
+            attach(finder.debugDescription, named: "context menu")
+            XCTFail("\(title) isn't in the context menu")
         }
         return item
     }

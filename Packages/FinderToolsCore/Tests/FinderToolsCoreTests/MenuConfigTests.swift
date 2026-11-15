@@ -18,8 +18,32 @@ struct MenuConfigTests {
 
     @Test func itemsMenuForFilesShowsEverything() {
         let tree = config.visibleTree(for: .items, selection: [URL(filePath: "/a.txt")])
-        #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Make Symlink", "Open in Terminal", "Open With ▸",
-                                 "Toggle Flag ▸", "Checksums…", "—", "Delete Permanently…"])
+        #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Make Symlink", "Open in Terminal", "Open With ▸", "—",
+                                 "Batch Rename…", "Change Dates…", "Permissions…", "Toggle Flag ▸", "Checksums…", "—",
+                                 "Compress ▸", "Copy To ▸", "Move To ▸", "—", "Delete Permanently…"])
+    }
+
+    @Test func expandNeedsArchivesAndCompressOffers7zOnlyWithSevenZip() {
+        let archives = config.visibleTree(for: .items, selection: [URL(filePath: "/a.zip"), URL(filePath: "/b.tar.gz")])
+        #expect(titles(archives).contains("Expand"))
+        #expect(!titles(config.visibleTree(for: .items, selection: [URL(filePath: "/a.zip"), URL(filePath: "/b.txt")])).contains("Expand"))
+        func compressTitles(_ config: MenuConfig) -> [String] {
+            for case let .submenu("Compress", _, children) in config.visibleTree(for: .items, selection: [URL(filePath: "/a")]) {
+                return titles(children)
+            }
+            return []
+        }
+        #expect(compressTitles(config) == ["ZIP", "TAR.GZ", "TAR.BZ2", "TAR.XZ", "TAR"])
+        #expect(compressTitles(.makeDefault(sevenZip: true)).suffix(2) == ["7z", "7z with Password…"])
+    }
+
+    @Test func copyToListsRecentFoldersThenChoose() {
+        let config = MenuConfig.makeDefault(recentFolders: ["/Users/me/Backups", "/Volumes/Ext/Inbox"])
+        for case let .submenu("Copy To", _, children) in config.visibleTree(for: .items, selection: [URL(filePath: "/a")]) {
+            #expect(titles(children) == ["Backups", "Inbox", "—", "Choose Folder…"])
+            return
+        }
+        Issue.record("No Copy To submenu")
     }
 
     @Test func checksumsNeedFilesOnly() {

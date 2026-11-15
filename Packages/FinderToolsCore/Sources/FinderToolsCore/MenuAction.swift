@@ -10,6 +10,14 @@ public enum MenuAction: Codable, Hashable, Sendable {
     case deleteImmediately
     case openWith(appPath: String)
     case openInTerminal(appPath: String)
+    case rename
+    case editDates
+    case editPermissions
+    case compress(ArchiveFormat, withPassword: Bool)
+    case expand
+    /// `folder` nil asks where.
+    case copyTo(folder: String?)
+    case moveTo(folder: String?)
 }
 
 /// Which Finder menu a command came from. Raw values match `FIMenuKind`.

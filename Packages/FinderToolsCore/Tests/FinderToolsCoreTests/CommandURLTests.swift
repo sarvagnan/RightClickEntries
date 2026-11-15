@@ -17,7 +17,8 @@ struct CommandURLTests {
     }
 
     @Test(arguments: [MenuAction.copyPath(.hfs), .toggleFlag(.locked), .openWith(appPath: "/Applications/Ä.app"),
-                      .checksums, .deleteImmediately, .makeSymlink, .openInTerminal(appPath: "/x")])
+                      .checksums, .deleteImmediately, .makeSymlink, .openInTerminal(appPath: "/x"),
+                      .rename, .compress(.tarXz, withPassword: true), .expand, .copyTo(folder: nil), .moveTo(folder: "/V/x")])
     func everyActionRoundTrips(_ action: MenuAction) throws {
         let envelope = CommandEnvelope(action: action, menuKind: .toolbar, selection: [], folder: nil)
         #expect(try CommandURL.decode(CommandURL.encode(envelope)) == envelope)
@@ -70,6 +71,8 @@ struct EnvelopeTargetTests {
         #expect(needs(.deleteImmediately))
         #expect(!needs(.deleteImmediately, option: true))
         #expect(!needs(.copyPath(.posix)) && !needs(.makeSymlink) && !needs(.openInTerminal(appPath: "/x")))
+        #expect(needs(.rename) && needs(.copyTo(folder: nil)) && !needs(.copyTo(folder: "/x")))
+        #expect(needs(.compress(.sevenZip, withPassword: true)) && !needs(.compress(.zip, withPassword: false)))
     }
 
     @Test func workingFolderPrefersASingleSelectedFolder() {

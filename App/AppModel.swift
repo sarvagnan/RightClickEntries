@@ -6,18 +6,34 @@ import UserNotifications
 /// Everything the menu bar, Settings and windows share.
 @MainActor @Observable
 final class AppModel {
+    static let recentFoldersKey = "recentFolders"
+    static let verifyCopiesKey = "verifyCopies"
+
     let activity = ActivityLog()
     let health: HealthMonitor
     let publisher = ConfigPublisher()
     let windows = WindowManager()
+    let jobs: JobCenter
     @ObservationIgnored private(set) lazy var router = CommandRouter(app: self)
 
     init() {
         health = HealthMonitor(publisher: publisher)
+        jobs = JobCenter(activity: activity)
+    }
+
+    /// Remembers a Copy To / Move To destination for the menu (newest first, five kept).
+    func rememberFolder(_ folder: URL) {
+        let path = PathFormat.posixPath(folder)
+        var recents = UserDefaults.standard.stringArray(forKey: Self.recentFoldersKey) ?? []
+        recents.removeAll { $0 == path }
+        recents.insert(path, at: 0)
+        UserDefaults.standard.set(Array(recents.prefix(5)), forKey: Self.recentFoldersKey)
+        publisher.publish()
     }
 
     /// Problems worth a badge on the menu bar icon.
     var needsAttention: Bool { health.hasFailures || activity.unseenErrors > 0 }
+    var isBusy: Bool { !jobs.jobs.isEmpty }
 
     func showSetup() {
         activity.markSeen()

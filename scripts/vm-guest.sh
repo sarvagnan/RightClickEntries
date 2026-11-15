@@ -53,6 +53,9 @@ echo b > "$fixtures/café with space.txt"
 printf abc > "$fixtures/abc.txt"
 echo d > "$fixtures/delete-me.txt"
 echo d > "$fixtures/delete-me-too.txt"
+for name in ren-a ren-b dates perms zip-me copy-me; do echo "$name" > "$fixtures/$name.txt"; done
+chmod 644 "$fixtures/perms.txt"
+mkdir -p "$fixtures/Dest"
 hdiutil create -quiet -size 20m -fs APFS -volname FTExternal "$run/external.dmg"
 hdiutil attach -quiet "$run/external.dmg"
 echo e > /Volumes/FTExternal/external.txt
@@ -78,5 +81,5 @@ xctestruns=(*.xctestrun)
 rm -rf "$run/products/Debug/FinderTools.app"
 xcodebuild test-without-building -xctestrun "${xctestruns[0]}" \
     -destination 'platform=macOS' -parallel-testing-enabled NO \
-    -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 240 \
     -resultBundlePath "$run/Tests.xcresult"

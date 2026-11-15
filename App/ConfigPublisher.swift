@@ -39,9 +39,12 @@ final class ConfigPublisher {
     }
 
     func makeConfig() -> MenuConfig {
-        MenuConfig.makeDefault(templates: Templates.list(in: MenuConfigStore.templatesURL),
-                               openWithApps: Self.installedApps(Self.knownEditors),
-                               terminal: terminal)
+        let recents = (UserDefaults.standard.stringArray(forKey: AppModel.recentFoldersKey) ?? [])
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        return MenuConfig.makeDefault(templates: Templates.list(in: MenuConfigStore.templatesURL),
+                                      openWithApps: Self.installedApps(Self.knownEditors),
+                                      terminal: terminal, recentFolders: recents,
+                                      sevenZip: Archiver.sevenZipPath() != nil)
     }
 
     /// Seeds templates on first run, then writes the config if it changed.

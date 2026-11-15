@@ -4,7 +4,7 @@ import Foundation
 public struct CommandEnvelope: Codable, Equatable, Sendable {
     /// Bump whenever the envelope or action meanings change, so a stale extension and a
     /// new host (or the reverse) fail loudly instead of doing the wrong thing.
-    public static let currentProtocolVersion = 2
+    public static let currentProtocolVersion = 3
 
     public var protocolVersion: Int
     public var action: MenuAction
@@ -36,8 +36,10 @@ public struct CommandEnvelope: Codable, Equatable, Sendable {
     /// confirmation). Everything else runs in the background so Finder keeps focus.
     public var needsActivation: Bool {
         switch action {
-        case .checksums: true
+        case .checksums, .rename, .editDates, .editPermissions: true
         case .deleteImmediately: !optionKey
+        case let .compress(_, withPassword): withPassword
+        case let .copyTo(folder), let .moveTo(folder): folder == nil
         default: false
         }
     }

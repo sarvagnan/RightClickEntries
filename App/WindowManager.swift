@@ -35,11 +35,15 @@ final class WindowManager: NSObject, NSWindowDelegate {
     }
 
     /// Brings the window with `id` forward, or creates it.
+    ///
+    /// The app only gets focus if macOS allows it (it asked to be activated when launched
+    /// for this command); otherwise the window still comes to the front, unfocused.
     func show<Content: View>(id: String, title: String, size: CGSize, @ViewBuilder content: () -> Content) {
         defer { updateActivationPolicy() }
         NSApp.activate()
         if let window = windows[id] {
             window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
             return
         }
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
@@ -53,6 +57,69 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.center()
         windows[id] = window
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+
+    func close(_ id: String) {
+        windows[id]?.close()
+    }
+
+    /// Asks for a folder. Nil if cancelled.
+    func chooseFolder(prompt: String, message: String) async -> URL? {
+        alerts += 1
+        updateActivationPolicy()
+        NSApp.activate()
+        defer {
+            alerts -= 1
+            updateActivationPolicy()
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = prompt
+        panel.message = message
+        return await withCheckedContinuation { continuation in
+            panel.begin { response in
+                continuation.resume(returning: response == .OK ? panel.url : nil)
+            }
+            panel.orderFrontRegardless()
+        }
+    }
+
+    /// Asks for a password (twice when `confirm` is set). Nil if cancelled.
+    func askPassword(title: String, message: String, confirm: Bool) async -> String? {
+        while true {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            let field = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 260, height: 24))
+            field.placeholderString = "Password"
+            let again = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 260, height: 24))
+            again.placeholderString = "Repeat password"
+            if confirm {
+                let stack = NSStackView(views: [field, again])
+                stack.orientation = .vertical
+                stack.frame = CGRect(x: 0, y: 0, width: 260, height: 56)
+                alert.accessoryView = stack
+            } else {
+                alert.accessoryView = field
+            }
+            alert.window.initialFirstResponder = field
+            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: "Cancel")
+            guard await runModal(alert) == .alertFirstButtonReturn else { return nil }
+            let password = field.stringValue
+            if password.isEmpty { continue }
+            if confirm, password != again.stringValue {
+                let mismatch = NSAlert()
+                mismatch.messageText = "The passwords don't match."
+                _ = await runModal(mismatch)
+                continue
+            }
+            return password
+        }
     }
 
     func windowWillClose(_ notification: Notification) {

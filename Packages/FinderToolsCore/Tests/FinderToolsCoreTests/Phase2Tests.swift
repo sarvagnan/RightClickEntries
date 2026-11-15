@@ -311,6 +311,16 @@ struct ArchiveTests {
         #expect(!f.exists("Project 2"))
     }
 
+    @Test func singleFileZipExpandsNextToTheOriginal() throws {
+        let f = try Fixture()
+        let file = try f.file("zip-me.txt", "z")
+        let (archive, _) = try Archiver.compress([file], format: .zip)
+        #expect(archive.lastPathComponent == "zip-me.txt.zip")
+        let (expanded, _) = try Archiver.expand(archive)
+        #expect(expanded.lastPathComponent == "zip-me 2.txt")
+        #expect(f.read("zip-me 2.txt") == "z")
+    }
+
     @Test func passwordProtected7z() throws {
         guard Archiver.sevenZipPath() != nil else { return }
         let f = try Fixture()

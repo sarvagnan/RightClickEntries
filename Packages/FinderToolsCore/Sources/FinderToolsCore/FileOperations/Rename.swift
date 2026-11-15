@@ -149,6 +149,8 @@ public struct RenamePlan: Equatable, Sendable {
 
     public var items: [Item]
 
+    public init(items: [Item]) { self.items = items }
+
     public var changes: [Item] { items.filter(\.isChange) }
     public var canApply: Bool { !changes.isEmpty && items.allSatisfy { $0.issue == nil } }
 }

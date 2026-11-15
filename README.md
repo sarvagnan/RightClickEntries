@@ -18,9 +18,25 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Make Symlink | a selection |
 | Open in Terminal (pick the terminal in Settings) | everything |
 | Open With ▸ editors installed on this Mac | a selection |
+| Batch Rename… (rules, presets, live preview) | a selection |
+| Change Dates… (created, modified, last opened, date added; Touch) | a selection |
+| Permissions… (owner/group/everyone, special bits, octal, recursive) | a selection |
 | Toggle Flag ▸ Hidden, Extension Hidden, Locked, Excluded from Time Machine | a selection |
 | Checksums… | files only |
+| Compress ▸ ZIP, TAR.GZ, TAR.BZ2, TAR.XZ, TAR (and 7z, 7z with password, if 7-Zip is installed) | a selection |
+| Expand | archives only |
+| Copy To / Move To ▸ recent folders, Choose Folder… (conflict choices, merge, optional SHA-256 verify) | a selection |
 | Delete Permanently… (hold Option to skip the confirmation) | a selection |
+
+### Undo
+
+Renames, date and permission changes, archives, copies and moves are recorded in `Journal.json` next to the config. **Undo <operation>** in the menu bar reverses the latest one:
+- created items go to the Trash rather than being deleted;
+- items a copy or move replaced come back out of the Trash.
+
+Long jobs show progress in the menu bar, with Cancel. If a job is cancelled or fails partway, Undo reverses whatever it had already done.
+
+7z support uses `7zz` from Homebrew (`brew install sevenzip`), or a copy bundled in the app's Resources.
 
 The host app writes the menu to `~/Library/Application Support/FinderTools/MenuConfig.json`, and New File templates live in `Templates/` next to it. Add, remove or rename a template and the menu updates. The sandboxed extension reads that folder through a read-only `temporary-exception` entitlement, because an App Group needs a Team ID.
 

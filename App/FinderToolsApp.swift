@@ -10,8 +10,10 @@ struct FinderToolsApp: App {
         MenuBarExtra {
             StatusMenu(app: appDelegate.app)
         } label: {
-            Image(systemName: appDelegate.app.needsAttention ? "exclamationmark.triangle" : "folder.badge.gearshape")
-                .accessibilityLabel(appDelegate.app.needsAttention ? "Finder Tools needs attention" : "Finder Tools")
+            Image(systemName: appDelegate.app.needsAttention ? "exclamationmark.triangle"
+                : appDelegate.app.isBusy ? "arrow.triangle.2.circlepath" : "folder.badge.gearshape")
+                .accessibilityLabel(appDelegate.app.needsAttention ? "Finder Tools needs attention"
+                    : appDelegate.app.isBusy ? "Finder Tools is working" : "Finder Tools")
         }
         Settings {
             SettingsView(app: appDelegate.app)
@@ -72,6 +74,21 @@ struct StatusMenu: View {
             Button("⚠︎ Setup Needs Attention…") { app.showSetup() }
             Divider()
         }
+        if !app.jobs.jobs.isEmpty {
+            Section("In Progress") {
+                ForEach(app.jobs.jobs) { job in
+                    Button("Cancel \(job.title)" + (job.fraction.map { " (\(Int($0 * 100))%)" } ?? "…")) {
+                        job.cancel.cancel()
+                    }
+                }
+            }
+            Divider()
+        }
+        if let last = app.jobs.undoable.last {
+            Button("Undo \(last.title)") { Task { await app.jobs.undoLast() } }
+                .keyboardShortcut("z")
+            Divider()
+        }
         if app.activity.entries.isEmpty {
             Text("No recent activity")
         } else {
@@ -115,6 +132,7 @@ struct SettingsView: View {
 struct GeneralSettings: View {
     let app: AppModel
     @AppStorage(ConfigPublisher.terminalPathKey) private var terminalPath = ""
+    @AppStorage(AppModel.verifyCopiesKey) private var verifyCopies = false
 
     var body: some View {
         Form {
@@ -130,6 +148,11 @@ struct GeneralSettings: View {
             }
             LabeledContent("New File templates") {
                 Button("Open Templates Folder") { app.openTemplatesFolder() }
+            }
+            Toggle("Verify copies by default (compare SHA-256)", isOn: $verifyCopies)
+            LabeledContent("7z archives") {
+                Text(Archiver.sevenZipPath().map { "Using \($0)" } ?? "Install 7-Zip to enable: brew install sevenzip")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

@@ -96,6 +96,7 @@ public struct MenuEntry: Codable, Hashable, Sendable {
         case .none: return true
         case .selection: return !selection.isEmpty
         case .filesOnly: return !selection.isEmpty && selection.allSatisfy { !$0.hasDirectoryPath }
+        case .archives: return !selection.isEmpty && selection.allSatisfy { !$0.hasDirectoryPath && Archiver.isArchive($0) }
         }
     }
 }
@@ -107,6 +108,8 @@ public enum Requirement: String, Codable, Hashable, Sendable {
     case selection
     /// Needs a selection made only of files.
     case filesOnly
+    /// Needs a selection made only of archives (judged by extension).
+    case archives
 }
 
 public enum VisibleNode: Equatable, Sendable {
@@ -136,7 +139,8 @@ extension MenuConfig {
     /// The Phase 1 menu. The host fills in templates and apps it finds; the extension uses
     /// `makeDefault()` with no arguments when the host has never written a config.
     public static func makeDefault(templates: [String] = [], openWithApps: [AppRef] = [],
-                                   terminal: AppRef = .terminal) -> MenuConfig {
+                                   terminal: AppRef = .terminal, recentFolders: [String] = [],
+                                   sevenZip: Bool = false) -> MenuConfig {
         let itemMenus: Set<MenuKind> = [.items, .toolbar]
         let folderMenus: Set<MenuKind> = [.items, .container, .toolbar]
         var nodes: [MenuNode] = [
@@ -159,11 +163,37 @@ extension MenuConfig {
                 .entry(MenuEntry($0.name, action: .openWith(appPath: $0.path), menus: itemMenus, requires: .selection))
             }))
         }
+        nodes.append(.separator)
+        nodes.append(.entry(MenuEntry("Batch Rename…", symbol: "pencil", action: .rename, menus: itemMenus, requires: .selection)))
+        nodes.append(.entry(MenuEntry("Change Dates…", symbol: "calendar", action: .editDates,
+                                      menus: itemMenus, requires: .selection)))
+        nodes.append(.entry(MenuEntry("Permissions…", symbol: "lock.shield", action: .editPermissions,
+                                      menus: itemMenus, requires: .selection)))
         nodes.append(.submenu(title: "Toggle Flag", symbolName: "flag", children: FileFlag.allCases.map {
             .entry(MenuEntry($0.title, action: .toggleFlag($0), menus: itemMenus, requires: .selection))
         }))
         nodes.append(.entry(MenuEntry("Checksums…", symbol: "number", action: .checksums,
                                       menus: itemMenus, requires: .filesOnly)))
+        nodes.append(.separator)
+        let formats = ArchiveFormat.allCases.filter { sevenZip || !$0.needsSevenZip }
+        var compress: [MenuNode] = formats.map {
+            .entry(MenuEntry($0.title, action: .compress($0, withPassword: false), menus: itemMenus, requires: .selection))
+        }
+        if sevenZip {
+            compress.append(.entry(MenuEntry("7z with Password…", action: .compress(.sevenZip, withPassword: true),
+                                             menus: itemMenus, requires: .selection)))
+        }
+        nodes.append(.submenu(title: "Compress", symbolName: "archivebox", children: compress))
+        nodes.append(.entry(MenuEntry("Expand", symbol: "archivebox.fill", action: .expand, menus: itemMenus, requires: .archives)))
+        for (title, symbol, make) in [("Copy To", "doc.on.doc", { MenuAction.copyTo(folder: $0) }),
+                                      ("Move To", "folder", { MenuAction.moveTo(folder: $0) })] as [(String, String, (String?) -> MenuAction)] {
+            var children: [MenuNode] = recentFolders.map {
+                .entry(MenuEntry(($0 as NSString).lastPathComponent, action: make($0), menus: itemMenus, requires: .selection))
+            }
+            if !children.isEmpty { children.append(.separator) }
+            children.append(.entry(MenuEntry("Choose Folder…", action: make(nil), menus: itemMenus, requires: .selection)))
+            nodes.append(.submenu(title: title, symbolName: symbol, children: children))
+        }
         nodes.append(.separator)
         nodes.append(.entry(MenuEntry("Delete Permanently…", symbol: "trash.slash", action: .deleteImmediately,
                                       menus: itemMenus, requires: .selection)))

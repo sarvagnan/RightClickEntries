@@ -69,9 +69,171 @@ final class CommandRouter {
             case let .openInTerminal(appPath):
                 guard let folder = envelope.workingFolder else { throw Failure("No folder to open.") }
                 try await open([folder], with: appPath)
+
+            case .rename:
+                showRename(items)
+
+            case .editDates:
+                showDates(items)
+
+            case .editPermissions:
+                showPermissions(items)
+
+            case let .compress(format, withPassword):
+                try await compress(items, format: format, withPassword: withPassword)
+
+            case .expand:
+                await expand(items.filter(Archiver.isArchive))
+
+            case let .copyTo(folder):
+                try await transfer(items, mode: .copy, to: folder)
+
+            case let .moveTo(folder):
+                try await transfer(items, mode: .move, to: folder)
             }
         } catch {
             fail((error as? Failure)?.message ?? (error as? PathFormat.FormatError)?.description ?? error.localizedDescription)
+        }
+    }
+
+    // MARK: Phase 2 windows
+
+    private func showRename(_ items: [URL]) {
+        let id = "rename-\(UUID().uuidString)"
+        let model = RenameModel(files: items)
+        app.windows.show(id: id, title: items.count == 1 ? "Rename \(items[0].lastPathComponent)" : "Rename \(items.count) Items",
+                         size: CGSize(width: 760, height: 600)) {
+            RenameView(model: model, onRename: { [app] plan in
+                model.isRenaming = true
+                Task {
+                    let renamed = await app.jobs.run(plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items") { _, _ in
+                        let entry = try Renamer.apply(plan)
+                        return (entry, "Renamed \(plan.changes.count) item\(plan.changes.count == 1 ? "" : "s")")
+                    }
+                    model.isRenaming = false
+                    if renamed { app.windows.close(id) } else { model.updatePlan() }
+                }
+            }, onCancel: { [app] in app.windows.close(id) })
+        }
+    }
+
+    private func showDates(_ items: [URL]) {
+        let id = "dates-\(UUID().uuidString)"
+        app.windows.show(id: id, title: items.count == 1 ? "Dates: \(items[0].lastPathComponent)" : "Dates: \(items.count) Items",
+                         size: CGSize(width: 620, height: 380)) {
+            DatesView(files: items, onApply: { [app] change in
+                app.windows.close(id)
+                Task {
+                    await app.jobs.run("Change dates") { _, _ in
+                        let entry = try FileAttributes.setDates(change, on: items)
+                        return (entry, "Changed dates of \(items.count == 1 ? items[0].lastPathComponent : "\(items.count) items")")
+                    }
+                }
+            }, onCancel: { [app] in app.windows.close(id) })
+        }
+    }
+
+    private func showPermissions(_ items: [URL]) {
+        let id = "permissions-\(UUID().uuidString)"
+        app.windows.show(id: id, title: items.count == 1 ? "Permissions: \(items[0].lastPathComponent)" : "Permissions: \(items.count) Items",
+                         size: CGSize(width: 520, height: 420)) {
+            PermissionsView(files: items, onApply: { [app] change in
+                app.windows.close(id)
+                Task {
+                    await app.jobs.run("Change permissions") { _, _ in
+                        let entry = try FileAttributes.setPermissions(change, on: items)
+                        return (entry, "Set permissions to \(String(change.mode, radix: 8)) (\(FileAttributes.symbolic(change.mode)))")
+                    }
+                }
+            }, onCancel: { [app] in app.windows.close(id) })
+        }
+    }
+
+    // MARK: Phase 2 jobs
+
+    private func compress(_ items: [URL], format: ArchiveFormat, withPassword: Bool) async throws {
+        var password: String?
+        if withPassword {
+            password = await app.windows.askPassword(title: "Password for the 7z archive",
+                                                     message: "Anyone opening the archive will need this password. File names are encrypted too.",
+                                                     confirm: true)
+            guard password != nil else { return }
+        }
+        await app.jobs.run("Compress \(count(items, "item"))") { [password] _, cancel in
+            let (archive, entry) = try Archiver.compress(items, format: format, password: password,
+                                                         isCancelled: { cancel.isCancelled })
+            return (entry, "Created \(archive.lastPathComponent)")
+        }
+    }
+
+    private func expand(_ archives: [URL]) async {
+        for archive in archives {
+            let needsPassword = CancelFlag()
+            await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
+                do {
+                    let (result, entry) = try Archiver.expand(archive, isCancelled: { cancel.isCancelled })
+                    return (entry, "Expanded to \(result.lastPathComponent)")
+                } catch let error as ArchiveError where Self.looksPasswordProtected(error) {
+                    needsPassword.cancel()  // used as a plain flag here
+                    return (nil, "\(archive.lastPathComponent) is password-protected")
+                }
+            }
+            if needsPassword.isCancelled { await expandWithPassword(archive) }
+        }
+    }
+
+    private func expandWithPassword(_ archive: URL) async {
+        guard Archiver.sevenZipPath() != nil else {
+            fail("\(archive.lastPathComponent) needs a password, and expanding it needs 7-Zip: brew install sevenzip")
+            return
+        }
+        guard let password = await app.windows.askPassword(title: "\(archive.lastPathComponent) is password-protected",
+                                                           message: "Enter its password to expand it.", confirm: false) else { return }
+        await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
+            let (result, entry) = try Archiver.expand(archive, password: password, isCancelled: { cancel.isCancelled })
+            return (entry, "Expanded to \(result.lastPathComponent)")
+        }
+    }
+
+    nonisolated static func looksPasswordProtected(_ error: ArchiveError) -> Bool {
+        let text = error.description.lowercased()
+        return text.contains("password") || text.contains("encrypt")
+    }
+
+    private func transfer(_ items: [URL], mode: TransferMode, to folderPath: String?) async throws {
+        let folder: URL
+        if let folderPath {
+            folder = URL(filePath: folderPath, directoryHint: .isDirectory)
+        } else {
+            guard let chosen = await app.windows.chooseFolder(prompt: mode.verb,
+                                                               message: "\(mode.verb) \(count(items, "item")) to:") else { return }
+            folder = chosen
+        }
+        var plan = try Transfer.plan(items, into: folder, mode: mode)
+        plan.verify = UserDefaults.standard.bool(forKey: AppModel.verifyCopiesKey)
+        app.rememberFolder(folder)
+        if plan.conflicts.isEmpty {
+            await runTransfer(plan)
+            return
+        }
+        let id = "transfer-\(UUID().uuidString)"
+        app.windows.show(id: id, title: "\(mode.verb) to \(folder.lastPathComponent)", size: CGSize(width: 580, height: 420)) {
+            TransferConflictView(plan: plan, onStart: { [weak self, app] plan in
+                app.windows.close(id)
+                Task { await self?.runTransfer(plan) }
+            }, onCancel: { [app] in app.windows.close(id) })
+        }
+    }
+
+    private func runTransfer(_ plan: TransferPlan) async {
+        let total = max(Transfer.totalBytes(plan.items.map(\.source)), 1)
+        let what = plan.items.count == 1 ? plan.items[0].source.lastPathComponent : "\(plan.items.count) items"
+        await app.jobs.run("\(plan.mode == .copy ? "Copying" : "Moving") \(what)") { progress, cancel in
+            let result = try Transfer.apply(plan, progress: { progress(Double($0) / Double(total)) },
+                                            isCancelled: { cancel.isCancelled })
+            let skipped = result.skipped > 0 ? ", skipped \(result.skipped)" : ""
+            let verified = plan.verify ? ", verified" : ""
+            return (result.entry, "\(plan.mode == .copy ? "Copied" : "Moved") \(what) to \(plan.folder.lastPathComponent)\(skipped)\(verified)")
         }
     }
 

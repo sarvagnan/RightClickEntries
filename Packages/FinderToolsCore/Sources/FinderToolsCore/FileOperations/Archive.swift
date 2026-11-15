@@ -105,8 +105,13 @@ public enum Archiver {
                                       arguments: ["-c", "-k", "--sequesterRsrc", PathFormat.posixPath(staging), output.path(percentEncoded: false)])
             }
             guard paths.count == 1 else { throw ArchiveError("Several items need a staging folder.") }
+            // --keepParent puts a folder inside the zip as itself; for a file it would add the
+            // file's parent folder too, so files go in without it.
+            let isDirectory = (try? URL(filePath: paths[0]).resourceValues(forKeys: [.isDirectoryKey]).isDirectory)
+                ?? items[0].hasDirectoryPath
             return ArchiveCommand(executable: "/usr/bin/ditto",
-                                  arguments: ["-c", "-k", "--sequesterRsrc", "--keepParent", paths[0], output.path(percentEncoded: false)])
+                                  arguments: ["-c", "-k", "--sequesterRsrc"] + (isDirectory ? ["--keepParent"] : [])
+                                      + [paths[0], output.path(percentEncoded: false)])
         case .tarGz, .tarBz2, .tarXz, .tar:
             let compression = [ArchiveFormat.tarGz: "-z", .tarBz2: "-j", .tarXz: "-J"][format]
             var arguments = ["-c"] + (compression.map { [$0] } ?? []) + ["--no-mac-metadata", "-f", output.path(percentEncoded: false)]
