@@ -1,0 +1,206 @@
+import Foundation
+
+/// Dates and POSIX permissions: reading, planned changes, applying with a journal, restoring.
+public enum FileAttributes {
+    public struct Info: Equatable, Sendable {
+        public var url: URL
+        public var created: Date?
+        public var modified: Date?
+        public var accessed: Date?
+        /// When the item arrived in its folder (Finder's "Date Added").
+        public var added: Date?
+        public var permissions: Int
+        public var owner: String
+        public var group: String
+        public var isDirectory: Bool
+        public var isOwnedByCurrentUser: Bool
+    }
+
+    public static func read(_ url: URL, fileManager: FileManager = .default) throws -> Info {
+        let url = URL(filePath: PathFormat.posixPath(url))
+        let values = try url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey,
+                                                      .contentAccessDateKey, .addedToDirectoryDateKey, .isDirectoryKey])
+        let attributes = try fileManager.attributesOfItem(atPath: url.path(percentEncoded: false))
+        let ownerID = (attributes[.ownerAccountID] as? NSNumber)?.uint32Value
+        return Info(url: url, created: values.creationDate, modified: values.contentModificationDate,
+                    accessed: values.contentAccessDate, added: values.addedToDirectoryDate,
+                    permissions: (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0,
+                    owner: attributes[.ownerAccountName] as? String ?? ownerID.map(String.init) ?? "?",
+                    group: attributes[.groupOwnerAccountName] as? String ?? "?",
+                    isDirectory: values.isDirectory ?? false,
+                    isOwnedByCurrentUser: ownerID == getuid())
+    }
+
+
+    /// Puts back whatever `saved` recorded; nil fields are left alone.
+    public static func restore(_ saved: SavedAttributes, on url: URL, fileManager: FileManager = .default) throws {
+        var url = URL(filePath: PathFormat.posixPath(url))
+        if let permissions = saved.permissions {
+            try fileManager.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path(percentEncoded: false))
+        }
+        var values = URLResourceValues()
+        values.creationDate = saved.created
+        values.contentModificationDate = saved.modified
+        values.contentAccessDate = saved.accessed
+        if saved.created != nil || saved.modified != nil || saved.accessed != nil {
+            try url.setResourceValues(values)
+        }
+        if let added = saved.added { try setDateAdded(added, on: url) }
+    }
+
+    /// Finder's "Date Added", through `setattrlist(ATTR_CMN_ADDEDTIME)`.
+    static func setDateAdded(_ date: Date, on url: URL) throws {
+        var list = attrlist()
+        list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        list.commonattr = attrgroup_t(ATTR_CMN_ADDEDTIME)
+        // Split the reference-date seconds (what Date stores) before shifting to the Unix
+        // epoch, so a date read from the file system writes back to the same nanosecond.
+        let reference = date.timeIntervalSinceReferenceDate
+        let whole = reference.rounded(.down)
+        var nanoseconds = Int(((reference - whole) * 1e9).rounded())
+        var seconds = Int(whole) + Int(Date.timeIntervalBetween1970AndReferenceDate)
+        if nanoseconds >= 1_000_000_000 { seconds += 1; nanoseconds -= 1_000_000_000 }
+        var time = timespec(tv_sec: seconds, tv_nsec: nanoseconds)
+        if setattrlist(url.path(percentEncoded: false), &list, &time, MemoryLayout<timespec>.size, 0) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    // MARK: Dates
+
+    /// New dates for every item; nil leaves that date unchanged.
+    public struct DateChange: Equatable, Sendable {
+        public var created: Date?
+        public var modified: Date?
+        public var accessed: Date?
+        public var added: Date?
+
+        public init(created: Date? = nil, modified: Date? = nil, accessed: Date? = nil, added: Date? = nil) {
+            self.created = created
+            self.modified = modified
+            self.accessed = accessed
+            self.added = added
+        }
+
+        /// "Touch": modification and access dates set to `now`.
+        public static func touch(_ now: Date = Date()) -> DateChange { DateChange(modified: now, accessed: now) }
+
+        public var isEmpty: Bool { created == nil && modified == nil && accessed == nil && added == nil }
+    }
+
+    @discardableResult
+    public static func setDates(_ change: DateChange, on urls: [URL], fileManager: FileManager = .default) throws -> JournalEntry {
+        var steps: [UndoStep] = []
+        for url in urls {
+            let before = try read(url, fileManager: fileManager)
+            var target = before.url
+            var values = URLResourceValues()
+            values.creationDate = change.created
+            values.contentModificationDate = change.modified
+            values.contentAccessDate = change.accessed
+            // Record first, so a failure partway still undoes what changed.
+            steps.append(.attributes(path: target.path(percentEncoded: false),
+                                     saved: SavedAttributes(created: before.created, modified: before.modified,
+                                                            accessed: before.accessed, added: before.added)))
+            do {
+                if change.created != nil || change.modified != nil || change.accessed != nil {
+                    try target.setResourceValues(values)
+                }
+                if let added = change.added { try setDateAdded(added, on: target) }
+            } catch {
+                throw PartialFailure(entry: JournalEntry(title: dateTitle(urls), steps: steps), underlying: error)
+            }
+        }
+        return JournalEntry(title: dateTitle(urls), steps: steps)
+    }
+
+    private static func dateTitle(_ urls: [URL]) -> String {
+        urls.count == 1 ? "Change Dates of \(urls[0].lastPathComponent)" : "Change Dates of \(urls.count) Items"
+    }
+
+    // MARK: Permissions
+
+    /// Bits a permissions change sets. With `recursive`, the same mode goes to everything
+    /// inside folders, except that files only keep execute bits if they already had one
+    /// (like chmod's `X`), so documents don't become executable.
+    public struct PermissionChange: Equatable, Sendable {
+        public var mode: Int
+        public var recursive: Bool
+
+        public init(mode: Int, recursive: Bool = false) {
+            self.mode = mode & 0o7777
+            self.recursive = recursive
+        }
+
+        func mode(for info: Info, isTopLevel: Bool) -> Int {
+            if info.isDirectory || isTopLevel { return mode }
+            let executable = info.permissions & 0o111 != 0
+            return executable ? mode : mode & ~0o111
+        }
+    }
+
+    /// Every item the change touches: the items themselves, plus their contents if recursive.
+    public static func permissionTargets(_ change: PermissionChange, on urls: [URL],
+                                         fileManager: FileManager = .default) -> [(url: URL, isTopLevel: Bool)] {
+        var targets: [(URL, Bool)] = []
+        for url in urls {
+            let item = URL(filePath: PathFormat.posixPath(url))
+            targets.append((item, true))
+            guard change.recursive, (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                  let enumerator = fileManager.enumerator(at: item, includingPropertiesForKeys: nil) else { continue }
+            for case let child as URL in enumerator { targets.append((child, false)) }
+        }
+        return targets
+    }
+
+    @discardableResult
+    public static func setPermissions(_ change: PermissionChange, on urls: [URL],
+                                      fileManager: FileManager = .default) throws -> JournalEntry {
+        let title = urls.count == 1 ? "Change Permissions of \(urls[0].lastPathComponent)"
+            : "Change Permissions of \(urls.count) Items"
+        var steps: [UndoStep] = []
+        for (url, isTopLevel) in permissionTargets(change, on: urls, fileManager: fileManager) {
+            let before = try read(url, fileManager: fileManager)
+            let newMode = change.mode(for: before, isTopLevel: isTopLevel)
+            guard newMode != before.permissions else { continue }
+            steps.append(.attributes(path: before.url.path(percentEncoded: false), saved: SavedAttributes(permissions: before.permissions)))
+            do {
+                try fileManager.setAttributes([.posixPermissions: newMode], ofItemAtPath: before.url.path(percentEncoded: false))
+            } catch {
+                steps.removeLast()
+                throw PartialFailure(entry: JournalEntry(title: title, steps: steps), underlying: error)
+            }
+        }
+        return JournalEntry(title: title, steps: steps)
+    }
+
+    /// `rwxr-x---` style, with s/S and t/T for the special bits, like `ls -l`.
+    public static func symbolic(_ mode: Int) -> String {
+        func triad(_ shift: Int, special: Bool, specialChar: Character) -> String {
+            let bits = (mode >> shift) & 0o7
+            let r = bits & 4 != 0 ? "r" : "-"
+            let w = bits & 2 != 0 ? "w" : "-"
+            let executable = bits & 1 != 0
+            let x: Character = special ? (executable ? specialChar : Character(specialChar.uppercased())) : (executable ? "x" : "-")
+            return r + w + String(x)
+        }
+        return triad(6, special: mode & 0o4000 != 0, specialChar: "s")
+            + triad(3, special: mode & 0o2000 != 0, specialChar: "s")
+            + triad(0, special: mode & 0o1000 != 0, specialChar: "t")
+    }
+
+    /// Parses "755", "0755" or "4755"; nil if it isn't octal or is out of range.
+    public static func parseOctal(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard (1...4).contains(trimmed.count), let value = Int(trimmed, radix: 8), value <= 0o7777 else { return nil }
+        return value
+    }
+}
+
+/// An operation that stopped partway. `entry` records what was done, so it can be undone.
+public struct PartialFailure: Error, Sendable {
+    public var entry: JournalEntry
+    public var underlying: any Error
+
+    public var message: String { (underlying as NSError).localizedDescription }
+}

@@ -1,0 +1,203 @@
+import Foundation
+
+/// One thing an operation did, recorded so it can be reversed.
+public enum UndoStep: Codable, Hashable, Sendable {
+    /// Undo renames `to` back to `from`.
+    case renamed(from: String, to: String)
+    /// A new item; undo moves it to the Trash (never deletes outright).
+    case created(path: String)
+    /// Undo moves `to` back to `from`.
+    case moved(from: String, to: String)
+    /// Something the operation replaced was put in the Trash; undo puts it back.
+    case trashed(original: String, trashedAt: String)
+    /// Dates or permissions as they were before; undo restores them.
+    case attributes(path: String, saved: SavedAttributes)
+    /// An emptied folder was removed (after merging its contents elsewhere); undo recreates it.
+    case removedEmptyFolder(path: String)
+}
+
+public struct SavedAttributes: Codable, Hashable, Sendable {
+    public var created: Date?
+    public var modified: Date?
+    public var accessed: Date?
+    public var added: Date?
+    public var permissions: Int?
+
+    public init(created: Date? = nil, modified: Date? = nil, accessed: Date? = nil, added: Date? = nil,
+                permissions: Int? = nil) {
+        self.created = created
+        self.modified = modified
+        self.accessed = accessed
+        self.added = added
+        self.permissions = permissions
+    }
+}
+
+public struct JournalEntry: Codable, Hashable, Identifiable, Sendable {
+    public var id = UUID()
+    public var date = Date()
+    /// What the operation was, for "Undo <title>".
+    public var title: String
+    public var steps: [UndoStep]
+
+    public init(title: String, steps: [UndoStep]) {
+        self.title = title
+        self.steps = steps
+    }
+}
+
+/// The recent operations that can be undone, newest last, kept in a JSON file.
+public struct Journal: Sendable {
+    public static let limit = 50
+    public let url: URL
+
+    public init(url: URL = MenuConfigStore.directory.appending(path: "Journal.json")) {
+        self.url = url
+    }
+
+    public func entries() -> [JournalEntry] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([JournalEntry].self, from: data)) ?? []
+    }
+
+    public func append(_ entry: JournalEntry) throws {
+        guard !entry.steps.isEmpty else { return }
+        try save((entries() + [entry]).suffix(Self.limit))
+    }
+
+    public func remove(_ id: UUID) throws {
+        try save(entries().filter { $0.id != id })
+    }
+
+    private func save<C: Collection>(_ entries: C) throws where C.Element == JournalEntry {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(Array(entries)).write(to: url, options: .atomic)
+    }
+}
+
+/// Reverses a journal entry.
+public enum Undo {
+    public struct Failure: Error, Equatable, Sendable {
+        public var path: String
+        public var message: String
+    }
+
+    /// Reverses the steps newest-first. Keeps going past failures and returns them; an empty
+    /// result means everything was put back.
+    public static func undo(_ entry: JournalEntry, fileManager: FileManager = .default) -> [Failure] {
+        var failures: [Failure] = []
+        var steps = entry.steps[...]
+        while let step = steps.popLast() {
+            // Consecutive renames are reversed together so swaps and cycles work.
+            if case .renamed = step {
+                var renames: [(URL, URL)] = []
+                var current: UndoStep? = step
+                while case let .renamed(from, to)? = current {
+                    renames.append((URL(filePath: to), URL(filePath: from)))
+                    if case .renamed? = steps.last { current = steps.popLast() } else { current = nil }
+                }
+                do { try BatchMove.apply(renames, fileManager: fileManager) } catch {
+                    failures.append(Failure(path: renames.first?.0.path(percentEncoded: false) ?? "", message: describe(error)))
+                }
+                continue
+            }
+            do { try reverse(step, fileManager: fileManager) } catch {
+                failures.append(Failure(path: step.primaryPath, message: describe(error)))
+            }
+        }
+        return failures
+    }
+
+    private static func reverse(_ step: UndoStep, fileManager: FileManager) throws {
+        switch step {
+        case .renamed:
+            break  // handled in batches above
+        case let .created(path):
+            guard exists(path, fileManager) else { return }
+            try fileManager.trashItem(at: URL(filePath: path), resultingItemURL: nil)
+        case let .moved(from, to):
+            guard !exists(from, fileManager) else { throw UndoError.occupied(from) }
+            try fileManager.moveItem(at: URL(filePath: to), to: URL(filePath: from))
+        case let .trashed(original, trashedAt):
+            if exists(original, fileManager) {
+                // Whatever replaced it goes to the Trash first.
+                try fileManager.trashItem(at: URL(filePath: original), resultingItemURL: nil)
+            }
+            try fileManager.moveItem(at: URL(filePath: trashedAt), to: URL(filePath: original))
+        case let .attributes(path, saved):
+            try FileAttributes.restore(saved, on: URL(filePath: path))
+        case let .removedEmptyFolder(path):
+            try fileManager.createDirectory(atPath: path, withIntermediateDirectories: true)
+        }
+    }
+
+    private static func exists(_ path: String, _ fileManager: FileManager) -> Bool {
+        (try? fileManager.attributesOfItem(atPath: path)) != nil
+    }
+
+    static func describe(_ error: Error) -> String {
+        if let error = error as? UndoError { return error.description }
+        return (error as NSError).localizedDescription
+    }
+}
+
+enum UndoError: Error, CustomStringConvertible {
+    case occupied(String)
+
+    var description: String {
+        switch self {
+        case let .occupied(path): "Something is already at \(path)."
+        }
+    }
+}
+
+extension UndoStep {
+    var primaryPath: String {
+        switch self {
+        case let .renamed(_, to): to
+        case let .created(path): path
+        case let .moved(_, to): to
+        case let .trashed(original, _): original
+        case let .attributes(path, _): path
+        case let .removedEmptyFolder(path): path
+        }
+    }
+}
+
+/// Moves several items at once in two phases (each to a temporary name, then to its final
+/// name), so swaps, cycles and case-only renames work. Rolls back on failure.
+public enum BatchMove {
+    public static func apply(_ moves: [(from: URL, to: URL)], fileManager: FileManager = .default) throws {
+        var staged: [(temp: URL, from: URL, to: URL)] = []
+        do {
+            for (index, move) in moves.enumerated() {
+                let from = URL(filePath: PathFormat.posixPath(move.from))
+                let temp = from.deletingLastPathComponent().appending(path: ".ft-move-\(UUID().uuidString)-\(index)")
+                try fileManager.moveItem(at: from, to: temp)
+                staged.append((temp, from, URL(filePath: PathFormat.posixPath(move.to))))
+            }
+        } catch {
+            for item in staged.reversed() { try? fileManager.moveItem(at: item.temp, to: item.from) }
+            throw error
+        }
+        var done: [(temp: URL, from: URL, to: URL)] = []
+        do {
+            for item in staged {
+                if (try? fileManager.attributesOfItem(atPath: item.to.path(percentEncoded: false))) != nil {
+                    throw UndoError.occupied(item.to.path(percentEncoded: false))
+                }
+                try fileManager.moveItem(at: item.temp, to: item.to)
+                done.append(item)
+            }
+        } catch {
+            for item in done.reversed() { try? fileManager.moveItem(at: item.to, to: item.temp) }
+            for item in staged.reversed() { try? fileManager.moveItem(at: item.temp, to: item.from) }
+            throw error
+        }
+    }
+}
