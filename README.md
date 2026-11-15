@@ -23,10 +23,28 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Permissions… (owner/group/everyone, special bits, octal, recursive) | a selection |
 | Toggle Flag ▸ Hidden, Extension Hidden, Locked, Excluded from Time Machine | a selection |
 | Checksums… | files only |
+| Access Control… (ACL entries, inheritance, effective access for a user) | a selection |
+| Compare in <tool> (FileMerge, Kaleidoscope, BBEdit, VS Code or Beyond Compare; pick in Settings) | exactly two files |
+| Compare Folders… (differences, then update either way, mirror, or two-way) | exactly two folders |
+| Show Sizes… (largest first, drill down, reveal, Move to Trash) | everything |
+| Scripts ▸ one entry per script in the Scripts folder | per script |
 | Compress ▸ ZIP, TAR.GZ, TAR.BZ2, TAR.XZ, TAR (and 7z, 7z with password, if 7-Zip is installed) | a selection |
 | Expand | archives only |
 | Copy To / Move To ▸ recent folders, Choose Folder… (conflict choices, merge, optional SHA-256 verify) | a selection |
 | Delete Permanently… (hold Option to skip the confirmation) | a selection |
+
+### Scripts
+
+Put scripts in `~/Library/Application Support/FinderTools/Scripts`. Supported types are executables, `.sh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`.
+
+An optional `<script file>.json` beside a script sets its title, icon, which menus it appears in, what selection it needs and which file extensions it accepts. It can also open an output window, which always opens when a script fails. The folder's `README.txt` has the details.
+
+### Folder sync
+
+Compare Folders… lists the differences and syncs in one of these modes:
+- **Update one way:** copies new and changed items, and deletes nothing.
+- **Mirror:** also moves extra items on the other side to the Trash.
+- **Two-way:** without a record of the last sync, a deletion can't be told apart from a new file. So this mode copies newer files both ways and deletes nothing. Files changed on both sides with the same date are left alone.
 
 ### Undo
 

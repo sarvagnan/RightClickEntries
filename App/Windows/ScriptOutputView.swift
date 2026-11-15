@@ -1,0 +1,74 @@
+import AppKit
+import Observation
+import SwiftUI
+
+@MainActor @Observable
+final class ScriptOutputModel {
+    let title: String
+    private(set) var text = ""
+    /// nil while running.
+    private(set) var status: Int32?
+    private(set) var cancelled = false
+    let cancel = CancelFlag()
+
+    init(title: String) { self.title = title }
+
+    func append(_ chunk: String) {
+        text += chunk
+        // Keep the window responsive for very chatty scripts.
+        if text.count > 1_000_000 { text = "…\n" + String(text.suffix(800_000)) }
+    }
+
+    func finish(_ status: Int32?, cancelled: Bool = false) {
+        self.status = status ?? -1
+        self.cancelled = cancelled
+    }
+}
+
+struct ScriptOutputView: View {
+    let model: ScriptOutputModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(model.text.isEmpty ? (model.status == nil ? "Running…" : "(no output)") : model.text)
+                        .font(.body.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .id("end")
+                }
+                .onChange(of: model.text) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            .accessibilityIdentifier("script-output")
+            Divider()
+            HStack {
+                statusLabel
+                Spacer()
+                Button("Copy Output") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(model.text, forType: .string)
+                }
+                .disabled(model.text.isEmpty)
+                if model.status == nil {
+                    Button("Stop") { model.cancel.cancel() }
+                }
+            }
+            .padding(10)
+        }
+        .frame(minWidth: 520, minHeight: 300)
+    }
+
+    @ViewBuilder private var statusLabel: some View {
+        switch model.status {
+        case nil:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Running") }
+        case 0?:
+            Label("Finished", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case let code?:
+            Label(model.cancelled ? "Stopped" : "Exited with status \(code)", systemImage: "xmark.circle.fill")
+                .foregroundStyle(model.cancelled ? Color.secondary : Color.red)
+        }
+    }
+}

@@ -224,7 +224,7 @@ public enum ACL {
         var copy = uuid
         var buffer = [CChar](repeating: 0, count: 37)
         uuid_unparse_upper(&copy.0, &buffer)
-        return String(cString: buffer)
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     public static func user(named name: String) -> ACLPrincipal? {

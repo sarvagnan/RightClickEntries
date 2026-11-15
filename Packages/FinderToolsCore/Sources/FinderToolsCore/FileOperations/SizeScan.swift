@@ -42,6 +42,11 @@ public enum SizeScanner {
     public struct Progress: Sendable {
         public var items: Int
         public var bytes: Int64
+
+        public init(items: Int, bytes: Int64) {
+            self.items = items
+            self.bytes = bytes
+        }
     }
 
     /// Scans with fts: allocated sizes, hard links counted once, other volumes skipped.

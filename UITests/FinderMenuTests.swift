@@ -11,6 +11,8 @@ final class FinderMenuTests: XCTestCase {
     static let hostID = "local.findertools.FinderTools"
     static let fixtures = "/Users/Shared/FinderToolsFixtures"
     static let externalVolume = "/Volumes/FTExternal"
+    /// A folder with only a couple of items, so there's empty space to right-click.
+    static let roomy = "/Users/Shared/FinderToolsFixtures/Roomy"
 
     let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
     let host = XCUIApplication(bundleIdentifier: hostID)
@@ -52,11 +54,11 @@ final class FinderMenuTests: XCTestCase {
     }
 
     func test02_containerMenuCopiesTheFolder() throws {
-        let window = openFolder(Self.fixtures)
+        let window = openFolder(Self.roomy)
         clearPasteboard()
         emptySpace(in: window).rightClick()
         choose("Copy Path", "POSIX Path")
-        try expectPasteboard(Self.fixtures)
+        try expectPasteboard(Self.roomy)
     }
 
     func test03_worksOnAnotherVolume() throws {
@@ -93,7 +95,7 @@ final class FinderMenuTests: XCTestCase {
 
     /// Needs the host's config (templates), so this also proves the extension can read it.
     func test05_newFileFromTemplate() throws {
-        let window = openFolder(Self.fixtures)
+        let window = openFolder(Self.roomy)
         emptySpace(in: window).rightClick()
         choose("New File", "Text File")
         XCTAssertTrue(item(named: "Text File.txt", in: window).exists)
@@ -152,7 +154,7 @@ final class FinderMenuTests: XCTestCase {
     }
 
     func test10_openInTerminal() throws {
-        let window = openFolder(Self.fixtures)
+        let window = openFolder(Self.roomy)
         emptySpace(in: window).rightClick()
         choose("Open in Terminal")
         let terminal = XCUIApplication(bundleIdentifier: "com.apple.Terminal")
@@ -309,6 +311,89 @@ final class FinderMenuTests: XCTestCase {
         let dest = openFolder("\(Self.fixtures)/Dest")
         XCTAssertTrue(waitForDisappearance(of: "copy-me 2.txt", in: dest))
         XCTAssertTrue(item(named: "copy-me.txt", in: dest).exists)
+    }
+
+    // MARK: Phase 3
+
+    func test18_compareFoldersAndSync() throws {
+        let window = openFolder(Self.fixtures)
+        item(named: "SyncL", in: window).click()
+        XCUIElement.perform(withKeyModifiers: .command) { item(named: "SyncR", in: window).click() }
+        item(named: "SyncR", in: window).rightClick()
+        choose("Compare Folders…")
+        let sync = hostWindow("Compare SyncL and SyncR")
+        let apply = sync.buttons["sync-apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 10))
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: apply)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 15), .completed, "Nothing to sync")
+        screenshot(sync, "Compare Folders")
+        apply.click()
+        let right = openFolder("\(Self.fixtures)/SyncR")
+        XCTAssertTrue(item(named: "only-left.txt", in: right).exists)
+    }
+
+    func test19_scriptWithOutputWindow() throws {
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "abc.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Scripts", "Count Lines")
+        let output = hostWindow("Count Lines")
+        let finished = output.staticTexts["Finished"]
+        XCTAssertTrue(finished.waitForExistence(timeout: 15), "The script didn't finish")
+        let text = output.descendants(matching: .staticText).matching(NSPredicate(format: "value CONTAINS 'abc.txt'")).firstMatch
+        XCTAssertTrue(text.exists, "No output mentioning abc.txt")
+        screenshot(output, "Script output")
+        output.typeKey("w", modifierFlags: .command)
+    }
+
+    func test20_showSizes() throws {
+        let window = openFolder(Self.roomy)
+        emptySpace(in: window).rightClick()
+        choose("Show Sizes…")
+        let sizes = hostWindow("Sizes: Roomy")
+        let list = sizes.descendants(matching: .any)["size-list"]
+        XCTAssertTrue(list.waitForExistence(timeout: 20), "The scan didn't finish")
+        // Rows combine their children for VoiceOver, so the name can be in the label or the value.
+        let row = sizes.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'big.bin' OR value CONTAINS 'big.bin'"))
+        XCTAssertTrue(row.firstMatch.waitForExistence(timeout: 5), "No big.bin row")
+        screenshot(sizes, "Sizes")
+        sizes.typeKey("w", modifierFlags: .command)
+    }
+
+    func test21_accessControl() throws {
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "acl.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Access Control…")
+        let acl = hostWindow("Access Control: acl.txt")
+        acl.buttons["Add entry"].click()
+        acl.buttons["acl-apply"].click()
+        let undo = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: acl.buttons["acl-apply"])
+        XCTAssertEqual(XCTWaiter.wait(for: [undo], timeout: 10), .completed, "Apply didn't save")
+        acl.radioButtons["Effective Access"].firstMatch.click()
+        let allowed = acl.images.matching(NSPredicate(format: "label == 'Allowed'")).firstMatch
+        XCTAssertTrue(allowed.waitForExistence(timeout: 5))
+        screenshot(acl, "Access Control")
+        acl.typeKey("w", modifierFlags: .command)
+    }
+
+    func test22_compareFilesInFileMerge() throws {
+        let window = openFolder(Self.fixtures)
+        item(named: "alpha.txt", in: window).click()
+        XCUIElement.perform(withKeyModifiers: .command) { item(named: "abc.txt", in: window).click() }
+        item(named: "abc.txt", in: window).rightClick()
+        choose("Compare in FileMerge")
+        // XCUITest can't resolve FileMerge inside the VM's shared Xcode, so look for the process.
+        let deadline = Date().addingTimeInterval(30)
+        var running: [NSRunningApplication] = []
+        while running.isEmpty, Date() < deadline {
+            running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.FileMerge")
+            if running.isEmpty { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        XCTAssertFalse(running.isEmpty, "FileMerge didn't open")
+        running.forEach { $0.terminate() }
     }
 
     // MARK: Helpers

@@ -104,6 +104,7 @@ struct StatusMenu: View {
         Divider()
         Button("System Setup…") { app.showSetup() }
         Button("Open Templates Folder") { app.openTemplatesFolder() }
+        Button("Open Scripts Folder") { NSWorkspace.shared.open(ScriptCatalog.folder) }
         SettingsLink()
             .keyboardShortcut(",")
         Divider()
@@ -133,6 +134,7 @@ struct GeneralSettings: View {
     let app: AppModel
     @AppStorage(ConfigPublisher.terminalPathKey) private var terminalPath = ""
     @AppStorage(AppModel.verifyCopiesKey) private var verifyCopies = false
+    @AppStorage(ConfigPublisher.compareToolKey) private var compareTool = ""
 
     var body: some View {
         Form {
@@ -150,12 +152,28 @@ struct GeneralSettings: View {
                 Button("Open Templates Folder") { app.openTemplatesFolder() }
             }
             Toggle("Verify copies by default (compare SHA-256)", isOn: $verifyCopies)
+            if CompareTool.installed.isEmpty {
+                LabeledContent("Compare files") {
+                    Text("Install FileMerge (Xcode), Kaleidoscope, BBEdit, VS Code or Beyond Compare").foregroundStyle(.secondary)
+                }
+            } else {
+                Picker("Compare files with", selection: $compareTool) {
+                    ForEach(CompareTool.installed, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }
+                .onChange(of: compareTool) { app.publisher.publish() }
+            }
+            LabeledContent("Scripts") {
+                Button("Open Scripts Folder") { NSWorkspace.shared.open(ScriptCatalog.folder) }
+            }
             LabeledContent("7z archives") {
                 Text(Archiver.sevenZipPath().map { "Using \($0)" } ?? "Install 7-Zip to enable: brew install sevenzip")
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .onAppear { if terminalPath.isEmpty { terminalPath = app.publisher.terminal.path } }
+        .onAppear {
+            if terminalPath.isEmpty { terminalPath = app.publisher.terminal.path }
+            if compareTool.isEmpty { compareTool = app.publisher.compareTool?.rawValue ?? "" }
+        }
     }
 }

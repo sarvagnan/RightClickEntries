@@ -6,6 +6,7 @@ import os
 @MainActor
 final class ConfigPublisher {
     static let terminalPathKey = "terminalAppPath"
+    static let compareToolKey = "compareTool"
 
     /// Terminals offered in Settings, by bundle identifier.
     static let knownTerminals = [
@@ -20,7 +21,7 @@ final class ConfigPublisher {
     ]
 
     private let log = Logger(subsystem: "local.findertools.FinderTools", category: "ConfigPublisher")
-    private var watcher: DispatchSourceFileSystemObject?
+    private var watchers: [String: DispatchSourceFileSystemObject] = [:]
     private(set) var lastPublished: MenuConfig?
     private(set) var lastError: String?
 
@@ -30,6 +31,12 @@ final class ConfigPublisher {
             let name = FileManager.default.displayName(atPath: url.path(percentEncoded: false))
             return AppRef(name: (name as NSString).deletingPathExtension, path: url.path(percentEncoded: false))
         }
+    }
+
+    var compareTool: CompareTool? {
+        let installed = CompareTool.installed
+        let chosen = UserDefaults.standard.string(forKey: Self.compareToolKey).flatMap(CompareTool.init(rawValue:))
+        return installed.first { $0 == chosen } ?? installed.first
     }
 
     var terminal: AppRef {
@@ -44,13 +51,16 @@ final class ConfigPublisher {
         return MenuConfig.makeDefault(templates: Templates.list(in: MenuConfigStore.templatesURL),
                                       openWithApps: Self.installedApps(Self.knownEditors),
                                       terminal: terminal, recentFolders: recents,
-                                      sevenZip: Archiver.sevenZipPath() != nil)
+                                      sevenZip: Archiver.sevenZipPath() != nil,
+                                      compareTool: compareTool.flatMap { tool in tool.executable.map { AppRef(name: tool.title, path: $0) } },
+                                      scripts: ScriptCatalog.load())
     }
 
     /// Seeds templates on first run, then writes the config if it changed.
     func publish() {
         do {
             try Templates.seedIfNeeded(at: MenuConfigStore.templatesURL)
+            try ScriptCatalog.seedIfNeeded()
             let config = makeConfig()
             if (try? MenuConfigStore.load()) != config {
                 try MenuConfigStore.save(config)
@@ -62,25 +72,27 @@ final class ConfigPublisher {
             lastError = error.localizedDescription
             log.error("Couldn't publish the menu config: \(error.localizedDescription, privacy: .public)")
         }
-        watchTemplates()
+        watch(MenuConfigStore.templatesURL)
+        watch(ScriptCatalog.folder)
     }
 
-    /// Republishes when a template is added, removed or renamed.
-    private func watchTemplates() {
-        guard watcher == nil else { return }
-        let fd = open(MenuConfigStore.templatesURL.path(percentEncoded: false), O_EVTONLY)
+    /// Republishes when something in a watched folder is added, removed or renamed.
+    private func watch(_ folder: URL) {
+        let key = folder.path(percentEncoded: false)
+        guard watchers[key] == nil else { return }
+        let fd = open(key, O_EVTONLY)
         guard fd >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete],
                                                                queue: .main)
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                self?.watcher?.cancel()
-                self?.watcher = nil
+                self?.watchers[key]?.cancel()
+                self?.watchers[key] = nil
                 self?.publish()
             }
         }
         source.setCancelHandler { close(fd) }
-        watcher = source
+        watchers[key] = source
         source.resume()
     }
 }

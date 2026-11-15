@@ -35,6 +35,13 @@ public struct ArchiveCommand: Equatable, Sendable {
     public var arguments: [String]
     public var directory: URL?
     public var environment: [String: String] = [:]
+
+    public init(executable: String, arguments: [String], directory: URL? = nil, environment: [String: String] = [:]) {
+        self.executable = executable
+        self.arguments = arguments
+        self.directory = directory
+        self.environment = environment
+    }
 }
 
 public struct ArchiveError: Error, Equatable, CustomStringConvertible, Sendable {

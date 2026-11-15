@@ -90,6 +90,25 @@ final class CommandRouter {
 
             case let .moveTo(folder):
                 try await transfer(items, mode: .move, to: folder)
+
+            case let .compareFiles(tool):
+                try compareFiles(items, tool: tool)
+
+            case .compareFolders:
+                guard items.count == 2 else { throw Failure("Select exactly two folders to compare.") }
+                showSync(left: items[0], right: items[1])
+
+            case let .runScript(path, showsOutput):
+                try runScript(at: path, envelope: envelope, showOutput: showsOutput)
+
+            case .showSizes:
+                let folder = items.count == 1 && items[0].hasDirectoryPath ? items[0] : envelope.workingFolder
+                guard let folder else { throw Failure("No folder to measure.") }
+                showSizes(folder)
+
+            case .editACL:
+                guard let item = items.first else { throw Failure("Nothing selected.") }
+                showACL(item)
             }
         } catch {
             fail((error as? Failure)?.message ?? (error as? PathFormat.FormatError)?.description ?? error.localizedDescription)
@@ -234,6 +253,123 @@ final class CommandRouter {
             let skipped = result.skipped > 0 ? ", skipped \(result.skipped)" : ""
             let verified = plan.verify ? ", verified" : ""
             return (result.entry, "\(plan.mode == .copy ? "Copied" : "Moved") \(what) to \(plan.folder.lastPathComponent)\(skipped)\(verified)")
+        }
+    }
+
+    // MARK: Phase 3
+
+    /// Compare tools keep running after we start them; hold on until they exit.
+    private var running: Set<Process> = []
+
+    private func compareFiles(_ items: [URL], tool: String) throws {
+        guard items.count == 2 else { throw Failure("Select exactly two files to compare.") }
+        let command = CompareTool.allCases.first { $0.executable == tool }?.command(items[0], items[1])
+            ?? ArchiveCommand(executable: tool, arguments: items.map { PathFormat.posixPath($0) })
+        guard FileManager.default.isExecutableFile(atPath: command.executable) else {
+            throw Failure("The compare tool at \(tool) is missing. Pick another in Settings.")
+        }
+        let process = Process()
+        process.executableURL = URL(filePath: command.executable)
+        process.arguments = command.arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] finished in
+            Task { @MainActor in self?.running.remove(finished) }
+        }
+        try process.run()
+        running.insert(process)
+        succeed("Comparing \(items[0].lastPathComponent) and \(items[1].lastPathComponent)")
+    }
+
+    private func showSync(left: URL, right: URL) {
+        let id = "sync-\(PathFormat.posixPath(left))|\(PathFormat.posixPath(right))"
+        let model = SyncModel(left: left, right: right)
+        app.windows.show(id: id, title: "Compare \(left.lastPathComponent) and \(right.lastPathComponent)",
+                         size: CGSize(width: 820, height: 560)) {
+            SyncView(model: model, onApply: { [app] model in
+                let (actions, left, right) = (model.actions, model.left, model.right)
+                Task {
+                    await app.jobs.run("Sync \(left.lastPathComponent) and \(right.lastPathComponent)") { _, cancel in
+                        let entry = try FolderCompare.apply(actions, left: left, right: right, isCancelled: { cancel.isCancelled })
+                        return (entry, "Synced \(actions.filter(\.enabled).count) items between \(left.lastPathComponent) and \(right.lastPathComponent)")
+                    }
+                    await model.scan()
+                }
+            }, onClose: { [app] in app.windows.close(id) })
+        }
+    }
+
+    private func runScript(at path: String, envelope: CommandEnvelope, showOutput: Bool) throws {
+        guard let script = ScriptCatalog.load().first(where: { PathFormat.posixPath($0.url) == PathFormat.posixPath(URL(filePath: path)) }) else {
+            throw Failure("The script \(URL(filePath: path).lastPathComponent) is gone. Check the Scripts folder.")
+        }
+        let command = ScriptCatalog.command(for: script, envelope: envelope)
+        let model = ScriptOutputModel(title: script.title)
+        let id = "script-\(UUID().uuidString)"
+        func showWindow() {
+            app.windows.show(id: id, title: script.title, size: CGSize(width: 640, height: 400)) { ScriptOutputView(model: model) }
+        }
+        if showOutput { showWindow() }
+        let cancel = model.cancel
+        Task {
+            let output: @Sendable (String) -> Void = { chunk in Task { @MainActor in model.append(chunk) } }
+            let result = await Task.detached { Result { try ScriptRunner.run(command, output: output, isCancelled: { cancel.isCancelled }) } }.value
+            // Let queued output land before reporting.
+            await Task.yield()
+            switch result {
+            case let .success(status):
+                model.finish(status)
+                if status == 0 {
+                    succeed("Ran \(script.title)")
+                } else {
+                    if !showOutput { showWindow() }
+                    fail("\(script.title) exited with status \(status)")
+                }
+            case .failure(is CancellationError):
+                model.finish(nil, cancelled: true)
+                succeed("Stopped \(script.title)")
+            case let .failure(error):
+                model.finish(nil)
+                model.append(error.localizedDescription)
+                if !showOutput { showWindow() }
+                fail("Couldn't run \(script.title): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func showSizes(_ folder: URL) {
+        let id = "sizes-\(PathFormat.posixPath(folder))"
+        let model = SizeBrowserModel(root: folder)
+        app.windows.show(id: id, title: "Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560)) {
+            SizeBrowserView(model: model, onTrash: { [app] node in
+                Task {
+                    let ok = await app.jobs.run("Move \(node.name) to the Trash") { _, _ in
+                        var trashed: NSURL?
+                        try FileManager.default.trashItem(at: node.url, resultingItemURL: &trashed)
+                        let steps: [UndoStep] = (trashed as URL?).map {
+                            [.trashed(original: node.path, trashedAt: $0.path(percentEncoded: false))]
+                        } ?? []
+                        return (JournalEntry(title: "Move \(node.name) to the Trash", steps: steps), "Moved \(node.name) to the Trash")
+                    }
+                    if ok { model.removed(node) }
+                }
+            })
+        }
+    }
+
+    private func showACL(_ item: URL) {
+        let id = "acl-\(PathFormat.posixPath(item))"
+        let model = ACLModel(url: item)
+        app.windows.show(id: id, title: "Access Control: \(item.lastPathComponent)", size: CGSize(width: 760, height: 560)) {
+            ACLView(model: model, onApply: { [app] model in
+                let (entries, url) = (model.entries, model.url)
+                Task {
+                    await app.jobs.run("Change ACL") { _, _ in
+                        (try ACL.write(entries, to: url), "Changed the ACL of \(url.lastPathComponent)")
+                    }
+                    model.reload()
+                }
+            }, onClose: { [app] in app.windows.close(id) })
         }
     }
 
