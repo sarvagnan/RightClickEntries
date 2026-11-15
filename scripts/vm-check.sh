@@ -37,6 +37,8 @@ xcodebuild build-for-testing -project FinderTools.xcodeproj -scheme FinderTools 
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/vm-derived \
     > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
 mkdir "$run/products"
+# FINDERTOOLS_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.
+[ -z "${FINDERTOOLS_ONLY:-}" ] || echo "$FINDERTOOLS_ONLY" > "$run/only"
 cp -R build/vm-derived/Build/Products/. "$run/products/"
 
 # Two VMs at once (another project's, or a second run) starve each other and make Finder's

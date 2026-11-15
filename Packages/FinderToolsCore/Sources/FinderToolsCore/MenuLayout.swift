@@ -1,0 +1,331 @@
+import Foundation
+import UniformTypeIdentifiers
+
+// MARK: Visibility rules
+
+/// When a rule's items appear. Evaluated by the extension while Finder waits, so every
+/// condition looks only at the URLs (names, extensions, a trailing slash for folders).
+public struct VisibilityRule: Codable, Hashable, Sendable {
+    public enum Match: String, Codable, CaseIterable, Sendable {
+        case all, any
+        public var title: String { self == .all ? "All conditions" : "Any condition" }
+    }
+
+    public var match: Match
+    public var conditions: [Condition]
+
+    public init(match: Match = .all, conditions: [Condition] = []) {
+        self.match = match
+        self.conditions = conditions
+    }
+
+    /// No conditions: always shown.
+    public func matches(kind: MenuKind, selection: [URL]) -> Bool {
+        guard !conditions.isEmpty else { return true }
+        let results = conditions.lazy.map { $0.matches(kind: kind, selection: selection) }
+        return match == .all ? results.allSatisfy { $0 } : results.contains(true)
+    }
+}
+
+public enum ItemKind: String, Codable, CaseIterable, Sendable {
+    case file, folder, app, package
+
+    public var title: String { rawValue.capitalized }
+}
+
+public enum Condition: Codable, Hashable, Sendable {
+    /// Every selected item is of this kind.
+    case kind(ItemKind)
+    case nameContains(String)
+    case nameBeginsWith(String)
+    case nameEndsWith(String)
+    case nameMatches(regex: String)
+    /// Every selected item has one of these extensions (no leading dot, any case).
+    case fileExtension([String])
+    /// Every selected item's type conforms to this UTI, e.g. `public.image`.
+    case conformsTo(String)
+    case count(min: Int, max: Int?)
+    case menu(Set<MenuKind>)
+
+    public var title: String {
+        switch self {
+        case let .kind(kind): "Kind is \(kind.title)"
+        case let .nameContains(text): "Name contains “\(text)”"
+        case let .nameBeginsWith(text): "Name begins with “\(text)”"
+        case let .nameEndsWith(text): "Name ends with “\(text)”"
+        case let .nameMatches(regex): "Name matches /\(regex)/"
+        case let .fileExtension(list): "Extension is \(list.joined(separator: ", "))"
+        case let .conformsTo(uti): "Type is \(UTType(uti)?.localizedDescription ?? uti)"
+        case let .count(min, max): max.map { "\(min)–\($0) items selected" } ?? "At least \(min) selected"
+        case let .menu(kinds): "Menu is \(kinds.map(\.title).sorted().joined(separator: " or "))"
+        }
+    }
+
+    public func matches(kind menuKind: MenuKind, selection: [URL]) -> Bool {
+        func every(_ test: (URL) -> Bool) -> Bool { !selection.isEmpty && selection.allSatisfy(test) }
+        func name(_ url: URL) -> String { url.lastPathComponent }
+        switch self {
+        case let .kind(kind):
+            return every { Self.kind(of: $0) == kind || (kind == .package && Self.kind(of: $0) == .app) }
+        case let .nameContains(text):
+            return every { name($0).localizedCaseInsensitiveContains(text) }
+        case let .nameBeginsWith(text):
+            return every { name($0).lowercased().hasPrefix(text.lowercased()) }
+        case let .nameEndsWith(text):
+            return every { name($0).lowercased().hasSuffix(text.lowercased()) }
+        case let .nameMatches(pattern):
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return false }
+            return every { regex.firstMatch(in: name($0), range: NSRange(name($0).startIndex..., in: name($0))) != nil }
+        case let .fileExtension(list):
+            let allowed = Set(list.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". ")) })
+            return every { allowed.contains($0.pathExtension.lowercased()) }
+        case let .conformsTo(identifier):
+            guard let target = UTType(identifier) else { return false }
+            return every { url in
+                if url.hasDirectoryPath { return UTType.folder.conforms(to: target) && Self.kind(of: url) == .folder }
+                return UTType(filenameExtension: url.pathExtension)?.conforms(to: target) ?? false
+            }
+        case let .count(min, max):
+            return selection.count >= min && max.map { selection.count <= $0 } ?? true
+        case let .menu(kinds):
+            return kinds.contains(menuKind)
+        }
+    }
+
+    static let packageExtensions: Set<String> = ["bundle", "framework", "plugin", "pkg", "rtfd", "xcodeproj",
+                                                  "photoslibrary", "musiclibrary", "key", "pages", "numbers", "playground"]
+
+    /// Judged from the name only: ".app" is an app, known bundle extensions are packages.
+    static func kind(of url: URL) -> ItemKind {
+        let ext = url.pathExtension.lowercased()
+        if ext == "app" { return .app }
+        if url.hasDirectoryPath { return packageExtensions.contains(ext) ? .package : .folder }
+        return .file
+    }
+}
+
+extension MenuKind {
+    public var title: String {
+        switch self {
+        case .items: "Items"
+        case .container: "Empty space"
+        case .sidebar: "Sidebar"
+        case .toolbar: "Toolbar"
+        }
+    }
+}
+
+// MARK: Layout
+
+/// Built-in commands the editor can place. Some expand into submenus of things the host
+/// discovers (templates, editors, recent folders, scripts).
+public enum BuiltIn: String, Codable, CaseIterable, Sendable {
+    case copyPath, newFile, makeSymlink, openInTerminal, openWith, rename, dates, permissions, flags, checksums,
+         accessControl, compareFiles, compareFolders, showSizes, compress, expand, copyTo, moveTo, scripts, deletePermanently
+
+    public var title: String {
+        switch self {
+        case .copyPath: "Copy Path ▸"
+        case .newFile: "New File ▸"
+        case .makeSymlink: "Make Symlink"
+        case .openInTerminal: "Open in Terminal"
+        case .openWith: "Open With ▸"
+        case .rename: "Batch Rename…"
+        case .dates: "Change Dates…"
+        case .permissions: "Permissions…"
+        case .flags: "Toggle Flag ▸"
+        case .checksums: "Checksums…"
+        case .accessControl: "Access Control…"
+        case .compareFiles: "Compare in <tool>"
+        case .compareFolders: "Compare Folders…"
+        case .showSizes: "Show Sizes…"
+        case .compress: "Compress ▸"
+        case .expand: "Expand"
+        case .copyTo: "Copy To ▸"
+        case .moveTo: "Move To ▸"
+        case .scripts: "Scripts ▸"
+        case .deletePermanently: "Delete Permanently…"
+        }
+    }
+}
+
+public indirect enum LayoutItem: Codable, Hashable, Sendable {
+    case builtIn(BuiltIn)
+    /// Opens the selection in an app you chose.
+    case app(AppRef)
+    case script(path: String)
+    case separator
+    case submenu(title: String, items: [LayoutItem])
+}
+
+/// A layout item plus its per-item options.
+public struct LayoutEntry: Codable, Hashable, Identifiable, Sendable {
+    public var id = UUID()
+    public var item: LayoutItem
+    public var hideIcon = false
+
+    public init(_ item: LayoutItem, hideIcon: Bool = false) {
+        self.item = item
+        self.hideIcon = hideIcon
+    }
+}
+
+public struct MenuRule: Codable, Hashable, Identifiable, Sendable {
+    public var id = UUID()
+    public var name: String
+    public var enabled = true
+    public var visibility: VisibilityRule
+    public var entries: [LayoutEntry]
+
+    public init(name: String, visibility: VisibilityRule = .init(), entries: [LayoutEntry]) {
+        self.name = name
+        self.visibility = visibility
+        self.entries = entries
+    }
+}
+
+/// The user's menu, as edited in Settings. Rules show in order; every matching rule adds its
+/// items. The host compiles it, with what it discovers, into the `MenuConfig` the extension reads.
+public struct MenuLayout: Codable, Hashable, Sendable {
+    public static let currentVersion = 1
+    public var version = MenuLayout.currentVersion
+    public var rules: [MenuRule]
+
+    public init(rules: [MenuRule]) { self.rules = rules }
+
+    /// The Phase 3 menu as one always-visible rule.
+    public static let standard = MenuLayout(rules: [MenuRule(name: "Everything", entries: [
+        .builtIn(.copyPath), .builtIn(.newFile), .builtIn(.makeSymlink), .builtIn(.openInTerminal), .builtIn(.openWith),
+        .separator,
+        .builtIn(.rename), .builtIn(.dates), .builtIn(.permissions), .builtIn(.flags), .builtIn(.checksums),
+        .builtIn(.accessControl), .builtIn(.compareFiles), .builtIn(.compareFolders), .builtIn(.showSizes),
+        .separator,
+        .builtIn(.compress), .builtIn(.expand), .builtIn(.copyTo), .builtIn(.moveTo), .builtIn(.scripts),
+        .separator,
+        .builtIn(.deletePermanently),
+    ].map { LayoutEntry($0) })])
+
+    public static var url: URL { MenuConfigStore.directory.appending(path: "MenuLayout.json") }
+
+    public static func load(from url: URL = url) -> MenuLayout {
+        guard let data = try? Data(contentsOf: url),
+              let layout = try? JSONDecoder().decode(MenuLayout.self, from: data),
+              layout.version == currentVersion else { return .standard }
+        return layout
+    }
+
+    public func save(to url: URL = MenuLayout.url) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+}
+
+/// What the host found on this Mac, for expanding built-ins.
+public struct MenuContext: Sendable {
+    public var templates: [String] = []
+    public var openWithApps: [AppRef] = []
+    public var terminal: AppRef = .terminal
+    public var recentFolders: [String] = []
+    public var sevenZip = false
+    public var compareTool: AppRef?
+    public var scripts: [Script] = []
+
+    public init(templates: [String] = [], openWithApps: [AppRef] = [], terminal: AppRef = .terminal,
+                recentFolders: [String] = [], sevenZip: Bool = false, compareTool: AppRef? = nil, scripts: [Script] = []) {
+        self.templates = templates
+        self.openWithApps = openWithApps
+        self.terminal = terminal
+        self.recentFolders = recentFolders
+        self.sevenZip = sevenZip
+        self.compareTool = compareTool
+        self.scripts = scripts
+    }
+}
+
+extension MenuLayout {
+    public func compile(_ context: MenuContext) -> MenuConfig {
+        let nodes: [MenuNode] = rules.filter(\.enabled).map { rule in
+            .group(name: rule.name, visibility: rule.visibility, children: rule.entries.flatMap { Self.nodes(for: $0, context) })
+        }
+        return MenuConfig(nodes: nodes)
+    }
+
+    static func nodes(for entry: LayoutEntry, _ context: MenuContext) -> [MenuNode] {
+        let nodes: [MenuNode]
+        switch entry.item {
+        case .separator: return [.separator]
+        case let .builtIn(builtIn): nodes = Self.nodes(for: builtIn, context)
+        case let .app(app):
+            nodes = [.entry(MenuEntry("Open in \(app.name)", symbol: "arrow.up.forward.app", action: .openWith(appPath: app.path),
+                                      menus: [.items, .toolbar], requires: .selection))]
+        case let .script(path):
+            guard let script = context.scripts.first(where: { $0.url.path(percentEncoded: false) == path }) else { return [] }
+            nodes = [scriptEntry(script)]
+        case let .submenu(title, items):
+            let children = items.flatMap { Self.nodes(for: LayoutEntry($0, hideIcon: entry.hideIcon), context) }
+            nodes = children.isEmpty ? [] : [.submenu(title: title, symbolName: "folder", children: children)]
+        }
+        return entry.hideIcon ? nodes.map(\.withoutIcons) : nodes
+    }
+
+    static func scriptEntry(_ script: Script) -> MenuNode {
+        let manifest = script.manifest
+        return .entry(MenuEntry(script.title, symbol: manifest.symbol,
+                                action: .runScript(path: script.url.path(percentEncoded: false), showsOutput: script.showsOutput),
+                                menus: manifest.menus.map(Set.init) ?? Set(MenuKind.allCases),
+                                requires: manifest.requires ?? .none, extensions: manifest.extensions))
+    }
+
+    /// Each built-in, exactly as `MenuConfig.makeDefault` builds it.
+    static func nodes(for builtIn: BuiltIn, _ context: MenuContext) -> [MenuNode] {
+        let config = MenuConfig.makeDefault(templates: context.templates, openWithApps: context.openWithApps,
+                                            terminal: context.terminal, recentFolders: context.recentFolders,
+                                            sevenZip: context.sevenZip, compareTool: context.compareTool, scripts: context.scripts)
+        func entry(where test: (MenuAction) -> Bool) -> [MenuNode] {
+            config.nodes.filter { node in
+                if case let .entry(entry) = node { return test(entry.action) }
+                return false
+            }
+        }
+        func submenu(_ title: String) -> [MenuNode] {
+            config.nodes.filter { if case let .submenu(t, _, _) = $0 { return t == title } else { return false } }
+        }
+        switch builtIn {
+        case .copyPath: return submenu("Copy Path")
+        case .newFile: return submenu("New File")
+        case .openWith: return submenu("Open With")
+        case .flags: return submenu("Toggle Flag")
+        case .compress: return submenu("Compress")
+        case .copyTo: return submenu("Copy To")
+        case .moveTo: return submenu("Move To")
+        case .scripts: return submenu("Scripts")
+        case .makeSymlink: return entry { $0 == .makeSymlink }
+        case .openInTerminal: return entry { if case .openInTerminal = $0 { true } else { false } }
+        case .rename: return entry { $0 == .rename }
+        case .dates: return entry { $0 == .editDates }
+        case .permissions: return entry { $0 == .editPermissions }
+        case .checksums: return entry { $0 == .checksums }
+        case .accessControl: return entry { $0 == .editACL }
+        case .compareFiles: return entry { if case .compareFiles = $0 { true } else { false } }
+        case .compareFolders: return entry { $0 == .compareFolders }
+        case .showSizes: return entry { $0 == .showSizes }
+        case .expand: return entry { $0 == .expand }
+        case .deletePermanently: return entry { $0 == .deleteImmediately }
+        }
+    }
+}
+
+extension MenuNode {
+    var withoutIcons: MenuNode {
+        switch self {
+        case var .entry(entry):
+            entry.symbolName = nil
+            return .entry(entry)
+        case let .submenu(title, _, children): return .submenu(title: title, symbolName: nil, children: children.map(\.withoutIcons))
+        case let .group(name, visibility, children): return .group(name: name, visibility: visibility, children: children.map(\.withoutIcons))
+        case .separator: return .separator
+        }
+    }
+}

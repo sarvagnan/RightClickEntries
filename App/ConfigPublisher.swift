@@ -45,15 +45,21 @@ final class ConfigPublisher {
         return installed.first { $0.path == chosen } ?? installed.first ?? .terminal
     }
 
-    func makeConfig() -> MenuConfig {
+    /// What's on this Mac right now, for expanding the layout's built-ins.
+    func makeContext() -> MenuContext {
         let recents = (UserDefaults.standard.stringArray(forKey: AppModel.recentFoldersKey) ?? [])
             .filter { FileManager.default.fileExists(atPath: $0) }
-        return MenuConfig.makeDefault(templates: Templates.list(in: MenuConfigStore.templatesURL),
-                                      openWithApps: Self.installedApps(Self.knownEditors),
-                                      terminal: terminal, recentFolders: recents,
-                                      sevenZip: Archiver.sevenZipPath() != nil,
-                                      compareTool: compareTool.flatMap { tool in tool.executable.map { AppRef(name: tool.title, path: $0) } },
-                                      scripts: ScriptCatalog.load())
+        return MenuContext(templates: Templates.list(in: MenuConfigStore.templatesURL),
+                           openWithApps: Self.installedApps(Self.knownEditors),
+                           terminal: terminal, recentFolders: recents,
+                           sevenZip: Archiver.sevenZipPath() != nil,
+                           compareTool: compareTool.flatMap { tool in tool.executable.map { AppRef(name: tool.title, path: $0) } },
+                           scripts: ScriptCatalog.load())
+    }
+
+    /// The saved menu layout (or the standard one), compiled for the extension.
+    func makeConfig() -> MenuConfig {
+        MenuLayout.load().compile(makeContext())
     }
 
     /// Seeds templates on first run, then writes the config if it changed.

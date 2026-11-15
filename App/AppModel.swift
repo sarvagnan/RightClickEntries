@@ -15,10 +15,16 @@ final class AppModel {
     let windows = WindowManager()
     let jobs: JobCenter
     @ObservationIgnored private(set) lazy var router = CommandRouter(app: self)
+    @ObservationIgnored private(set) lazy var hotKeys = HotKeyCenter(app: self)
+    @ObservationIgnored private(set) lazy var services = ServiceProvider(app: self)
+
+    /// The running app's model, for App Intents that run in this process.
+    @ObservationIgnored nonisolated(unsafe) static weak var current: AppModel?
 
     init() {
         health = HealthMonitor(publisher: publisher)
         jobs = JobCenter(activity: activity)
+        AppModel.current = self
     }
 
     /// Remembers a Copy To / Move To destination for the menu (newest first, five kept).

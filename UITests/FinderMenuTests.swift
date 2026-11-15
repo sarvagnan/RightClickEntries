@@ -396,7 +396,72 @@ final class FinderMenuTests: XCTestCase {
         running.forEach { $0.terminate() }
     }
 
+    // MARK: Phase 4
+
+    /// Calls the Copy POSIX Path service the way the Services menu does.
+    func test80_servicesCopyPath() throws {
+        if !hostIsRunning { host.launch() }
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("FinderToolsServiceTest"))
+        pasteboard.clearContents()
+        pasteboard.writeObjects([URL(filePath: "\(Self.fixtures)/abc.txt") as NSURL])
+        clearPasteboard()
+        XCTAssertTrue(NSPerformService("Finder Tools: Copy POSIX Path", pasteboard), "The service isn't registered")
+        try expectPasteboard("\(Self.fixtures)/abc.txt")
+    }
+
+    /// Runs last: it edits the menu layout, then resets it.
+    func test90_menuEditorRulesChangeFindersMenu() throws {
+        let settings = openSettingsTab("Menu")
+        settings.buttons["Add rule"].click()
+        settings.menuButtons["Add Command"].click()
+        settings.menuItems["Batch Rename…"].click()
+        // Turn off "Everything", the first rule.
+        settings.checkBoxes.matching(NSPredicate(format: "label == 'Enabled'")).firstMatch.click()
+        screenshot(settings, "Menu editor")
+        settings.typeKey("w", modifierFlags: .command)
+
+        let window = openFolder(Self.fixtures)
+        let text = item(named: "abc.txt", in: window)
+        text.click()
+        text.rightClick()
+        XCTAssertTrue(menuItem("Batch Rename…").exists)
+        XCTAssertFalse(hasMenuItem("Copy Path"), "Everything is off, so Copy Path shouldn't show")
+        finder.typeKey(.escape, modifierFlags: [])
+        let folder = item(named: "Folder", in: window)
+        folder.click()
+        folder.rightClick()
+        XCTAssertFalse(hasMenuItem("Batch Rename…"), "The .txt rule shouldn't match a folder")
+        finder.typeKey(.escape, modifierFlags: [])
+
+        let again = openSettingsTab("Menu")
+        again.menuButtons["More"].click()
+        again.menuItems["Reset to Standard Menu"].click()
+        again.typeKey("w", modifierFlags: .command)
+    }
+
     // MARK: Helpers
+
+    /// Opens Settings from the menu bar item and switches to a tab.
+    private func openSettingsTab(_ tab: String) -> XCUIElement {
+        if !hostIsRunning { host.launch() }
+        let statusItem = host.statusItems.firstMatch
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 10))
+        statusItem.click()
+        host.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Settings'")).firstMatch.click()
+        // The Settings window is titled after its current tab.
+        let window = host.windows.matching(NSPredicate(format: "title IN %@", ["General", "Menu", "System Setup"])).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 10), "Settings didn't open")
+        window.toolbars.buttons[tab].firstMatch.click()
+        let switched = host.windows[tab]
+        XCTAssertTrue(switched.waitForExistence(timeout: 5), "No \(tab) tab")
+        return switched
+    }
+
+    private func hasMenuItem(_ title: String) -> Bool {
+        sleep(1)
+        let predicate = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", title)
+        return finder.menuItems.matching(predicate).firstMatch.exists
+    }
 
     private func hostWindow(_ title: String) -> XCUIElement {
         let window = host.windows[title]

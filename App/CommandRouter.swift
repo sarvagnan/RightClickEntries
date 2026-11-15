@@ -25,6 +25,13 @@ final class CommandRouter {
         Task { await run(envelope) }
     }
 
+    /// Runs a command that didn't come through the URL scheme (Services, hotkeys).
+    func perform(_ envelope: CommandEnvelope) {
+        log.info("\(String(describing: envelope.action), privacy: .public) from Services or a shortcut with \(envelope.selection.count) selected")
+        if envelope.needsActivation { NSApp.activate() }
+        Task { await run(envelope) }
+    }
+
     private func run(_ envelope: CommandEnvelope) async {
         let items = envelope.items
         do {

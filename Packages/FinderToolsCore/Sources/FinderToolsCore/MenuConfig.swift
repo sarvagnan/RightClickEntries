@@ -2,7 +2,7 @@ import Foundation
 
 /// The menu tree the extension shows. The host writes it; the extension only reads it.
 public struct MenuConfig: Codable, Hashable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public var version: Int
     public var nodes: [MenuNode]
@@ -19,7 +19,7 @@ public struct MenuConfig: Codable, Hashable, Sendable {
             for node in nodes {
                 switch node {
                 case let .entry(entry): result.append(entry)
-                case let .submenu(_, _, children): walk(children)
+                case let .submenu(_, _, children), let .group(_, _, children): walk(children)
                 case .separator: break
                 }
             }
@@ -28,15 +28,41 @@ public struct MenuConfig: Codable, Hashable, Sendable {
         return result
     }
 
+    /// Names of the rule groups whose conditions match, for the rule test area.
+    public func matchingGroups(for kind: MenuKind, selection: [URL]) -> [String] {
+        nodes.compactMap { node in
+            if case let .group(name, visibility, _) = node, visibility.matches(kind: kind, selection: selection) { return name }
+            return nil
+        }
+    }
+
     /// The part of the tree to show in `kind` for `selection`. Looks only at the URLs
     /// themselves (a trailing slash marks a folder), never at the disk, because Finder
     /// waits while the extension builds the menu.
     public func visibleTree(for kind: MenuKind, selection: [URL]) -> [VisibleNode] {
         var index = 0
+        func count(_ nodes: [MenuNode]) -> Int {
+            nodes.reduce(0) { total, node in
+                switch node {
+                case .entry: total + 1
+                case let .submenu(_, _, children), let .group(_, _, children): total + count(children)
+                case .separator: total
+                }
+            }
+        }
         func build(_ nodes: [MenuNode]) -> [VisibleNode] {
             var result: [VisibleNode] = []
             for node in nodes {
                 switch node {
+                case let .group(_, visibility, children):
+                    // A rule's items appear inline when it matches; indices still advance when it doesn't.
+                    if visibility.matches(kind: kind, selection: selection) {
+                        result.append(.separator)
+                        result.append(contentsOf: build(children))
+                        result.append(.separator)
+                    } else {
+                        index += count(children)
+                    }
                 case let .entry(entry):
                     if entry.isVisible(in: kind, selection: selection) {
                         result.append(.entry(index: index, entry))
@@ -71,6 +97,8 @@ public indirect enum MenuNode: Codable, Hashable, Sendable {
     case entry(MenuEntry)
     case submenu(title: String, symbolName: String?, children: [MenuNode])
     case separator
+    /// A rule from the menu layout: its children show, inline, only when `visibility` matches.
+    case group(name: String, visibility: VisibilityRule, children: [MenuNode])
 }
 
 public struct MenuEntry: Codable, Hashable, Sendable {

@@ -42,25 +42,34 @@ enum MenuBuilder {
     }
 }
 
-/// The host's menu config, reloaded only when the file's modification date changes.
+/// The host's menu config, reloaded only when the file changes. The host replaces it
+/// atomically, so a new file number catches saves that land within the same timestamp.
 /// Falls back to the built-in default if the host hasn't written one yet.
 final class ConfigCache: Sendable {
     static let shared = ConfigCache()
 
+    private struct Stamp: Equatable {
+        var modified: Date
+        var fileNumber: Int
+    }
+
     private struct State {
         var config = MenuConfig.makeDefault()
-        var modified: Date?
+        var stamp: Stamp?
     }
 
     private let state = Mutex(State())
 
     var config: MenuConfig {
         let url = MenuConfigStore.configURL
-        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)))?[.modificationDate] as? Date
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+        let stamp = (attributes?[.modificationDate] as? Date).map {
+            Stamp(modified: $0, fileNumber: (attributes?[.systemFileNumber] as? NSNumber)?.intValue ?? 0)
+        }
         return state.withLock { state in
-            if modified != state.modified {
-                state.modified = modified
-                state.config = modified == nil ? .makeDefault() : ((try? MenuConfigStore.load(from: url)) ?? .makeDefault())
+            if stamp != state.stamp {
+                state.stamp = stamp
+                state.config = stamp == nil ? .makeDefault() : ((try? MenuConfigStore.load(from: url)) ?? .makeDefault())
             }
             return state.config
         }

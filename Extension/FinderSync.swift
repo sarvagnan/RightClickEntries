@@ -45,8 +45,11 @@ final class FinderSync: FIFinderSync {
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         guard let kind = MenuKind(rawValue: Int(menuKind.rawValue)) else { return nil }
-        return MenuBuilder.menu(for: kind, selection: selection(for: kind), config: ConfigCache.shared.config,
-                                action: #selector(runCommand(_:)))
+        let selection = selection(for: kind)
+        let config = ConfigCache.shared.config
+        let menu = MenuBuilder.menu(for: kind, selection: selection, config: config, action: #selector(runCommand(_:)))
+        log.debug("Menu \(String(describing: kind), privacy: .public): \(selection.count) selected (\(selection.map(\.pathExtension).joined(separator: ","), privacy: .public)), \(config.entries.count) entries, \(menu.items.count) shown")
+        return menu
     }
 
     @objc func runCommand(_ sender: AnyObject?) {

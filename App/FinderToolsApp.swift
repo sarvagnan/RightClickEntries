@@ -44,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         app.publisher.publish()
+        NSApp.servicesProvider = app.services
+        NSUpdateDynamicServices()
+        app.hotKeys.registerAll()
         // A launch from a Finder click isn't a "default" launch; don't pop windows over Finder then.
         let openedByUser = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         let firstLaunch = !UserDefaults.standard.bool(forKey: Self.launchedBeforeKey)
@@ -87,8 +90,13 @@ struct StatusMenu: View {
         if let last = app.jobs.undoable.last {
             Button("Undo \(last.title)") { Task { await app.jobs.undoLast() } }
                 .keyboardShortcut("z")
-            Divider()
         }
+        Button("Undo History…") {
+            app.windows.show(id: "undo-history", title: "Undo History", size: CGSize(width: 520, height: 400)) {
+                UndoHistoryView(jobs: app.jobs)
+            }
+        }
+        Divider()
         if app.activity.entries.isEmpty {
             Text("No recent activity")
         } else {
@@ -124,9 +132,10 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings(app: app) }
+            Tab("Menu", systemImage: "filemenu.and.selection") { MenuEditorView(model: MenuEditorModel(publisher: app.publisher)) }
             Tab("System Setup", systemImage: "stethoscope") { SetupView(app: app) }
         }
-        .frame(width: 640, height: 500)
+        .frame(minWidth: 820, minHeight: 640)
     }
 }
 
@@ -164,6 +173,19 @@ struct GeneralSettings: View {
             }
             LabeledContent("Scripts") {
                 Button("Open Scripts Folder") { NSWorkspace.shared.open(ScriptCatalog.folder) }
+            }
+            Section {
+                ForEach(HotKeyCommand.allCases, id: \.self) { command in
+                    LabeledContent(command.title) {
+                        ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
+                                                        set: { app.hotKeys.combos[command] = $0 }))
+                    }
+                }
+            } header: {
+                Text("Keyboard Shortcuts")
+            } footer: {
+                Text("Work in any app, on Finder's selection. The first use asks for permission to talk to Finder (Automation). Services can also get shortcuts in System Settings ▸ Keyboard ▸ Keyboard Shortcuts ▸ Services.")
+                    .foregroundStyle(.secondary)
             }
             LabeledContent("7z archives") {
                 Text(Archiver.sevenZipPath().map { "Using \($0)" } ?? "Install 7-Zip to enable: brew install sevenzip")

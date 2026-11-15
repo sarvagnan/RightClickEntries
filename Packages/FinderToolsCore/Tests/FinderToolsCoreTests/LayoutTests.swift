@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+@testable import FinderToolsCore
+
+struct LayoutTests {
+    let context = MenuContext(templates: ["Text File.txt"], openWithApps: [AppRef(name: "TextEdit", path: "/System/Applications/TextEdit.app")],
+                              recentFolders: ["/tmp/Backups"], compareTool: AppRef(name: "FileMerge", path: "/usr/bin/opendiff"))
+
+    func titles(_ nodes: [VisibleNode]) -> [String] {
+        nodes.map {
+            switch $0 {
+            case let .entry(_, entry): entry.title
+            case let .submenu(title, _, _): "\(title) ▸"
+            case .separator: "—"
+            }
+        }
+    }
+
+    @Test(arguments: [(MenuKind.items, ["/a.txt"]), (.items, ["/a.txt", "/b.txt"]), (.items, ["/F/", "/G/"]),
+                      (.container, []), (.sidebar, []), (.toolbar, ["/x.zip"])])
+    func standardLayoutMatchesTheDefaultMenu(_ kind: MenuKind, _ paths: [String]) {
+        let selection = paths.map { URL(filePath: $0, directoryHint: $0.hasSuffix("/") ? .isDirectory : .notDirectory) }
+        let compiled = MenuLayout.standard.compile(context)
+        let classic = MenuConfig.makeDefault(templates: context.templates, openWithApps: context.openWithApps,
+                                             recentFolders: context.recentFolders, compareTool: context.compareTool)
+        #expect(titles(compiled.visibleTree(for: kind, selection: selection)) == titles(classic.visibleTree(for: kind, selection: selection)))
+    }
+
+    @Test func groupsShowOnlyWhenTheyMatchAndTagsStayConsistent() {
+        let images = MenuRule(name: "Images", visibility: .init(conditions: [.conformsTo("public.image")]),
+                              entries: [LayoutEntry(.app(AppRef(name: "Preview", path: "/System/Applications/Preview.app")))])
+        let text = MenuRule(name: "Text", visibility: .init(conditions: [.fileExtension(["txt", "md"])]),
+                            entries: [LayoutEntry(.builtIn(.checksums))])
+        let everything = MenuRule(name: "Everything", entries: [LayoutEntry(.builtIn(.makeSymlink))])
+        let config = MenuLayout(rules: [images, text, everything]).compile(context)
+        let jpg = [URL(filePath: "/p.JPG")]
+        #expect(titles(config.visibleTree(for: .items, selection: jpg)) == ["Open in Preview", "—", "Make Symlink"])
+        #expect(config.matchingGroups(for: .items, selection: jpg) == ["Images", "Everything"])
+        let md = [URL(filePath: "/n.md")]
+        #expect(titles(config.visibleTree(for: .items, selection: md)) == ["Checksums…", "—", "Make Symlink"])
+
+        // Every visible index must point at the same entry in the flattened list.
+        let entries = config.entries
+        for selection in [jpg, md] {
+            for case let .entry(index, entry) in config.visibleTree(for: .items, selection: selection) {
+                #expect(entries[index] == entry)
+            }
+        }
+    }
+
+    @Test func conditions() {
+        func check(_ condition: Condition, _ paths: [String], kind: MenuKind = .items) -> Bool {
+            condition.matches(kind: kind, selection: paths.map { URL(filePath: $0, directoryHint: $0.hasSuffix("/") ? .isDirectory : .notDirectory) })
+        }
+        #expect(check(.kind(.folder), ["/F/"]) && !check(.kind(.folder), ["/F/", "/a.txt"]))
+        #expect(check(.kind(.app), ["/Applications/Safari.app/"]) && check(.kind(.package), ["/x.bundle/"]))
+        #expect(check(.nameContains("REPORT"), ["/q3 report.pdf"]))
+        #expect(check(.nameBeginsWith("img_"), ["/IMG_1.jpg"]) && !check(.nameBeginsWith("img_"), ["/a.jpg"]))
+        #expect(check(.nameEndsWith("_final.psd"), ["/x_FINAL.psd"]))
+        #expect(check(.nameMatches(regex: #"^\d{4}-"#), ["/2024-a.txt"]) && !check(.nameMatches(regex: "("), ["/a"]))
+        #expect(check(.fileExtension([".JPG", "png"]), ["/a.jpg", "/b.png"]))
+        #expect(check(.conformsTo("public.image"), ["/a.heic", "/b.png"]) && !check(.conformsTo("public.image"), ["/a.txt"]))
+        #expect(check(.conformsTo("public.text"), ["/a.swift"]))
+        #expect(check(.count(min: 2, max: 3), ["/a", "/b"]) && !check(.count(min: 2, max: 3), ["/a"]))
+        #expect(check(.menu([.container, .toolbar]), [], kind: .toolbar) && !check(.menu([.container]), [], kind: .items))
+        let any = VisibilityRule(match: .any, conditions: [.fileExtension(["txt"]), .kind(.folder)])
+        #expect(any.matches(kind: .items, selection: [URL(filePath: "/F/", directoryHint: .isDirectory)]))
+        let all = VisibilityRule(match: .all, conditions: [.fileExtension(["txt"]), .count(min: 2, max: nil)])
+        #expect(!all.matches(kind: .items, selection: [URL(filePath: "/a.txt")]))
+    }
+
+    @Test func hideIconsSubmenusAndScripts() throws {
+        let f = try Fixture()
+        let script = try f.file("Scripts/tidy.sh", "true")
+        let scripts = [Script(url: script, kind: .shell, manifest: .init(title: "Tidy"))]
+        let rule = MenuRule(name: "Mine", entries: [
+            LayoutEntry(.builtIn(.makeSymlink), hideIcon: true),
+            LayoutEntry(.submenu(title: "More", items: [.builtIn(.checksums), .script(path: script.path(percentEncoded: false))])),
+            LayoutEntry(.script(path: "/gone.sh")),  // missing scripts drop out
+        ])
+        var context = context
+        context.scripts = scripts
+        let tree = MenuLayout(rules: [rule]).compile(context).visibleTree(for: .items, selection: [URL(filePath: "/a.txt")])
+        #expect(titles(tree) == ["Make Symlink", "More ▸"])
+        if case let .entry(_, entry) = tree[0] { #expect(entry.symbolName == nil) }
+        if case let .submenu(_, _, children) = tree[1] { #expect(titles(children) == ["Checksums…", "Tidy"]) }
+    }
+
+    @Test func disabledRulesAreLeftOut() {
+        var rule = MenuRule(name: "Off", entries: [LayoutEntry(.builtIn(.makeSymlink))])
+        rule.enabled = false
+        #expect(MenuLayout(rules: [rule]).compile(context).entries.isEmpty)
+    }
+
+    @Test func savesLoadsAndFallsBack() throws {
+        let f = try Fixture()
+        let url = f.root.appending(path: "MenuLayout.json")
+        #expect(MenuLayout.load(from: url) == .standard)
+        var layout = MenuLayout.standard
+        layout.rules.append(MenuRule(name: "Images", visibility: .init(conditions: [.conformsTo("public.image")]), entries: []))
+        try layout.save(to: url)
+        #expect(MenuLayout.load(from: url) == layout)
+        try Data("{broken".utf8).write(to: url)
+        #expect(MenuLayout.load(from: url) == .standard)
+    }
+}
+
+struct EditorScenarioTests {
+    /// The Finder check's edit: Everything off, a .txt rule with Batch Rename.
+    @Test func txtRuleAloneShowsBatchRename() throws {
+        var layout = MenuLayout.standard
+        layout.rules[0].enabled = false
+        layout.rules.append(MenuRule(name: "New Rule", visibility: .init(conditions: [.fileExtension(["txt"])]),
+                                     entries: [LayoutEntry(.builtIn(.rename))]))
+        let config = layout.compile(MenuContext())
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(MenuConfig.self, from: data)
+        let tree = decoded.visibleTree(for: .items, selection: [URL(filePath: "/Users/Shared/FinderToolsFixtures/abc.txt")])
+        #expect(tree.count == 1)
+        if case let .entry(index, entry)? = tree.first {
+            #expect(entry.title == "Batch Rename…")
+            #expect(decoded.entries[index] == entry)
+        }
+    }
+}

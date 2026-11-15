@@ -20,8 +20,9 @@ finish() {
     pgrep -lf FinderTools > "$diag/processes.txt" 2>&1 || true
     ls -la /Users/Shared/FinderToolsFixtures > "$diag/fixtures.txt" 2>&1 || true
     ls -laR ~/Library/Application\ Support/FinderTools > "$diag/support-folder.txt" 2>&1 || true
+    cp -f ~/Library/Application\ Support/FinderTools/*.json "$diag/" 2>/dev/null || true
     pbpaste > "$diag/clipboard.txt" 2>&1 || true
-    log show --last 15m --info --style compact \
+    log show --last 15m --info --debug --style compact \
         --predicate 'subsystem BEGINSWITH "local.findertools" OR process BEGINSWITH "FinderTools" OR process == "pkd"' \
         > "$diag/log.txt" 2>&1 || true
     cp -f ~/Library/Logs/DiagnosticReports/*FinderTools* "$diag/" 2>/dev/null || true
@@ -43,6 +44,8 @@ for ((i = 0; i < 30; i++)); do
 done
 [ -n "$enabled" ] || { echo 'The extension never registered with pluginkit' >&2; exit 1; }
 echo "Extension registered and enabled after $((i + 1)) attempt(s)"
+# Pick up the app's NSServices now rather than at the next login.
+/System/Library/CoreServices/pbs -update || true
 
 # Fixtures: a local folder and a mounted volume standing in for an external drive.
 fixtures=/Users/Shared/FinderToolsFixtures
@@ -85,7 +88,12 @@ xctestruns=(*.xctestrun)
 /usr/libexec/PlistBuddy -c "Set :FinderToolsUITests:UITargetAppPath /Applications/FinderTools.app" "${xctestruns[0]}"
 "$lsregister" -u "$run/products/Debug/FinderTools.app" 2>/dev/null || true
 rm -rf "$run/products/Debug/FinderTools.app"
-xcodebuild test-without-building -xctestrun "${xctestruns[0]}" \
+only=()
+if [ -f "$shared/run/only" ]; then
+    IFS=',' read -ra names < "$shared/run/only"
+    for name in "${names[@]}"; do only+=("-only-testing:FinderToolsUITests/FinderMenuTests/$name"); done
+fi
+xcodebuild test-without-building -xctestrun "${xctestruns[0]}" "${only[@]+"${only[@]}"}" \
     -destination 'platform=macOS' -parallel-testing-enabled NO \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 240 \
     -resultBundlePath "$run/Tests.xcresult"

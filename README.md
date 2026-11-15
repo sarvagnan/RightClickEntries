@@ -33,6 +33,20 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Copy To / Move To ▸ recent folders, Choose Folder… (conflict choices, merge, optional SHA-256 verify) | a selection |
 | Delete Permanently… (hold Option to skip the confirmation) | a selection |
 
+### Customizing the menu
+
+**Settings ▸ Menu** edits the menu as a list of rules:
+- **Conditions:** kind, extension, file type, name tests, how many items are selected, and which menu. A rule can match all of them or any.
+- **Items:** built-in commands, apps, scripts, separators and submenus. Each item has a Hide Icon option.
+
+The rule test area previews the menu for a sample file and shows which rules matched. "Reset to Standard Menu" brings back the default. The layout is saved in `MenuLayout.json`.
+
+### Services, Shortcuts and keyboard shortcuts
+
+- **Services:** Copy POSIX Path, Batch Rename…, Checksums…, Show Sizes… and Compress to ZIP, under Finder ▸ Services. System Settings can give them shortcuts.
+- **Shortcuts:** Copy Path, Get Checksum and Compress Files are available as actions. A shortcut that takes files can also be a Finder Quick Action.
+- **Global keyboard shortcuts:** set them in Settings ▸ General. They act on Finder's selection, and the first one you use asks for Automation permission.
+
 ### Scripts
 
 Put scripts in `~/Library/Application Support/FinderTools/Scripts`. Supported types are executables, `.sh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`.

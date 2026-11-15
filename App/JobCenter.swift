@@ -77,6 +77,9 @@ final class JobCenter {
         undoable = journal.entries()
     }
 
+    /// Picks up entries written outside the job center (App Intents).
+    func reloadUndo() { undoable = journal.entries() }
+
     func undoLast() async {
         guard let entry = undoable.last else { return }
         let failures = await Task.detached { Undo.undo(entry) }.value

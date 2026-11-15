@@ -36,9 +36,41 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleName: Finder Tools
+        NSAppleEventsUsageDescription: Finder Tools asks Finder for its current selection when you use one of its keyboard shortcuts.
+        NSServices:
+          - NSMenuItem: { default: "Finder Tools: Copy POSIX Path" }
+            NSMessage: copyPOSIXPath
+            NSPortName: FinderTools
+            NSSendFileTypes: [public.item]
+            NSRequiredContext: {}
+          - NSMenuItem: { default: "Finder Tools: Batch Rename…" }
+            NSMessage: batchRename
+            NSPortName: FinderTools
+            NSSendFileTypes: [public.item]
+            NSRequiredContext: {}
+          - NSMenuItem: { default: "Finder Tools: Checksums…" }
+            NSMessage: checksums
+            NSPortName: FinderTools
+            NSSendFileTypes: [public.data]
+            NSRequiredContext: {}
+          - NSMenuItem: { default: "Finder Tools: Show Sizes…" }
+            NSMessage: showSizes
+            NSPortName: FinderTools
+            NSSendFileTypes: [public.folder]
+            NSRequiredContext: {}
+          - NSMenuItem: { default: "Finder Tools: Compress to ZIP" }
+            NSMessage: compressZIP
+            NSPortName: FinderTools
+            NSSendFileTypes: [public.item]
+            NSRequiredContext: {}
         CFBundleURLTypes:
           - CFBundleURLName: local.findertools.command
             CFBundleURLSchemes: [findertools]
+    entitlements:
+      path: App/FinderTools.entitlements
+      properties:
+        # Lets the hardened runtime send Apple Events to Finder (for keyboard shortcuts).
+        com.apple.security.automation.apple-events: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools

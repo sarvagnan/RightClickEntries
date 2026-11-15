@@ -1,0 +1,241 @@
+import AppKit
+import Carbon.HIToolbox
+import FinderToolsCore
+import SwiftUI
+
+/// A key plus modifiers, stored in Carbon's terms because that's what RegisterEventHotKey takes.
+struct KeyCombo: Codable, Equatable, Sendable {
+    var keyCode: UInt32
+    var modifiers: UInt32
+    /// What to show, e.g. "⌃⌥C".
+    var display: String
+
+    init?(event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // A global shortcut needs Command, Control or Option, or it would swallow plain typing.
+        guard !flags.intersection([.command, .control, .option]).isEmpty else { return nil }
+        var carbon: UInt32 = 0
+        var symbols = ""
+        if flags.contains(.control) { carbon |= UInt32(controlKey); symbols += "⌃" }
+        if flags.contains(.option) { carbon |= UInt32(optionKey); symbols += "⌥" }
+        if flags.contains(.shift) { carbon |= UInt32(shiftKey); symbols += "⇧" }
+        if flags.contains(.command) { carbon |= UInt32(cmdKey); symbols += "⌘" }
+        keyCode = UInt32(event.keyCode)
+        modifiers = carbon
+        display = symbols + Self.keyName(event)
+    }
+
+    private static func keyName(_ event: NSEvent) -> String {
+        switch Int(event.keyCode) {
+        case kVK_Return: "↩"
+        case kVK_Space: "Space"
+        case kVK_Tab: "⇥"
+        case kVK_LeftArrow: "←"
+        case kVK_RightArrow: "→"
+        case kVK_UpArrow: "↑"
+        case kVK_DownArrow: "↓"
+        case kVK_F1...kVK_F12: "F\(Int(event.keyCode))"
+        default: (event.charactersIgnoringModifiers ?? "?").uppercased()
+        }
+    }
+}
+
+/// Commands that can have a global keyboard shortcut. They act on Finder's selection.
+enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
+    case copyPath, batchRename, checksums, showSizes, compressZIP, openInTerminal
+
+    var title: String {
+        switch self {
+        case .copyPath: "Copy POSIX Path"
+        case .batchRename: "Batch Rename…"
+        case .checksums: "Checksums…"
+        case .showSizes: "Show Sizes…"
+        case .compressZIP: "Compress to ZIP"
+        case .openInTerminal: "Open in Terminal"
+        }
+    }
+
+    var id: UInt32 { UInt32(Self.allCases.firstIndex(of: self)! + 1) }
+
+    func action(terminal: AppRef) -> MenuAction {
+        switch self {
+        case .copyPath: .copyPath(.posix)
+        case .batchRename: .rename
+        case .checksums: .checksums
+        case .showSizes: .showSizes
+        case .compressZIP: .compress(.zip, withPassword: false)
+        case .openInTerminal: .openInTerminal(appPath: terminal.path)
+        }
+    }
+}
+
+/// Registers the shortcuts with Carbon and runs commands on Finder's selection.
+@MainActor
+final class HotKeyCenter {
+    static let defaultsKey = "hotKeys"
+
+    private unowned let app: AppModel
+    private var registered: [HotKeyCommand: EventHotKeyRef] = [:]
+    private var handler: EventHandlerRef?
+
+    init(app: AppModel) {
+        self.app = app
+    }
+
+    var combos: [HotKeyCommand: KeyCombo] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
+                  let stored = try? JSONDecoder().decode([String: KeyCombo].self, from: data) else { return [:] }
+            return Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in HotKeyCommand(rawValue: key).map { ($0, value) } })
+        }
+        set {
+            let stored = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) })
+            UserDefaults.standard.set(try? JSONEncoder().encode(stored), forKey: Self.defaultsKey)
+            registerAll()
+        }
+    }
+
+    func registerAll() {
+        installHandler()
+        for ref in registered.values { UnregisterEventHotKey(ref) }
+        registered = [:]
+        for (command, combo) in combos {
+            var ref: EventHotKeyRef?
+            let id = EventHotKeyID(signature: OSType(0x4654_6C6B), id: command.id)  // "FTlk"
+            if RegisterEventHotKey(combo.keyCode, combo.modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr, let ref {
+                registered[command] = ref
+            } else {
+                app.activity.record("Couldn't register \(combo.display) for \(command.title); another app may use it.", failed: true)
+            }
+        }
+    }
+
+    private func installHandler() {
+        guard handler == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            var id = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                              MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard let context else { return noErr }
+            let center = Unmanaged<HotKeyCenter>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated {
+                if let command = HotKeyCommand.allCases.first(where: { $0.id == id.id }) { center.trigger(command) }
+            }
+            return noErr
+        }, 1, &spec, context, &handler)
+    }
+
+    private func trigger(_ command: HotKeyCommand) {
+        do {
+            let (selection, folder) = try Self.finderSelection()
+            let action = command.action(terminal: app.publisher.terminal)
+            app.router.perform(CommandEnvelope(action: action, menuKind: selection.isEmpty ? .container : .items,
+                                               selection: selection, folder: folder))
+        } catch {
+            app.activity.record("\(command.title): \(error.localizedDescription)", failed: true)
+        }
+    }
+
+    struct FinderError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// Finder's selected items, and the folder of its front window. Asks Finder over Apple
+    /// Events, which macOS gates behind Automation permission (System Settings ▸ Privacy).
+    static func finderSelection() throws -> (selection: [String], folder: String?) {
+        let source = """
+        tell application "Finder"
+            set out to ""
+            repeat with anItem in (selection as alias list)
+                set out to out & POSIX path of anItem & linefeed
+            end repeat
+            set out to out & "@@" & POSIX path of (insertion location as alias)
+            return out
+        end tell
+        """
+        var error: NSDictionary?
+        guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue else {
+            let message = error?[NSAppleScript.errorMessage] as? String ?? "Finder didn't answer."
+            throw FinderError(errorDescription: "Couldn't get Finder's selection: \(message) Allow Finder Tools under System Settings ▸ Privacy & Security ▸ Automation.")
+        }
+        let parts = result.components(separatedBy: "@@")
+        let selection = parts[0].split(separator: "\n").map(String.init)
+        return (selection, parts.count > 1 ? parts[1] : nil)
+    }
+}
+
+// MARK: Recorder
+
+/// Click, then press the shortcut. Escape cancels; Delete clears.
+struct ShortcutRecorder: NSViewRepresentable {
+    @Binding var combo: KeyCombo?
+
+    func makeNSView(context: Context) -> RecorderView {
+        let view = RecorderView()
+        view.onChange = { combo = $0 }
+        view.combo = combo
+        return view
+    }
+
+    func updateNSView(_ view: RecorderView, context: Context) {
+        view.combo = combo
+        view.onChange = { combo = $0 }
+    }
+
+    final class RecorderView: NSButton {
+        var combo: KeyCombo? { didSet { updateTitle() } }
+        var onChange: (KeyCombo?) -> Void = { _ in }
+        private var recording = false { didSet { updateTitle() } }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            bezelStyle = .push
+            target = self
+            action = #selector(startRecording)
+            updateTitle()
+            setAccessibilityLabel("Shortcut")
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override var intrinsicContentSize: NSSize { NSSize(width: 150, height: super.intrinsicContentSize.height) }
+        override var acceptsFirstResponder: Bool { true }
+
+        @objc private func startRecording() {
+            recording = true
+            window?.makeFirstResponder(self)
+        }
+
+        override func resignFirstResponder() -> Bool {
+            recording = false
+            return super.resignFirstResponder()
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard recording else { return super.performKeyEquivalent(with: event) }
+            keyDown(with: event)
+            return true
+        }
+
+        override func keyDown(with event: NSEvent) {
+            guard recording else { return super.keyDown(with: event) }
+            switch Int(event.keyCode) {
+            case kVK_Escape:
+                recording = false
+            case kVK_Delete, kVK_ForwardDelete:
+                recording = false
+                onChange(nil)
+            default:
+                guard let combo = KeyCombo(event: event) else { NSSound.beep(); return }
+                recording = false
+                onChange(combo)
+            }
+        }
+
+        private func updateTitle() {
+            title = recording ? "Type shortcut…" : (combo?.display ?? "Record Shortcut")
+        }
+    }
+}
