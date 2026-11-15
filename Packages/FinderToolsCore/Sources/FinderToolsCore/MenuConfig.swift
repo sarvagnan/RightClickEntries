@@ -80,23 +80,32 @@ public struct MenuEntry: Codable, Hashable, Sendable {
     /// The Finder menus this entry appears in.
     public var menus: Set<MenuKind>
     public var requires: Requirement
+    /// Only for selections whose items all have one of these extensions.
+    public var extensions: [String]?
 
     public init(_ title: String, symbol: String? = nil, action: MenuAction,
-                menus: Set<MenuKind> = Set(MenuKind.allCases), requires: Requirement = .none) {
+                menus: Set<MenuKind> = Set(MenuKind.allCases), requires: Requirement = .none, extensions: [String]? = nil) {
         self.title = title
         self.symbolName = symbol
         self.action = action
         self.menus = menus
         self.requires = requires
+        self.extensions = extensions
     }
 
     public func isVisible(in kind: MenuKind, selection: [URL]) -> Bool {
         guard menus.contains(kind) else { return false }
+        if let extensions, !extensions.isEmpty {
+            let allowed = Set(extensions.map { $0.lowercased() })
+            guard !selection.isEmpty, selection.allSatisfy({ allowed.contains($0.pathExtension.lowercased()) }) else { return false }
+        }
         switch requires {
         case .none: return true
         case .selection: return !selection.isEmpty
         case .filesOnly: return !selection.isEmpty && selection.allSatisfy { !$0.hasDirectoryPath }
         case .archives: return !selection.isEmpty && selection.allSatisfy { !$0.hasDirectoryPath && Archiver.isArchive($0) }
+        case .exactlyTwoFiles: return selection.count == 2 && selection.allSatisfy { !$0.hasDirectoryPath }
+        case .exactlyTwoFolders: return selection.count == 2 && selection.allSatisfy(\.hasDirectoryPath)
         }
     }
 }
@@ -110,6 +119,8 @@ public enum Requirement: String, Codable, Hashable, Sendable {
     case filesOnly
     /// Needs a selection made only of archives (judged by extension).
     case archives
+    case exactlyTwoFiles
+    case exactlyTwoFolders
 }
 
 public enum VisibleNode: Equatable, Sendable {
@@ -140,7 +151,8 @@ extension MenuConfig {
     /// `makeDefault()` with no arguments when the host has never written a config.
     public static func makeDefault(templates: [String] = [], openWithApps: [AppRef] = [],
                                    terminal: AppRef = .terminal, recentFolders: [String] = [],
-                                   sevenZip: Bool = false) -> MenuConfig {
+                                   sevenZip: Bool = false, compareTool: AppRef? = nil,
+                                   scripts: [Script] = []) -> MenuConfig {
         let itemMenus: Set<MenuKind> = [.items, .toolbar]
         let folderMenus: Set<MenuKind> = [.items, .container, .toolbar]
         var nodes: [MenuNode] = [
@@ -174,6 +186,15 @@ extension MenuConfig {
         }))
         nodes.append(.entry(MenuEntry("Checksums…", symbol: "number", action: .checksums,
                                       menus: itemMenus, requires: .filesOnly)))
+        nodes.append(.entry(MenuEntry("Access Control…", symbol: "person.2.badge.key", action: .editACL,
+                                      menus: itemMenus, requires: .selection)))
+        if let compareTool {
+            nodes.append(.entry(MenuEntry("Compare in \(compareTool.name)", symbol: "rectangle.split.2x1",
+                                          action: .compareFiles(tool: compareTool.path), menus: itemMenus, requires: .exactlyTwoFiles)))
+        }
+        nodes.append(.entry(MenuEntry("Compare Folders…", symbol: "rectangle.split.2x1.fill", action: .compareFolders,
+                                      menus: itemMenus, requires: .exactlyTwoFolders)))
+        nodes.append(.entry(MenuEntry("Show Sizes…", symbol: "chart.pie", action: .showSizes)))
         nodes.append(.separator)
         let formats = ArchiveFormat.allCases.filter { sevenZip || !$0.needsSevenZip }
         var compress: [MenuNode] = formats.map {
@@ -193,6 +214,15 @@ extension MenuConfig {
             if !children.isEmpty { children.append(.separator) }
             children.append(.entry(MenuEntry("Choose Folder…", action: make(nil), menus: itemMenus, requires: .selection)))
             nodes.append(.submenu(title: title, symbolName: symbol, children: children))
+        }
+        if !scripts.isEmpty {
+            nodes.append(.submenu(title: "Scripts", symbolName: "applescript", children: scripts.map { script in
+                let manifest = script.manifest
+                return .entry(MenuEntry(script.title, symbol: manifest.symbol,
+                                        action: .runScript(path: script.url.path(percentEncoded: false), showsOutput: script.showsOutput),
+                                        menus: manifest.menus.map(Set.init) ?? Set(MenuKind.allCases),
+                                        requires: manifest.requires ?? .none, extensions: manifest.extensions))
+            }))
         }
         nodes.append(.separator)
         nodes.append(.entry(MenuEntry("Delete Permanently…", symbol: "trash.slash", action: .deleteImmediately,

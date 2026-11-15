@@ -8,7 +8,8 @@ let package = Package(
         .library(name: "FinderToolsCore", targets: ["FinderToolsCore"]),
     ],
     targets: [
-        .target(name: "FinderToolsCore"),
+        .target(name: "CMembership"),
+        .target(name: "FinderToolsCore", dependencies: ["CMembership"]),
         .testTarget(name: "FinderToolsCoreTests", dependencies: ["FinderToolsCore"]),
     ]
 )

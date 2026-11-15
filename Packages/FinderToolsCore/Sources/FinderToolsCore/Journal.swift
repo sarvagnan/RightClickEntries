@@ -14,6 +14,8 @@ public enum UndoStep: Codable, Hashable, Sendable {
     case attributes(path: String, saved: SavedAttributes)
     /// An emptied folder was removed (after merging its contents elsewhere); undo recreates it.
     case removedEmptyFolder(path: String)
+    /// The ACL before a change, as `acl_to_text` wrote it (nil: there was none).
+    case acl(path: String, text: String?)
 }
 
 public struct SavedAttributes: Codable, Hashable, Sendable {
@@ -133,6 +135,8 @@ public enum Undo {
             try FileAttributes.restore(saved, on: URL(filePath: path))
         case let .removedEmptyFolder(path):
             try fileManager.createDirectory(atPath: path, withIntermediateDirectories: true)
+        case let .acl(path, text):
+            try ACL.restore(text: text, on: URL(filePath: path))
         }
     }
 
@@ -165,6 +169,7 @@ extension UndoStep {
         case let .trashed(original, _): original
         case let .attributes(path, _): path
         case let .removedEmptyFolder(path): path
+        case let .acl(path, _): path
         }
     }
 }

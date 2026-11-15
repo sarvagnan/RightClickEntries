@@ -18,6 +18,12 @@ public enum MenuAction: Codable, Hashable, Sendable {
     /// `folder` nil asks where.
     case copyTo(folder: String?)
     case moveTo(folder: String?)
+    /// `tool` is the compare tool's executable.
+    case compareFiles(tool: String)
+    case compareFolders
+    case runScript(path: String, showsOutput: Bool)
+    case showSizes
+    case editACL
 }
 
 /// Which Finder menu a command came from. Raw values match `FIMenuKind`.

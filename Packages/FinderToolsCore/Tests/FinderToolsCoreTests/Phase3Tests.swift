@@ -1,0 +1,282 @@
+import Foundation
+import Testing
+@testable import FinderToolsCore
+
+// MARK: Folder compare and sync
+
+struct FolderSyncTests {
+    /// Left and Right with one of each kind of difference.
+    func makeTrees(_ f: Fixture) throws -> (URL, URL) {
+        let left = try f.folder("Left")
+        let right = try f.folder("Right")
+        try f.file("Left/same.txt", "same")
+        try f.file("Right/same.txt", "same")
+        try f.file("Left/left-only.txt", "L")
+        try f.file("Left/LeftDir/inner.txt", "i")
+        try f.file("Right/right-only.txt", "R")
+        try f.file("Left/changed.txt", "new left")
+        try f.file("Right/changed.txt", "old")
+        try f.file("Left/older.txt", "old")
+        try f.file("Right/older.txt", "newer right")
+        try f.file("Left/.DS_Store", "x")
+        try f.file("Left/Sub/deep.txt", "d")
+        try f.file("Right/Sub/deep.txt", "d")
+        let past = Date(timeIntervalSinceNow: -3600)
+        let now = Date()
+        for (path, date) in [("Left/same.txt", past), ("Right/same.txt", past), ("Left/changed.txt", now),
+                             ("Right/changed.txt", past), ("Left/older.txt", past), ("Right/older.txt", now),
+                             ("Left/Sub/deep.txt", past), ("Right/Sub/deep.txt", past)] {
+            try FileAttributes.setDates(.init(modified: date), on: [f.root.appending(path: path)])
+        }
+        return (left, right)
+    }
+
+    @Test func diffReportsEachKindOnce() throws {
+        let f = try Fixture()
+        let (left, right) = try makeTrees(f)
+        let diff = try FolderCompare.diff(left: left, right: right)
+        let kinds = Dictionary(uniqueKeysWithValues: diff.map { ($0.path, $0.kind) })
+        #expect(kinds["same.txt"] == .same)
+        #expect(kinds["left-only.txt"] == .leftOnly)
+        #expect(kinds["LeftDir"] == .leftOnly)
+        #expect(kinds["LeftDir/inner.txt"] == nil)  // reported through its folder
+        #expect(kinds["right-only.txt"] == .rightOnly)
+        #expect(kinds["changed.txt"] == .leftNewer)
+        #expect(kinds["older.txt"] == .rightNewer)
+        #expect(kinds["Sub/deep.txt"] == .same)
+        #expect(kinds[".DS_Store"] == nil)  // excluded by default
+    }
+
+    @Test func compareContentsCatchesSameSizeEdits() throws {
+        let f = try Fixture()
+        try f.file("L/a.txt", "abc")
+        try f.file("R/a.txt", "xyz")
+        let date = Date(timeIntervalSinceNow: -60)
+        try FileAttributes.setDates(.init(modified: date), on: [f.root.appending(path: "L/a.txt"), f.root.appending(path: "R/a.txt")])
+        let byDate = try FolderCompare.diff(left: f.root.appending(path: "L"), right: f.root.appending(path: "R"))
+        #expect(byDate.first?.kind == .same)
+        let byContent = try FolderCompare.diff(left: f.root.appending(path: "L"), right: f.root.appending(path: "R"),
+                                               options: .init(compareContents: true))
+        #expect(byContent.first?.kind == .different)
+    }
+
+    @Test func plansPerDirection() throws {
+        let f = try Fixture()
+        let (left, right) = try makeTrees(f)
+        let diff = try FolderCompare.diff(left: left, right: right)
+        func ops(_ direction: SyncDirection) -> [String: SyncOperation] {
+            Dictionary(uniqueKeysWithValues: FolderCompare.plan(diff, direction: direction).map { ($0.path, $0.operation) })
+        }
+        #expect(ops(.leftToRight) == ["left-only.txt": .copyToRight, "LeftDir": .copyToRight, "changed.txt": .copyToRight])
+        #expect(ops(.mirrorLeftToRight)["right-only.txt"] == .removeFromRight)
+        #expect(ops(.mirrorLeftToRight)["older.txt"] == .copyToRight)
+        #expect(ops(.twoWay) == ["left-only.txt": .copyToRight, "LeftDir": .copyToRight, "changed.txt": .copyToRight,
+                                 "right-only.txt": .copyToLeft, "older.txt": .copyToLeft])
+    }
+
+    @Test func mirrorAppliesAndUndoes() throws {
+        let f = try Fixture()
+        let (left, right) = try makeTrees(f)
+        let actions = FolderCompare.plan(try FolderCompare.diff(left: left, right: right), direction: .mirrorLeftToRight)
+        let entry = try FolderCompare.apply(actions, left: left, right: right)
+        #expect(try FolderCompare.diff(left: left, right: right).allSatisfy { $0.kind == .same })
+        #expect(f.read("Right/changed.txt") == "new left")
+        #expect(f.read("Right/LeftDir/inner.txt") == "i")
+        #expect(!f.exists("Right/right-only.txt"))
+
+        #expect(Undo.undo(entry).isEmpty)
+        #expect(f.read("Right/changed.txt") == "old")
+        #expect(f.read("Right/right-only.txt") == "R")
+        #expect(!f.exists("Right/LeftDir"))
+        #expect(!f.exists("Right/left-only.txt"))
+    }
+
+    @Test func disabledActionsAreSkipped() throws {
+        let f = try Fixture()
+        let (left, right) = try makeTrees(f)
+        var actions = FolderCompare.plan(try FolderCompare.diff(left: left, right: right), direction: .leftToRight)
+        for index in actions.indices where actions[index].path == "changed.txt" { actions[index].enabled = false }
+        _ = try FolderCompare.apply(actions, left: left, right: right)
+        #expect(f.read("Right/changed.txt") == "old")
+        #expect(f.exists("Right/left-only.txt"))
+    }
+
+    @Test func excludesMatchShellPatterns() {
+        #expect(FolderCompare.isExcluded("build.tmp", ["*.tmp"]))
+        #expect(FolderCompare.isExcluded("node_modules", ["node_modules"]))
+        #expect(!FolderCompare.isExcluded("notes.txt", ["*.tmp", ".DS_Store"]))
+    }
+
+    @Test func compareToolCommands() {
+        let a = URL(filePath: "/x/a b.txt")
+        let b = URL(filePath: "/x/c.txt")
+        if let code = CompareTool.vscode.command(a, b) {
+            #expect(code.arguments == ["--diff", "/x/a b.txt", "/x/c.txt"])
+        }
+        for tool in CompareTool.installed { #expect(tool.command(a, b) != nil) }
+    }
+}
+
+// MARK: Scripts
+
+struct ScriptTests {
+    @Test func seedsLoadsAndReadsManifests() throws {
+        let f = try Fixture()
+        let folder = f.root.appending(path: "Scripts", directoryHint: .isDirectory)
+        try ScriptCatalog.seedIfNeeded(at: folder)
+        try Data("on run argv\nend run\n".utf8).write(to: folder.appending(path: "Tell.applescript"))
+        try Data("print('hi')\n".utf8).write(to: folder.appending(path: "hello.py"))
+        try Data("not a script".utf8).write(to: folder.appending(path: "notes.txt"))
+        try Data("x".utf8).write(to: folder.appending(path: "data.bin"))  // not executable
+        let scripts = ScriptCatalog.load(from: folder)
+        #expect(scripts.map(\.title) == ["Count Lines", "hello", "Tell"])
+        #expect(scripts.map(\.kind) == [.shell, .python, .appleScript])
+        #expect(scripts[0].showsOutput && scripts[0].manifest.requires == .filesOnly)
+    }
+
+    @Test func runsWithArgumentsAndEnvironment() throws {
+        let f = try Fixture()
+        let script = try f.file("Scripts/echo.sh", #"echo "args=$#|$1|$FT_MENU_KIND|$FT_TARGET_DIR"; printf '%s' "$FT_SELECTION" | wc -l"#)
+        let envelope = CommandEnvelope(action: .runScript(path: script.path, showsOutput: true), menuKind: .items,
+                                       selection: ["/tmp/a b.txt", "/tmp/c.txt"], folder: "/tmp/")
+        let command = ScriptCatalog.command(for: Script(url: script, kind: .shell, manifest: .init()), envelope: envelope)
+        let collected = Collected()
+        let status = try ScriptRunner.run(command, output: { collected.append($0) })
+        #expect(status == 0)
+        #expect(collected.text.contains("args=2|/tmp/a b.txt|items|/tmp"))
+        #expect(collected.text.contains("1"))  // two lines joined by one newline
+    }
+
+    @Test func appleScriptGetsPathsAsArgv() throws {
+        let f = try Fixture()
+        let script = try f.file("Scripts/count.applescript", "on run argv\nreturn (count of argv) as text\nend run\n")
+        let envelope = CommandEnvelope(action: .runScript(path: script.path, showsOutput: true), menuKind: .items,
+                                       selection: ["/a", "/b", "/c"], folder: nil)
+        let command = ScriptCatalog.command(for: Script(url: script, kind: .appleScript, manifest: .init()), envelope: envelope)
+        let collected = Collected()
+        #expect(try ScriptRunner.run(command, output: { collected.append($0) }) == 0)
+        #expect(collected.text.trimmingCharacters(in: .whitespacesAndNewlines) == "3")
+    }
+
+    @Test func failingScriptReportsItsStatus() throws {
+        let f = try Fixture()
+        let script = try f.file("Scripts/fail.sh", "echo oops >&2; exit 3")
+        let envelope = CommandEnvelope(action: .runScript(path: script.path, showsOutput: false), menuKind: .items, selection: ["/a"], folder: nil)
+        let collected = Collected()
+        let status = try ScriptRunner.run(ScriptCatalog.command(for: Script(url: script, kind: .shell, manifest: .init()), envelope: envelope),
+                                          output: { collected.append($0) })
+        #expect(status == 3 && collected.text.contains("oops"))
+    }
+
+    @Test func scriptEntriesUseManifestRules() {
+        let script = Script(url: URL(filePath: "/s/Resize.sh"), kind: .shell,
+                            manifest: .init(title: "Resize Images", extensions: ["JPG", "png"], showOutput: false))
+        let config = MenuConfig.makeDefault(scripts: [script])
+        func hasScript(_ selection: [String]) -> Bool {
+            config.visibleTree(for: .items, selection: selection.map { URL(filePath: $0) }).contains {
+                if case let .submenu("Scripts", _, children) = $0 { return !children.isEmpty }
+                return false
+            }
+        }
+        #expect(hasScript(["/a.jpg", "/b.PNG"]))
+        #expect(!hasScript(["/a.jpg", "/b.txt"]))
+    }
+}
+
+final class Collected: @unchecked Sendable {
+    private let lock = NSLock()
+    private var parts: [String] = []
+    func append(_ text: String) { lock.withLock { parts.append(text) } }
+    var text: String { lock.withLock { parts.joined() } }
+}
+
+// MARK: Sizes
+
+struct SizeScanTests {
+    @Test func sumsAllocatedSizesAndCountsHardLinksOnce() throws {
+        let f = try Fixture()
+        let big = f.root.appending(path: "Tree/big.bin")
+        try f.fm.createDirectory(at: big.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 1_000_000).write(to: big)
+        try f.file("Tree/Sub/small.txt", "s")
+        try f.fm.linkItem(at: big, to: f.root.appending(path: "Tree/Sub/hardlink.bin"))
+        let root = try SizeScanner.scan(f.root.appending(path: "Tree"))
+        #expect(root.name == "Tree" && root.isDirectory)
+        #expect(root.children.first?.name == "big.bin")  // largest first
+        let sub = try #require(root.children.first { $0.name == "Sub" })
+        #expect(sub.itemCount == 2)
+        #expect(root.itemCount == 4)  // big, Sub, small, hardlink
+        // The hard link adds nothing: total is about one copy of big.bin.
+        #expect(root.size >= 1_000_000 && root.size < 1_400_000)
+
+        let small = try #require(sub.children.first { $0.name == "small.txt" })
+        let before = root.size
+        sub.remove(small)
+        #expect(root.size == before - small.size && root.itemCount == 3)
+    }
+
+    @Test func cancels() throws {
+        let f = try Fixture()
+        try f.file("T/a.txt")
+        #expect(throws: CancellationError.self) { try SizeScanner.scan(f.root.appending(path: "T"), isCancelled: { true }) }
+    }
+}
+
+// MARK: ACLs
+
+struct ACLTests {
+    var me: ACLPrincipal { ACL.user(named: NSUserName())! }
+
+    @Test func writesReadsAndUndoes() throws {
+        let f = try Fixture()
+        let file = try f.file("a.txt")
+        #expect(try ACL.read(file).isEmpty)
+        let everyone = try #require(ACL.group(named: "everyone"))
+        let entries = [
+            ACLEntry(allow: false, principal: everyone, permissions: [.delete]),
+            ACLEntry(allow: true, principal: me, permissions: ACLPermission.readOnly),
+        ]
+        let journal = try ACL.write(entries, to: file)
+        let read = try ACL.read(file)
+        #expect(read.map(\.allow) == [false, true])
+        #expect(read.map(\.principal) == [everyone, me])
+        #expect(read[0].permissions == [.delete] && read[1].permissions == ACLPermission.readOnly)
+
+        #expect(Undo.undo(journal).isEmpty)
+        #expect(try ACL.read(file).isEmpty)
+    }
+
+    @Test func inheritanceFlagsRoundTripOnFolders() throws {
+        let f = try Fixture()
+        let folder = try f.folder("F")
+        let entry = ACLEntry(allow: true, principal: me, permissions: [.readData, .execute],
+                             inheritance: [.fileInherit, .directoryInherit])
+        try ACL.write([entry], to: folder)
+        #expect(try ACL.read(folder).first?.inheritance == [.fileInherit, .directoryInherit])
+        try ACL.write([], to: folder)
+        #expect(try ACL.read(folder).isEmpty)
+    }
+
+    @Test func effectiveAccessFollowsDenyThenPOSIX() throws {
+        let f = try Fixture()
+        let file = try f.file("a.txt")
+        try f.fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path(percentEncoded: false))
+        let access = Dictionary(uniqueKeysWithValues: try ACL.effectiveAccess(for: me, on: file).map { ($0.permission, $0) })
+        #expect(access[.readData]?.allowed == true && access[.writeData]?.allowed == true)
+        #expect(access[.execute]?.allowed == false)
+        #expect(access[.delete]?.allowed == true)
+
+        try ACL.write([ACLEntry(allow: false, principal: me, permissions: [.writeData])], to: file)
+        let denied = try ACL.effectiveAccess(for: me, on: file).first { $0.permission == .writeData }
+        #expect(denied?.allowed == false)
+        #expect(denied?.reason.contains("deny") == true)
+        try ACL.write([], to: file)
+    }
+
+    @Test func listsPrincipalsWithoutSystemAccounts() {
+        let principals = ACL.principals()
+        #expect(principals.contains(me))
+        #expect(principals.contains { $0.isGroup && $0.name == "staff" })
+        #expect(!principals.contains { $0.name.hasPrefix("_") })
+    }
+}

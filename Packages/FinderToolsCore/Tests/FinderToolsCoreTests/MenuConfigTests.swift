@@ -19,7 +19,8 @@ struct MenuConfigTests {
     @Test func itemsMenuForFilesShowsEverything() {
         let tree = config.visibleTree(for: .items, selection: [URL(filePath: "/a.txt")])
         #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Make Symlink", "Open in Terminal", "Open With ▸", "—",
-                                 "Batch Rename…", "Change Dates…", "Permissions…", "Toggle Flag ▸", "Checksums…", "—",
+                                 "Batch Rename…", "Change Dates…", "Permissions…", "Toggle Flag ▸", "Checksums…",
+                                 "Access Control…", "Show Sizes…", "—",
                                  "Compress ▸", "Copy To ▸", "Move To ▸", "—", "Delete Permanently…"])
     }
 
@@ -53,11 +54,11 @@ struct MenuConfigTests {
 
     @Test func containerMenuHidesSelectionActionsAndTrailingSeparator() {
         let tree = config.visibleTree(for: .container, selection: [])
-        #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Open in Terminal"])
+        #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Open in Terminal", "—", "Show Sizes…"])
     }
 
     @Test func sidebarMenuHasNoNewFile() {
-        #expect(titles(config.visibleTree(for: .sidebar, selection: [])) == ["Copy Path ▸", "Open in Terminal"])
+        #expect(titles(config.visibleTree(for: .sidebar, selection: [])) == ["Copy Path ▸", "Open in Terminal", "—", "Show Sizes…"])
     }
 
     @Test func entryIndicesMatchTheFlattenedList() {

@@ -278,10 +278,9 @@ private final class Worker {
         if Transfer.isDirectory(source) {
             let enumerator = fileManager.enumerator(at: source, includingPropertiesForKeys: [.isRegularFileKey])
             var pairs: [(URL, URL)] = []
-            let base = source.path(percentEncoded: false).count
             while let child = enumerator?.nextObject() as? URL {
                 guard (try? child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-                let relative = String(child.path(percentEncoded: false).dropFirst(base)).trimmingCharacters(in: ["/"])
+                let relative = FolderCompare.relativePath(of: child, under: source)
                 pairs.append((child, destination.appending(path: relative)))
             }
             files = pairs
