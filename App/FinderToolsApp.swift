@@ -1,4 +1,5 @@
 import AppKit
+import FinderToolsCore
 import SwiftUI
 
 @main
@@ -6,24 +7,31 @@ struct FinderToolsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra("Finder Tools", systemImage: "folder.badge.gearshape") {
-            StatusMenu(router: appDelegate.router)
+        MenuBarExtra {
+            StatusMenu(app: appDelegate.app)
+        } label: {
+            Image(systemName: appDelegate.app.needsAttention ? "exclamationmark.triangle" : "folder.badge.gearshape")
+                .accessibilityLabel(appDelegate.app.needsAttention ? "Finder Tools needs attention" : "Finder Tools")
         }
         Settings {
-            Text("Settings arrive in Phase 1.")
-                .padding()
+            SettingsView(app: appDelegate.app)
         }
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let router = CommandRouter()
+    let app = AppModel()
+    private static let launchedBeforeKey = "launchedBefore"
+    private var refreshTimer: Timer?
 
     /// Registered before launch finishes so the URL that launched the app isn't missed.
     /// An Apple Event handler is used instead of `onOpenURL` because this app has no
     /// window scene to receive it.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Menu-bar-only, set here rather than with LSUIElement so the app can become a regular
+        // app while it shows a window (and so UI tests can see it).
+        NSApp.setActivationPolicy(.accessory)
         NSAppleEventManager.shared().setEventHandler(
             self,
             andSelector: #selector(handleGetURL(_:withReplyEvent:)),
@@ -32,23 +40,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        app.publisher.publish()
+        // A launch from a Finder click isn't a "default" launch; don't pop windows over Finder then.
+        let openedByUser = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        let firstLaunch = !UserDefaults.standard.bool(forKey: Self.launchedBeforeKey)
+        UserDefaults.standard.set(true, forKey: Self.launchedBeforeKey)
+        Task {
+            await app.health.refresh()
+            // `-FinderTools.showSetup YES` opens it regardless (used by the UI tests).
+            let forced = UserDefaults.standard.bool(forKey: "FinderTools.showSetup")
+            if forced || (openedByUser && (firstLaunch || app.health.hasFailures)) { app.showSetup() }
+        }
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [app] _ in
+            Task { @MainActor in await app.health.refresh() }
+        }
+    }
+
     @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
         guard let string = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
               let url = URL(string: string) else { return }
-        router.handle(url)
+        app.router.handle(url)
     }
 }
 
 struct StatusMenu: View {
-    let router: CommandRouter
+    let app: AppModel
 
     var body: some View {
-        if let last = router.lastEvent {
-            Text(last.summary)
+        if app.health.hasFailures {
+            Button("⚠︎ Setup Needs Attention…") { app.showSetup() }
+            Divider()
+        }
+        if app.activity.entries.isEmpty {
+            Text("No recent activity")
+        } else {
+            Section("Recent") {
+                ForEach(app.activity.entries.prefix(6)) { entry in
+                    Text(entry.failed ? "⚠︎ \(firstLine(entry.message))" : firstLine(entry.message))
+                }
+            }
+            if app.activity.unseenErrors > 0 {
+                Button("Clear Errors") { app.activity.markSeen() }
+            }
         }
         Divider()
+        Button("System Setup…") { app.showSetup() }
+        Button("Open Templates Folder") { app.openTemplatesFolder() }
         SettingsLink()
+            .keyboardShortcut(",")
+        Divider()
         Button("Quit Finder Tools") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+    }
+
+    private func firstLine(_ message: String) -> String {
+        let line = message.split(separator: "\n").first.map(String.init) ?? message
+        return line.count > 70 ? String(line.prefix(69)) + "…" : line
+    }
+}
+
+struct SettingsView: View {
+    let app: AppModel
+
+    var body: some View {
+        TabView {
+            Tab("General", systemImage: "gearshape") { GeneralSettings(app: app) }
+            Tab("System Setup", systemImage: "stethoscope") { SetupView(app: app) }
+        }
+        .frame(width: 640, height: 500)
+    }
+}
+
+struct GeneralSettings: View {
+    let app: AppModel
+    @AppStorage(ConfigPublisher.terminalPathKey) private var terminalPath = ""
+
+    var body: some View {
+        Form {
+            Picker("Open in Terminal uses", selection: $terminalPath) {
+                ForEach(ConfigPublisher.installedApps(ConfigPublisher.knownTerminals), id: \.path) { terminal in
+                    Text(terminal.name).tag(terminal.path)
+                }
+            }
+            .onChange(of: terminalPath) { app.publisher.publish() }
+            LabeledContent("Open With") {
+                Text(ConfigPublisher.installedApps(ConfigPublisher.knownEditors).map(\.name).joined(separator: ", "))
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("New File templates") {
+                Button("Open Templates Folder") { app.openTemplatesFolder() }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { if terminalPath.isEmpty { terminalPath = app.publisher.terminal.path } }
     }
 }

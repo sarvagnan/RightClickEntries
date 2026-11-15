@@ -18,6 +18,8 @@ finish() {
     local diag="$shared/run/diagnostics"
     pluginkit -mAvvv -p com.apple.FinderSync > "$diag/pluginkit.txt" 2>&1 || true
     pgrep -lf FinderTools > "$diag/processes.txt" 2>&1 || true
+    ls -la /Users/Shared/FinderToolsFixtures > "$diag/fixtures.txt" 2>&1 || true
+    ls -laR ~/Library/Application\ Support/FinderTools > "$diag/support-folder.txt" 2>&1 || true
     pbpaste > "$diag/clipboard.txt" 2>&1 || true
     log show --last 15m --info --style compact \
         --predicate 'subsystem BEGINSWITH "local.findertools" OR process BEGINSWITH "FinderTools" OR process == "pkd"' \
@@ -48,6 +50,9 @@ rm -rf "$fixtures"
 mkdir -p "$fixtures/Folder"
 echo a > "$fixtures/alpha.txt"
 echo b > "$fixtures/café with space.txt"
+printf abc > "$fixtures/abc.txt"
+echo d > "$fixtures/delete-me.txt"
+echo d > "$fixtures/delete-me-too.txt"
 hdiutil create -quiet -size 20m -fs APFS -volname FTExternal "$run/external.dmg"
 hdiutil attach -quiet "$run/external.dmg"
 echo e > /Volumes/FTExternal/external.txt
@@ -66,7 +71,12 @@ sleep 20
 cd "$run/products"
 xctestruns=(*.xctestrun)
 [ "${#xctestruns[@]}" -eq 1 ] || { echo 'Expected one xctestrun' >&2; exit 1; }
+# XCUITest resolves the host app through the xctestrun's target path. Point it at the
+# installed copy, and forget the build-products copy so only one app has this bundle ID.
+/usr/libexec/PlistBuddy -c "Set :FinderToolsUITests:UITargetAppPath /Applications/FinderTools.app" "${xctestruns[0]}"
+"$lsregister" -u "$run/products/Debug/FinderTools.app" 2>/dev/null || true
+rm -rf "$run/products/Debug/FinderTools.app"
 xcodebuild test-without-building -xctestrun "${xctestruns[0]}" \
     -destination 'platform=macOS' -parallel-testing-enabled NO \
-    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
     -resultBundlePath "$run/Tests.xcresult"

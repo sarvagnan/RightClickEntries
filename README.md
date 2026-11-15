@@ -9,6 +9,29 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 - `Packages/FinderToolsCore/`: the shared models and engines, with no UI.
 - `project.yml`: the XcodeGen spec. `FinderTools.xcodeproj` and the Info.plists are generated from it and not committed.
 
+## What's in the menu
+
+| Item | Appears for |
+|---|---|
+| Copy Path ▸ POSIX, shell-escaped, quoted, `~`, file URL, HFS, Windows, file name, SMB URL | everything |
+| New File ▸ one entry per file in the Templates folder | items, empty space, toolbar |
+| Make Symlink | a selection |
+| Open in Terminal (pick the terminal in Settings) | everything |
+| Open With ▸ editors installed on this Mac | a selection |
+| Toggle Flag ▸ Hidden, Extension Hidden, Locked, Excluded from Time Machine | a selection |
+| Checksums… | files only |
+| Delete Permanently… (hold Option to skip the confirmation) | a selection |
+
+The host app writes the menu to `~/Library/Application Support/FinderTools/MenuConfig.json`, and New File templates live in `Templates/` next to it. Add, remove or rename a template and the menu updates. The sandboxed extension reads that folder through a read-only `temporary-exception` entitlement, because an App Group needs a Team ID.
+
+The menu bar icon lists recent activity. It switches to a warning triangle when an action fails or a System Setup check needs attention. System Setup checks:
+- that the extension is enabled;
+- which copy of the app macOS loads;
+- that the app and extension versions match;
+- the menu config;
+- Full Disk Access;
+- the monitored volumes.
+
 ## Build and install
 
 ```sh

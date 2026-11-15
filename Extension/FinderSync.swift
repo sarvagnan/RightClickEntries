@@ -3,7 +3,8 @@ import FinderSync
 import FinderToolsCore
 import os
 
-/// Builds Finder's menus and forwards clicks to the host app. Does no file I/O.
+/// Builds Finder's menus from the host's config and forwards clicks to the host app.
+/// Reads nothing from disk except the cached config.
 ///
 /// Finder may run an item's action on a different instance from the one that built the
 /// menu, so everything the action needs is packed into the item's tag.
@@ -44,31 +45,37 @@ final class FinderSync: FIFinderSync {
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         guard let kind = MenuKind(rawValue: Int(menuKind.rawValue)) else { return nil }
-        return MenuBuilder.menu(for: kind, action: #selector(runCommand(_:)))
+        return MenuBuilder.menu(for: kind, selection: selection(for: kind), config: ConfigCache.shared.config,
+                                action: #selector(runCommand(_:)))
     }
 
     @objc func runCommand(_ sender: AnyObject?) {
         guard let tag = (sender as? NSMenuItem)?.tag,
-              let (command, kind) = MenuBuilder.decode(tag: tag) else {
+              let (entry, kind) = MenuBuilder.decode(tag: tag, config: ConfigCache.shared.config) else {
             log.error("Menu action with an unknown tag")
             return
         }
-        let urls = targetURLs(for: kind)
-        guard !urls.isEmpty else {
-            log.error("No target URLs for \(command.rawValue)")
+        let folder = FIFinderSyncController.default().targetedURL()
+        let envelope = CommandEnvelope(
+            action: entry.action,
+            menuKind: kind,
+            selection: selection(for: kind).map { $0.path(percentEncoded: false) },
+            folder: folder?.path(percentEncoded: false),
+            optionKey: NSEvent.modifierFlags.contains(.option)
+        )
+        guard !envelope.items.isEmpty else {
+            log.error("Nothing to act on for \(entry.title, privacy: .public)")
             return
         }
-        Forwarder.send(CommandEnvelope(command: command, menuKind: kind,
-                                       paths: urls.map { $0.path(percentEncoded: false) }))
+        Forwarder.send(envelope)
     }
 
-    private func targetURLs(for kind: MenuKind) -> [URL] {
-        let controller = FIFinderSyncController.default()
-        let selected = controller.selectedItemURLs() ?? []
-        let targeted = controller.targetedURL().map { [$0] } ?? []
+    /// Finder keeps the window's selection while you right-click empty space or the sidebar,
+    /// so those menus act on the folder instead.
+    private func selection(for kind: MenuKind) -> [URL] {
         switch kind {
-        case .items, .toolbar: return selected.isEmpty ? targeted : selected
-        case .container, .sidebar: return targeted
+        case .items, .toolbar: FIFinderSyncController.default().selectedItemURLs() ?? []
+        case .container, .sidebar: []
         }
     }
 }

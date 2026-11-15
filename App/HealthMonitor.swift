@@ -1,0 +1,174 @@
+import AppKit
+import FinderSync
+import FinderToolsCore
+import Observation
+
+/// The checks on the System Setup page.
+@MainActor @Observable
+final class HealthMonitor {
+    enum Status: Comparable { case ok, info, warning, failure }
+
+    enum Fix {
+        case manageExtension, openFullDiskAccess, republishConfig
+    }
+
+    struct Check: Identifiable {
+        let id: String
+        let title: String
+        let status: Status
+        let detail: String
+        var fix: Fix?
+    }
+
+    nonisolated static let extensionID = "local.findertools.FinderTools.Extension"
+
+    private(set) var checks: [Check] = []
+    private(set) var lastRefresh: Date?
+    private var protocolMismatch: String?
+    @ObservationIgnored private let publisher: ConfigPublisher
+
+    init(publisher: ConfigPublisher) {
+        self.publisher = publisher
+    }
+
+    var hasFailures: Bool { checks.contains { $0.status == .failure } }
+
+    func recordProtocolMismatch(_ message: String) {
+        protocolMismatch = message
+        Task { await refresh() }
+    }
+
+    func refresh() async {
+        let registrations = await Task.detached { Self.pluginkitRegistrations() }.value
+        checks = [
+            extensionEnabled(),
+            registeredCopy(registrations),
+            versions(),
+            menuConfig(),
+            fullDiskAccess(),
+            volumes(),
+        ]
+        lastRefresh = Date()
+    }
+
+    func perform(_ fix: Fix) {
+        switch fix {
+        case .manageExtension:
+            FIFinderSyncController.showExtensionManagementInterface()
+        case .openFullDiskAccess:
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+        case .republishConfig:
+            publisher.publish()
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            await refresh()
+        }
+    }
+
+    // MARK: Checks
+
+    private func extensionEnabled() -> Check {
+        FIFinderSyncController.isExtensionEnabled
+            ? Check(id: "enabled", title: "Finder extension enabled", status: .ok, detail: "Finder shows the Finder Tools menu items.")
+            : Check(id: "enabled", title: "Finder extension enabled", status: .failure,
+                    detail: "Turn on Finder Tools in System Settings → General → Login Items & Extensions.", fix: .manageExtension)
+    }
+
+    private var embeddedExtension: URL {
+        Bundle.main.builtInPlugInsURL!.appending(path: "FinderToolsExtension.appex", directoryHint: .isDirectory)
+    }
+
+    private func registeredCopy(_ registrations: [String]) -> Check {
+        let title = "Extension loaded from this copy"
+        let expected = embeddedExtension.standardizedFileURL.path(percentEncoded: false).trimmingCharacters(in: ["/"])
+        let normalized = registrations.map { $0.trimmingCharacters(in: ["/"]) }
+        let appPath = PathFormat.posixPath(Bundle.main.bundleURL)
+        if normalized.isEmpty {
+            return Check(id: "copy", title: title, status: .failure,
+                         detail: "macOS hasn't registered the extension. Reinstall with scripts/install.sh.")
+        }
+        if !normalized.contains(expected) {
+            return Check(id: "copy", title: title, status: .failure,
+                         detail: "macOS is loading another copy: \(registrations.joined(separator: ", ")). Reinstall with scripts/install.sh.")
+        }
+        if normalized.count > 1 {
+            return Check(id: "copy", title: title, status: .warning,
+                         detail: "Other copies are also registered: \(registrations.filter { $0.trimmingCharacters(in: ["/"]) != expected }.joined(separator: ", ")).")
+        }
+        if !appPath.hasPrefix("/Applications/") {
+            return Check(id: "copy", title: title, status: .warning,
+                         detail: "Running from \(appPath). Install to /Applications with scripts/install.sh.")
+        }
+        return Check(id: "copy", title: title, status: .ok, detail: appPath)
+    }
+
+    private func versions() -> Check {
+        let title = "App and extension from the same build"
+        if let protocolMismatch {
+            return Check(id: "versions", title: title, status: .failure, detail: protocolMismatch)
+        }
+        let app = Self.version(Bundle.main.infoDictionary)
+        let ext = Self.version(Bundle(url: embeddedExtension)?.infoDictionary)
+        return app == ext
+            ? Check(id: "versions", title: title, status: .ok, detail: "Version \(app), protocol \(CommandEnvelope.currentProtocolVersion).")
+            : Check(id: "versions", title: title, status: .failure, detail: "The app is \(app) but its extension is \(ext). Reinstall.")
+    }
+
+    private func menuConfig() -> Check {
+        let title = "Menu config"
+        if let error = publisher.lastError {
+            return Check(id: "config", title: title, status: .failure, detail: "Couldn't write it: \(error)", fix: .republishConfig)
+        }
+        guard let saved = try? MenuConfigStore.load() else {
+            return Check(id: "config", title: title, status: .failure,
+                         detail: "\(MenuConfigStore.configURL.path(percentEncoded: false)) is missing or unreadable.", fix: .republishConfig)
+        }
+        let templates = Templates.list(in: MenuConfigStore.templatesURL).count
+        return Check(id: "config", title: title, status: .ok,
+                     detail: "\(saved.entries.count) menu items, \(templates) templates.")
+    }
+
+    private func fullDiskAccess() -> Check {
+        let granted = FileManager.default.isReadableFile(atPath: "/Library/Application Support/com.apple.TCC/TCC.db")
+        return granted
+            ? Check(id: "fda", title: "Full Disk Access", status: .ok, detail: "Granted.")
+            : Check(id: "fda", title: "Full Disk Access", status: .warning,
+                    detail: "Not granted. Actions on protected folders (Desktop, Documents, external drives) may ask for access or fail. With ad-hoc signing the grant resets on every rebuild.",
+                    fix: .openFullDiskAccess)
+    }
+
+    private func volumes() -> Check {
+        let names = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeNameKey],
+                                                           options: [.skipHiddenVolumes]) ?? [])
+            .compactMap { try? $0.resourceValues(forKeys: [.volumeNameKey]).volumeName }
+        return Check(id: "volumes", title: "Monitored volumes", status: .info,
+                     detail: names.isEmpty ? "None" : names.joined(separator: ", "))
+    }
+
+    // MARK: Helpers
+
+    private static func version(_ info: [String: Any]?) -> String {
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
+    }
+
+    /// Paths of every registered copy of the extension, from `pluginkit -mAvvv`.
+    nonisolated static func pluginkitRegistrations() -> [String] {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/pluginkit")
+        process.arguments = ["-mAvvv", "-i", extensionID]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        guard (try? process.run()) != nil else { return [] }
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return output.split(separator: "\n").compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("Path = ") else { return nil }
+            return String(trimmed.dropFirst("Path = ".count))
+        }
+    }
+}

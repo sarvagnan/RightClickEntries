@@ -35,7 +35,7 @@ targets:
         CFBundleDisplayName: Finder Tools
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        LSUIElement: true
+        CFBundleName: Finder Tools
         CFBundleURLTypes:
           - CFBundleURLName: local.findertools.command
             CFBundleURLSchemes: [findertools]
@@ -63,6 +63,9 @@ targets:
       path: Extension/FinderToolsExtension.entitlements
       properties:
         com.apple.security.app-sandbox: true
+        # Reads the host's MenuConfig.json. Replace with an App Group once there's a Team ID.
+        com.apple.security.temporary-exception.files.home-relative-path.read-only:
+          - /Library/Application Support/FinderTools/
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools.Extension

@@ -3,27 +3,36 @@ import Testing
 @testable import FinderToolsCore
 
 struct CommandURLTests {
-    @Test func roundTripsAwkwardPaths() throws {
+    @Test func roundTripsAwkwardPathsAndActions() throws {
         let envelope = CommandEnvelope(
-            command: .copyPOSIXPath,
+            action: .newFile(template: "Shell Script.sh"),
             menuKind: .items,
-            paths: ["/tmp/with space", "/tmp/new\nline", "/tmp/café", "/tmp/%20literal", "/tmp/a+b=c&d?"]
+            selection: ["/tmp/with space", "/tmp/new\nline", "/tmp/café", "/tmp/%20literal", "/tmp/a+b=c&d?"],
+            folder: "/tmp/",
+            optionKey: true
         )
         let url = try CommandURL.encode(envelope)
         #expect(url.scheme == "findertools")
         #expect(try CommandURL.decode(url) == envelope)
     }
 
+    @Test(arguments: [MenuAction.copyPath(.hfs), .toggleFlag(.locked), .openWith(appPath: "/Applications/Ä.app"),
+                      .checksums, .deleteImmediately, .makeSymlink, .openInTerminal(appPath: "/x")])
+    func everyActionRoundTrips(_ action: MenuAction) throws {
+        let envelope = CommandEnvelope(action: action, menuKind: .toolbar, selection: [], folder: nil)
+        #expect(try CommandURL.decode(CommandURL.encode(envelope)) == envelope)
+    }
+
     @Test func rejectsOtherVersions() throws {
-        let stale = CommandEnvelope(command: .copyPOSIXPath, menuKind: .toolbar, paths: ["/"], protocolVersion: 0)
-        let url = try CommandURL.encode(stale)
-        #expect(throws: CommandURL.DecodeError.versionMismatch(received: 0, expected: CommandEnvelope.currentProtocolVersion)) {
-            try CommandURL.decode(url)
+        let stale = CommandEnvelope(action: .copyPath(.posix), menuKind: .toolbar, selection: ["/"], folder: nil,
+                                    protocolVersion: 1)
+        #expect(throws: CommandURL.DecodeError.versionMismatch(received: 1, expected: CommandEnvelope.currentProtocolVersion)) {
+            try CommandURL.decode(CommandURL.encode(stale))
         }
     }
 
-    @Test func versionErrorWinsOverUnknownCommand() throws {
-        let json = #"{"protocolVersion":99,"command":"fromTheFuture","menuKind":0,"paths":[]}"#
+    @Test func versionErrorWinsOverUnknownFields() throws {
+        let json = #"{"protocolVersion":99,"action":{"fromTheFuture":{}},"menuKind":0}"#
         let url = URL(string: "findertools://run?p=\(Data(json.utf8).base64URLEncodedString())")!
         #expect(throws: CommandURL.DecodeError.versionMismatch(received: 99, expected: CommandEnvelope.currentProtocolVersion)) {
             try CommandURL.decode(url)
@@ -40,24 +49,33 @@ struct CommandURLTests {
     func rejectsMalformedURLs(_ string: String) {
         #expect(throws: CommandURL.DecodeError.self) { try CommandURL.decode(URL(string: string)!) }
     }
-
-    @Test func commandIndexRoundTrips() {
-        for command in CommandID.allCases {
-            #expect(CommandID(index: command.index) == command)
-        }
-        #expect(CommandID(index: -1) == nil)
-        #expect(CommandID(index: CommandID.allCases.count) == nil)
-    }
 }
 
-struct PathFormatTests {
-    @Test func posixJoinsLinesAndDropsTrailingSlash() {
-        let urls = [
-            URL(filePath: "/Users/me/Folder", directoryHint: .isDirectory),
-            URL(filePath: "/Users/me/file name.txt"),
-            URL(filePath: "/", directoryHint: .isDirectory),
-            URL(filePath: "/Volumes/Ext/../Ext/café.png"),
-        ]
-        #expect(PathFormat.posix(urls) == "/Users/me/Folder\n/Users/me/file name.txt\n/\n/Volumes/Ext/café.png")
+struct EnvelopeTargetTests {
+    func envelope(_ selection: [String], folder: String?) -> CommandEnvelope {
+        CommandEnvelope(action: .makeSymlink, menuKind: .items, selection: selection, folder: folder)
+    }
+
+    @Test func itemsFallBackToTheFolder() {
+        #expect(envelope([], folder: "/A/").items == [URL(filePath: "/A/", directoryHint: .isDirectory)])
+        #expect(envelope(["/A/b.txt"], folder: "/A/").items.map(\.path) == ["/A/b.txt"])
+        #expect(envelope([], folder: nil).items.isEmpty)
+    }
+
+    @Test func onlyWindowedCommandsTakeFocus() {
+        func needs(_ action: MenuAction, option: Bool = false) -> Bool {
+            CommandEnvelope(action: action, menuKind: .items, selection: ["/a"], folder: nil, optionKey: option).needsActivation
+        }
+        #expect(needs(.checksums))
+        #expect(needs(.deleteImmediately))
+        #expect(!needs(.deleteImmediately, option: true))
+        #expect(!needs(.copyPath(.posix)) && !needs(.makeSymlink) && !needs(.openInTerminal(appPath: "/x")))
+    }
+
+    @Test func workingFolderPrefersASingleSelectedFolder() {
+        #expect(envelope(["/A/Sub/"], folder: "/A/").workingFolder?.path(percentEncoded: false) == "/A/Sub/")
+        #expect(envelope(["/A/b.txt"], folder: "/A/").workingFolder?.path(percentEncoded: false) == "/A/")
+        #expect(envelope(["/A/Sub/", "/A/c/"], folder: "/A/").workingFolder?.path(percentEncoded: false) == "/A/")
+        #expect(envelope(["/A/b.txt"], folder: nil).workingFolder?.path(percentEncoded: false) == "/A/")
     }
 }

@@ -1,0 +1,52 @@
+/// What a menu item does. The extension sends the action itself to the host, so the host
+/// never needs to look anything up in the menu config.
+public enum MenuAction: Codable, Hashable, Sendable {
+    case copyPath(PathStyle)
+    /// `template` is a file name inside the Templates folder.
+    case newFile(template: String)
+    case makeSymlink
+    case toggleFlag(FileFlag)
+    case checksums
+    case deleteImmediately
+    case openWith(appPath: String)
+    case openInTerminal(appPath: String)
+}
+
+/// Which Finder menu a command came from. Raw values match `FIMenuKind`.
+public enum MenuKind: Int, Codable, CaseIterable, Sendable {
+    case items = 0
+    case container = 1
+    case sidebar = 2
+    case toolbar = 3
+}
+
+public enum PathStyle: String, Codable, CaseIterable, Sendable {
+    case posix, shellEscaped, quoted, tilde, fileURL, hfs, windows, name, smbURL
+
+    public var title: String {
+        switch self {
+        case .posix: "POSIX Path"
+        case .shellEscaped: "Shell-Escaped Path"
+        case .quoted: "Quoted Path"
+        case .tilde: "Path with ~"
+        case .fileURL: "File URL"
+        case .hfs: "HFS Path"
+        case .windows: "Windows Path"
+        case .name: "File Name"
+        case .smbURL: "SMB URL"
+        }
+    }
+}
+
+public enum FileFlag: String, Codable, CaseIterable, Sendable {
+    case hidden, extensionHidden, locked, excludedFromBackup
+
+    public var title: String {
+        switch self {
+        case .hidden: "Hidden"
+        case .extensionHidden: "Extension Hidden"
+        case .locked: "Locked"
+        case .excludedFromBackup: "Excluded from Time Machine"
+        }
+    }
+}

@@ -39,6 +39,20 @@ xcodebuild build-for-testing -project FinderTools.xcodeproj -scheme FinderTools 
 mkdir "$run/products"
 cp -R build/vm-derived/Build/Products/. "$run/products/"
 
+# Two VMs at once (another project's, or a second run) starve each other and make Finder's
+# accessibility queries time out; macOS also caps how many VMs can run. Wait for a turn.
+running_vms() {
+    local listed
+    listed="$(tart list --format json | python3 -I -c 'import json, sys; print(" ".join(v["Name"] for v in json.load(sys.stdin) if v["Running"]))')"
+    if [ -n "$listed" ]; then echo "$listed"
+    elif pgrep -f 'tart.app/Contents/MacOS/tart run' >/dev/null; then echo "(a tart run process)"
+    fi
+}
+while [ -n "$(running_vms)" ]; do
+    echo "Waiting for other VMs to finish: $(running_vms)"
+    sleep 60
+done
+
 echo "Starting a throwaway copy of ${vm}…"
 clone="findertools-run-$run_id"
 tart clone "$vm" "$clone"

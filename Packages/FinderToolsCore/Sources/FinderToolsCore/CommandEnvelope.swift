@@ -2,24 +2,54 @@ import Foundation
 
 /// What the extension sends to the host for one menu click.
 public struct CommandEnvelope: Codable, Equatable, Sendable {
-    /// Bump whenever the envelope or command meanings change, so a stale extension
-    /// and a new host (or the reverse) fail loudly instead of doing the wrong thing.
-    public static let currentProtocolVersion = 1
+    /// Bump whenever the envelope or action meanings change, so a stale extension and a
+    /// new host (or the reverse) fail loudly instead of doing the wrong thing.
+    public static let currentProtocolVersion = 2
 
     public var protocolVersion: Int
-    public var command: CommandID
+    public var action: MenuAction
     public var menuKind: MenuKind
-    public var paths: [String]
+    /// The selected items. Empty for the container and sidebar menus.
+    public var selection: [String]
+    /// The folder Finder is showing, or the sidebar item that was clicked.
+    public var folder: String?
+    /// Option was held when the item was chosen (for example, to skip a confirmation).
+    public var optionKey: Bool
 
-    public init(command: CommandID, menuKind: MenuKind, paths: [String],
-                protocolVersion: Int = CommandEnvelope.currentProtocolVersion) {
+    public init(action: MenuAction, menuKind: MenuKind, selection: [String], folder: String?,
+                optionKey: Bool = false, protocolVersion: Int = CommandEnvelope.currentProtocolVersion) {
         self.protocolVersion = protocolVersion
-        self.command = command
+        self.action = action
         self.menuKind = menuKind
-        self.paths = paths
+        self.selection = selection
+        self.folder = folder
+        self.optionKey = optionKey
     }
 
-    public var urls: [URL] { paths.map { URL(filePath: $0) } }
+    /// What most actions work on: the selection, or the folder when nothing is selected.
+    public var items: [URL] {
+        if !selection.isEmpty { return selection.map { URL(filePath: $0) } }
+        return folder.map { [URL(filePath: $0, directoryHint: .isDirectory)] } ?? []
+    }
+
+    /// Whether the host needs to come to the front for this command (it shows a window or a
+    /// confirmation). Everything else runs in the background so Finder keeps focus.
+    public var needsActivation: Bool {
+        switch action {
+        case .checksums: true
+        case .deleteImmediately: !optionKey
+        default: false
+        }
+    }
+
+    /// Where new files go and where a terminal opens: a single selected folder, otherwise
+    /// the folder Finder is showing, otherwise the parent of the first selected item.
+    public var workingFolder: URL? {
+        let selected = selection.map { URL(filePath: $0) }
+        if selected.count == 1, selected[0].hasDirectoryPath { return selected[0] }
+        if let folder { return URL(filePath: folder, directoryHint: .isDirectory) }
+        return selected.first?.deletingLastPathComponent()
+    }
 }
 
 /// Encodes envelopes as `findertools://run?p=<base64url JSON>` and back.
