@@ -3,7 +3,7 @@ import FinderToolsCore
 import Observation
 import UserNotifications
 
-/// Everything the menu bar, Settings and windows share.
+/// Everything the menu bar, the main window and the command windows share.
 @MainActor @Observable
 final class AppModel {
     static let recentFoldersKey = "recentFolders"
@@ -41,11 +41,20 @@ final class AppModel {
     var needsAttention: Bool { health.hasFailures || activity.unseenErrors > 0 }
     var isBusy: Bool { !jobs.jobs.isEmpty }
 
+    /// The main window's current section.
+    var section: MainSection? = .menu
+
+    /// Opens the main window, switching to `section` if one is given.
+    func showMain(_ section: MainSection? = nil) {
+        if let section { self.section = section }
+        windows.show(id: "main", title: "Finder Tools", size: CGSize(width: 1040, height: 700)) {
+            MainWindowView(app: self)
+        }
+    }
+
     func showSetup() {
         activity.markSeen()
-        windows.show(id: "setup", title: "Finder Tools Setup", size: CGSize(width: 620, height: 520)) {
-            SetupView(app: self)
-        }
+        showMain(.setup)
         Task { await health.refresh() }
     }
 

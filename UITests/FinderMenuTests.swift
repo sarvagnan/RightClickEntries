@@ -162,14 +162,11 @@ final class FinderMenuTests: XCTestCase {
         terminal.terminate()
     }
 
-    /// Relaunches the host with the Setup window open, on a clean install with the extension
-    /// enabled: every check should be listed and none should report a problem.
+    /// Opens System Setup on a clean install with the extension enabled: every check should
+    /// be listed and none should report a problem. It uses the running app; relaunching it
+    /// makes Finder reload the extension, which sometimes takes minutes to come back.
     func test11_systemSetupReportsHealthyInstall() throws {
-        host.terminate()
-        host.launchArguments = ["-FinderTools.showSetup", "YES"]
-        host.launch()
-        let window = host.windows["Finder Tools Setup"]
-        XCTAssertTrue(window.waitForExistence(timeout: 15), "The Setup window didn't open")
+        let window = openMain("setup")
         let titles = ["Finder extension enabled", "Extension loaded from this copy", "App and extension from the same build",
                       "Menu config", "Full Disk Access", "Monitored volumes"]
         for title in titles {
@@ -438,7 +435,10 @@ final class FinderMenuTests: XCTestCase {
 
     /// Calls the Copy POSIX Path service the way the Services menu does.
     func test80_servicesCopyPath() throws {
-        if !hostIsRunning { host.launch() }
+        if !hostIsRunning {
+            host.launchArguments = ["-FinderTools.openSection", "none"]
+            host.launch()
+        }
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("FinderToolsServiceTest"))
         pasteboard.clearContents()
         pasteboard.writeObjects([URL(filePath: "\(Self.fixtures)/abc.txt") as NSURL])
@@ -449,7 +449,7 @@ final class FinderMenuTests: XCTestCase {
 
     /// Runs last: it edits the menu layout, then resets it.
     func test90_menuEditorRulesChangeFindersMenu() throws {
-        let settings = openSettingsTab("Menu")
+        let settings = openMain("menu")
         settings.buttons["Add rule"].click()
         settings.menuButtons["Add Command"].click()
         settings.menuItems["Batch Rename…"].click()
@@ -471,29 +471,83 @@ final class FinderMenuTests: XCTestCase {
         XCTAssertFalse(hasMenuItem("Batch Rename…"), "The .txt rule shouldn't match a folder")
         finder.typeKey(.escape, modifierFlags: [])
 
-        let again = openSettingsTab("Menu")
+        let again = openMain("menu")
         again.menuButtons["More"].click()
         again.menuItems["Reset to Standard Menu"].click()
         again.typeKey("w", modifierFlags: .command)
     }
 
+    /// The main window: every section opens, a script set up there appears in Finder's
+    /// menu for the right files, and opening the app again brings the window back.
+    func test91_mainWindowSetsUpAScript() throws {
+        let main = openMain("scripts")
+        XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "The example script isn't listed")
+        main.menuButtons["New script"].click()
+        main.menuItems["Shell Script"].click()
+        let title = main.textFields["script-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "No editor for the new script")
+        title.click()
+        title.typeText("Hello From Test")
+        let extensions = main.textFields["script-extensions"]
+        extensions.click()
+        extensions.typeText("txt")
+        screenshot(main, "Scripts")
+        for section in ["templates", "shortcuts", "history", "setup", "general", "menu"] {
+            selectSection(section, in: main)
+            sleep(1)
+            screenshot(main, section)
+            if section == "templates" {
+                XCTAssertTrue(main.staticTexts["Text File"].exists, "The Text File template isn't listed")
+            }
+        }
+        main.typeKey("w", modifierFlags: .command)
+
+        let window = openFolder(Self.fixtures)
+        let text = item(named: "abc.txt", in: window)
+        text.click()
+        text.rightClick()
+        XCTAssertTrue(menuItem("Hello From Test").exists)
+        finder.typeKey(.escape, modifierFlags: [])
+        let folder = item(named: "Folder", in: window)
+        folder.click()
+        folder.rightClick()
+        XCTAssertFalse(hasMenuItem("Hello From Test"), "The script is for .txt files only")
+        finder.typeKey(.escape, modifierFlags: [])
+
+        // Opening the app again, the way Finder or Spotlight does, shows the window.
+        NSWorkspace.shared.openApplication(at: URL(filePath: "/Applications/FinderTools.app"),
+                                           configuration: NSWorkspace.OpenConfiguration())
+        let reopened = hostWindow("Finder Tools")
+        selectSection("scripts", in: reopened)
+        reopened.staticTexts["Hello From Test"].click()
+        reopened.buttons["Move script to Trash"].click()
+        XCTAssertTrue(reopened.staticTexts["Hello From Test"].waitForNonExistence(timeout: 5), "The script wasn't removed")
+        reopened.typeKey("w", modifierFlags: .command)
+    }
+
     // MARK: Helpers
 
-    /// Opens Settings from the menu bar item and switches to a tab.
-    private func openSettingsTab(_ tab: String) -> XCUIElement {
-        if !hostIsRunning { host.launch() }
-        let statusItem = host.statusItems.firstMatch
-        XCTAssertTrue(statusItem.waitForExistence(timeout: 10))
-        statusItem.click()
-        // The status item's own Settings…, not Finder Tools ▸ Settings… in the app menu bar.
-        statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Settings'")).firstMatch.click()
-        // The Settings window is titled after its current tab.
-        let window = host.windows.matching(NSPredicate(format: "title IN %@", ["General", "Menu", "System Setup"])).firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 10), "Settings didn't open")
-        window.toolbars.buttons[tab].firstMatch.click()
-        let switched = host.windows[tab]
-        XCTAssertTrue(switched.waitForExistence(timeout: 5), "No \(tab) tab")
-        return switched
+    /// Opens the main window on a section: by launching the app, or from the menu bar item.
+    @discardableResult
+    private func openMain(_ section: String) -> XCUIElement {
+        if !hostIsRunning {
+            host.launchArguments = ["-FinderTools.openSection", section]
+            host.launch()
+        } else {
+            let statusItem = host.statusItems.firstMatch
+            XCTAssertTrue(statusItem.waitForExistence(timeout: 10))
+            statusItem.click()
+            statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Open Finder Tools'")).firstMatch.click()
+        }
+        let window = hostWindow("Finder Tools")
+        selectSection(section, in: window)
+        return window
+    }
+
+    private func selectSection(_ section: String, in window: XCUIElement) {
+        let row = window.descendants(matching: .any)["section-\(section)"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "No \(section) section in the sidebar")
+        row.click()
     }
 
     private func hasMenuItem(_ title: String) -> Bool {

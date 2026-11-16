@@ -58,14 +58,19 @@ struct MenuEditorView: View {
 
     var body: some View {
         VSplitView {
-            HSplitView {
-                rulesList.frame(minWidth: 200, idealWidth: 220, maxWidth: 280)
-                if let index = model.selectedIndex {
-                    RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts)
-                        .frame(minWidth: 460)
-                } else {
-                    Text("Add a rule to start.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            // A fixed-width list beside a flexible editor: an HSplitView sizes the editor to its
+            // ideal width, which overflows the window when it's in the main window's detail pane.
+            HStack(spacing: 0) {
+                rulesList.frame(width: 270)
+                Divider()
+                Group {
+                    if let index = model.selectedIndex {
+                        RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts)
+                    } else {
+                        Text("Add a rule to start.").foregroundStyle(.secondary)
+                    }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(minHeight: 340)
             RuleTestArea(layout: model.layout, context: model.context)

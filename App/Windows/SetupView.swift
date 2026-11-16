@@ -34,7 +34,6 @@ struct SetupView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Open Templates Folder") { app.openTemplatesFolder() }
                 Button("Check Again") { Task { await app.health.refresh() } }
                     .keyboardShortcut("r")
             }

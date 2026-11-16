@@ -1,9 +1,10 @@
 import AppKit
 import FinderToolsCore
+import Observation
 import os
 
 /// Writes the menu config the extension reads, and rewrites it when templates or settings change.
-@MainActor
+@MainActor @Observable
 final class ConfigPublisher {
     static let terminalPathKey = "terminalAppPath"
     static let compareToolKey = "compareTool"
@@ -20,8 +21,11 @@ final class ConfigPublisher {
         "com.sublimetext.4", "com.panic.Nova", "com.apple.dt.Xcode",
     ]
 
-    private let log = Logger(subsystem: "local.findertools.FinderTools", category: "ConfigPublisher")
-    private var watchers: [String: DispatchSourceFileSystemObject] = [:]
+    @ObservationIgnored private let log = Logger(subsystem: "local.findertools.FinderTools", category: "ConfigPublisher")
+    @ObservationIgnored private var watchers: [String: DispatchSourceFileSystemObject] = [:]
+    /// Goes up on every publish, including when the Templates or Scripts folder changes,
+    /// so views listing those folders know to reload.
+    private(set) var revision = 0
     private(set) var lastPublished: MenuConfig?
     private(set) var lastError: String?
 
@@ -78,6 +82,7 @@ final class ConfigPublisher {
             lastError = error.localizedDescription
             log.error("Couldn't publish the menu config: \(error.localizedDescription, privacy: .public)")
         }
+        revision += 1
         watch(MenuConfigStore.templatesURL)
         watch(ScriptCatalog.folder)
     }

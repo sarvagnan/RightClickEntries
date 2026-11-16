@@ -4,7 +4,7 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 
 ## Layout
 
-- `App/`: the menu bar host app. It isn't sandboxed and does all the work.
+- `App/`: the Finder Tools app: a main window for editing everything, a menu bar item, and the windows Finder's commands open. It isn't sandboxed and does all the work.
 - `Extension/`: the Finder Sync extension. It's sandboxed, only builds menus and forwards clicks over `findertools://`.
 - `Packages/FinderToolsCore/`: the shared models and engines, with no UI.
 - `project.yml`: the XcodeGen spec. `FinderTools.xcodeproj` and the Info.plists are generated from it and not committed.
@@ -16,7 +16,7 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Copy Path ▸ POSIX, shell-escaped, quoted, `~`, file URL, HFS, Windows, file name, SMB URL | everything |
 | New File ▸ one entry per file in the Templates folder | items, empty space, toolbar |
 | Make Symlink | a selection |
-| Open in Terminal (pick the terminal in Settings) | everything |
+| Open in Terminal (pick the terminal in General) | everything |
 | Open With ▸ editors installed on this Mac | a selection |
 | Batch Rename… (rules, presets, live preview) | a selection |
 | Change Dates… (created, modified, last opened, date added; Touch) | a selection |
@@ -24,7 +24,7 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Toggle Flag ▸ Hidden, Extension Hidden, Locked, Excluded from Time Machine | a selection |
 | Checksums… | files only |
 | Access Control… (ACL entries, inheritance, effective access for a user) | a selection |
-| Compare in <tool> (FileMerge, Kaleidoscope, BBEdit, VS Code or Beyond Compare; pick in Settings) | exactly two files |
+| Compare in <tool> (FileMerge, Kaleidoscope, BBEdit, VS Code or Beyond Compare; pick in General) | exactly two files |
 | Compare Folders… (differences, then update either way, mirror, or two-way) | exactly two folders |
 | Show Sizes… (largest first, drill down, reveal, Move to Trash) | everything |
 | Scripts ▸ one entry per script in the Scripts folder | per script |
@@ -33,9 +33,23 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Copy To / Move To ▸ recent folders, Choose Folder… (conflict choices, merge, optional SHA-256 verify) | a selection |
 | Delete Permanently… (hold Option to skip the confirmation) | a selection |
 
+## The Finder Tools window
+
+Open Finder Tools from /Applications or Spotlight, or choose **Open Finder Tools…** (⌘,) from its menu bar item. While the window is open the app has a Dock icon; closing it leaves just the menu bar item. The sidebar has:
+
+- **Finder Menu:** the rules editor described below.
+- **Scripts:** the scripts in the Scripts folder. Create one (shell, Python or AppleScript), set its menu title, icon, which selections, extensions and menus it shows for, and whether it opens an output window. These options are saved in the script's `.json` file. Edit opens the script in the editor you pick.
+- **New File Templates:** add, edit or remove the files listed under New File.
+- **Keyboard Shortcuts:** global shortcuts for Finder Tools commands.
+- **History:** Undo for recent operations, and what ran recently.
+- **System Setup:** the health checks below.
+- **General:** open at login, the terminal and compare tool, copy verification.
+
+Launching it again while it's running, from Finder, Spotlight or the Dock, brings the window back. When a Finder command starts the app, or it opens at login, no window appears.
+
 ### Customizing the menu
 
-**Settings ▸ Menu** edits the menu as a list of rules:
+**Finder Menu** edits the menu as a list of rules:
 - **Conditions:** kind, extension, file type, name tests, how many items are selected, and which menu. A rule can match all of them or any.
 - **Items:** built-in commands, apps, scripts, separators and submenus. Each item has a Hide Icon option.
 
@@ -45,7 +59,7 @@ The rule test area previews the menu for a sample file and shows which rules mat
 
 - **Services:** Copy POSIX Path, Batch Rename…, Checksums…, Show Sizes… and Compress to ZIP, under Finder ▸ Services. System Settings can give them shortcuts.
 - **Shortcuts:** Copy Path, Get Checksum and Compress Files are available as actions. A shortcut that takes files can also be a Finder Quick Action.
-- **Global keyboard shortcuts:** set them in Settings ▸ General. They act on Finder's selection, and the first one you use asks for Automation permission.
+- **Global keyboard shortcuts:** set them in the Keyboard Shortcuts section. They act on Finder's selection, and the first one you use asks for Automation permission.
 
 ### Administrator operations
 

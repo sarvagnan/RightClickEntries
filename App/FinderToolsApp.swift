@@ -15,8 +15,11 @@ struct FinderToolsApp: App {
                 .accessibilityLabel(appDelegate.app.needsAttention ? "Finder Tools needs attention"
                     : appDelegate.app.isBusy ? "Finder Tools is working" : "Finder Tools")
         }
-        Settings {
-            SettingsView(app: appDelegate.app)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { appDelegate.app.showMain(.general) }
+                    .keyboardShortcut(",")
+            }
         }
     }
 }
@@ -47,19 +50,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = app.services
         NSUpdateDynamicServices()
         app.hotKeys.registerAll()
-        // A launch from a Finder click isn't a "default" launch; don't pop windows over Finder then.
+        // A launch from a Finder menu command isn't a "default" launch, and neither is one at
+        // login; don't put a window over Finder then.
         let openedByUser = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        let atLogin = NSAppleEventManager.shared().currentAppleEvent?
+            .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         let firstLaunch = !UserDefaults.standard.bool(forKey: Self.launchedBeforeKey)
         UserDefaults.standard.set(true, forKey: Self.launchedBeforeKey)
+        // `-FinderTools.openSection <section>|none` overrides this (used by the UI tests).
+        let requested = UserDefaults.standard.string(forKey: "FinderTools.openSection")
         Task {
             await app.health.refresh()
-            // `-FinderTools.showSetup YES` opens it regardless (used by the UI tests).
-            let forced = UserDefaults.standard.bool(forKey: "FinderTools.showSetup")
-            if forced || (openedByUser && (firstLaunch || app.health.hasFailures)) { app.showSetup() }
+            if let requested {
+                if let section = MainSection(rawValue: requested) { app.showMain(section) }
+            } else if openedByUser, !atLogin {
+                app.showMain(firstLaunch || app.health.hasFailures ? .setup : nil)
+            }
         }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [app] _ in
             Task { @MainActor in await app.health.refresh() }
         }
+    }
+
+    /// Opening the app again (from /Applications, Spotlight or the Dock) shows its window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        app.showMain()
+        return false
     }
 
     @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
@@ -91,11 +107,7 @@ struct StatusMenu: View {
             Button("Undo \(last.title)") { Task { await app.jobs.undoLast() } }
                 .keyboardShortcut("z")
         }
-        Button("Undo History…") {
-            app.windows.show(id: "undo-history", title: "Undo History", size: CGSize(width: 520, height: 400)) {
-                UndoHistoryView(jobs: app.jobs)
-            }
-        }
+        Button("History…") { app.showMain(.history) }
         Divider()
         if app.activity.entries.isEmpty {
             Text("No recent activity")
@@ -110,10 +122,7 @@ struct StatusMenu: View {
             }
         }
         Divider()
-        Button("System Setup…") { app.showSetup() }
-        Button("Open Templates Folder") { app.openTemplatesFolder() }
-        Button("Open Scripts Folder") { NSWorkspace.shared.open(ScriptCatalog.folder) }
-        SettingsLink()
+        Button("Open Finder Tools…") { app.showMain() }
             .keyboardShortcut(",")
         Divider()
         Button("Quit Finder Tools") { NSApp.terminate(nil) }
@@ -123,79 +132,5 @@ struct StatusMenu: View {
     private func firstLine(_ message: String) -> String {
         let line = message.split(separator: "\n").first.map(String.init) ?? message
         return line.count > 70 ? String(line.prefix(69)) + "…" : line
-    }
-}
-
-struct SettingsView: View {
-    let app: AppModel
-
-    var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { GeneralSettings(app: app) }
-            Tab("Menu", systemImage: "filemenu.and.selection") { MenuEditorView(model: MenuEditorModel(publisher: app.publisher)) }
-            Tab("System Setup", systemImage: "stethoscope") { SetupView(app: app) }
-        }
-        .frame(minWidth: 820, minHeight: 640)
-    }
-}
-
-struct GeneralSettings: View {
-    let app: AppModel
-    @AppStorage(ConfigPublisher.terminalPathKey) private var terminalPath = ""
-    @AppStorage(AppModel.verifyCopiesKey) private var verifyCopies = false
-    @AppStorage(ConfigPublisher.compareToolKey) private var compareTool = ""
-
-    var body: some View {
-        Form {
-            Picker("Open in Terminal uses", selection: $terminalPath) {
-                ForEach(ConfigPublisher.installedApps(ConfigPublisher.knownTerminals), id: \.path) { terminal in
-                    Text(terminal.name).tag(terminal.path)
-                }
-            }
-            .onChange(of: terminalPath) { app.publisher.publish() }
-            LabeledContent("Open With") {
-                Text(ConfigPublisher.installedApps(ConfigPublisher.knownEditors).map(\.name).joined(separator: ", "))
-                    .foregroundStyle(.secondary)
-            }
-            LabeledContent("New File templates") {
-                Button("Open Templates Folder") { app.openTemplatesFolder() }
-            }
-            Toggle("Verify copies by default (compare SHA-256)", isOn: $verifyCopies)
-            if CompareTool.installed.isEmpty {
-                LabeledContent("Compare files") {
-                    Text("Install FileMerge (Xcode), Kaleidoscope, BBEdit, VS Code or Beyond Compare").foregroundStyle(.secondary)
-                }
-            } else {
-                Picker("Compare files with", selection: $compareTool) {
-                    ForEach(CompareTool.installed, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                }
-                .onChange(of: compareTool) { app.publisher.publish() }
-            }
-            LabeledContent("Scripts") {
-                Button("Open Scripts Folder") { NSWorkspace.shared.open(ScriptCatalog.folder) }
-            }
-            Section {
-                ForEach(HotKeyCommand.allCases, id: \.self) { command in
-                    LabeledContent(command.title) {
-                        ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
-                                                        set: { app.hotKeys.combos[command] = $0 }))
-                    }
-                }
-            } header: {
-                Text("Keyboard Shortcuts")
-            } footer: {
-                Text("Work in any app, on Finder's selection. The first use asks for permission to talk to Finder (Automation). Services can also get shortcuts in System Settings ▸ Keyboard ▸ Keyboard Shortcuts ▸ Services.")
-                    .foregroundStyle(.secondary)
-            }
-            LabeledContent("7z archives") {
-                Text(Archiver.sevenZipPath().map { "Using \($0)" } ?? "Install 7-Zip to enable: brew install sevenzip")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear {
-            if terminalPath.isEmpty { terminalPath = app.publisher.terminal.path }
-            if compareTool.isEmpty { compareTool = app.publisher.compareTool?.rawValue ?? "" }
-        }
     }
 }
