@@ -38,7 +38,10 @@ final class WindowManager: NSObject, NSWindowDelegate {
     ///
     /// The app only gets focus if macOS allows it (it asked to be activated when launched
     /// for this command); otherwise the window still comes to the front, unfocused.
-    func show<Content: View>(id: String, title: String, size: CGSize, @ViewBuilder content: () -> Content) {
+    /// `hidesTitle` hides the title in the title bar (the main window names its pane in the
+    /// toolbar instead); the title still names the window in the Window menu.
+    func show<Content: View>(id: String, title: String, size: CGSize, hidesTitle: Bool = false,
+                             @ViewBuilder content: () -> Content) {
         defer { updateActivationPolicy() }
         NSApp.activate()
         if let window = windows[id] {
@@ -50,7 +53,12 @@ final class WindowManager: NSObject, NSWindowDelegate {
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = title
         window.identifier = NSUserInterfaceItemIdentifier(id)
-        window.contentViewController = NSHostingController(rootView: content())
+        let controller = NSHostingController(rootView: content())
+        // SwiftUI .toolbar items become the window's toolbar.
+        controller.sceneBridgingOptions = [.toolbars]
+        window.contentViewController = controller
+        window.toolbarStyle = .unified
+        if hidesTitle { window.titleVisibility = .hidden }
         window.setContentSize(size)
         window.isReleasedWhenClosed = false
         window.delegate = self

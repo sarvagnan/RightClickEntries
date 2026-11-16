@@ -54,91 +54,166 @@ struct SyncView: View {
     @State var model: SyncModel
     let onApply: (SyncModel) -> Void
     let onClose: () -> Void
+    @State private var filter: DiffKind?
+    @State private var showingOptions = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                folderLabel(model.left, side: "Left")
-                Button { model.swap() } label: { Image(systemName: "arrow.left.arrow.right") }
-                    .help("Swap sides").accessibilityLabel("Swap sides")
-                folderLabel(model.right, side: "Right")
+            HStack(spacing: 12) {
+                folderCard(model.left)
+                directionControl
+                folderCard(model.right)
             }
-            .padding(12)
-            Form {
-                Picker("Sync", selection: $model.direction) {
-                    ForEach(SyncDirection.allCases, id: \.self) { Text($0.title).tag($0) }
+            .padding(16)
+
+            if !kinds.isEmpty {
+                HStack(spacing: 6) {
+                    Chip(title: "All \(model.actions.count)", isOn: Binding(get: { filter == nil }, set: { if $0 { filter = nil } }))
+                    ForEach(kinds, id: \.self) { kind in
+                        Chip(title: "\(kind.title) \(count(kind))",
+                             isOn: Binding(get: { filter == kind }, set: { filter = $0 ? kind : nil }))
+                    }
+                    Spacer()
                 }
-                .accessibilityIdentifier("sync-direction")
-                HStack {
-                    TextField("Skip names matching", text: $model.excludes)
-                        .help("Comma-separated shell patterns, such as *.tmp, node_modules")
-                    Toggle("Compare contents", isOn: $model.compareContents)
-                        .help("Hash files of the same size instead of trusting dates")
-                    Button("Compare Again") { Task { await model.scan() } }
-                        .disabled(model.scanning)
-                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
             }
-            .formStyle(.grouped)
-            .frame(height: 120)
 
             if model.scanning {
                 ProgressView("Comparing…").frame(maxHeight: .infinity)
             } else if let error = model.error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).frame(maxHeight: .infinity)
+                ContentUnavailableView(error, systemImage: "exclamationmark.triangle")
             } else {
-                Table($model.actions) {
-                    TableColumn("") { $action in
-                        Toggle("Include \(action.path)", isOn: $action.enabled).labelsHidden().toggleStyle(.checkbox)
+                Table(shown) {
+                    TableColumn("") { action in
+                        Toggle("Include \(action.path)", isOn: enabled(action)).labelsHidden().toggleStyle(.checkbox)
                     }
                     .width(24)
-                    TableColumn("Item") { $action in Text(action.path).lineLimit(1).truncationMode(.middle) }
-                    TableColumn("Difference") { $action in
+                    TableColumn("Item") { action in Text(action.path).lineLimit(1).truncationMode(.middle) }
+                    TableColumn("Difference") { action in
                         Text(model.kind(of: action.path)?.title ?? "").foregroundStyle(.secondary)
                     }
-                    TableColumn("Action") { $action in
+                    TableColumn("Will") { action in
                         Text(action.operation.title)
                             .foregroundStyle(action.operation == .removeFromLeft || action.operation == .removeFromRight ? .red : .primary)
                     }
                 }
+                .alternatingRowBackgrounds(.disabled)
                 .overlay {
                     if model.actions.isEmpty && !model.diff.isEmpty {
-                        Text("Nothing to do in this direction.").foregroundStyle(.secondary)
+                        ContentUnavailableView("Nothing to Do", systemImage: "checkmark.circle",
+                                               description: Text("Nothing needs to change in this direction."))
                     } else if model.diff.isEmpty {
-                        Text("The folders match.").foregroundStyle(.secondary)
+                        ContentUnavailableView("The Folders Match", systemImage: "checkmark.circle")
                     }
                 }
             }
 
-            Divider()
-            HStack {
+            WindowFooter(command: .compareFolders) {
                 VStack(alignment: .leading, spacing: 2) {
                     let actions = model.actions.filter(\.enabled).count
-                    Text("\(actions) action\(actions == 1 ? "" : "s"), \(model.sameCount) item\(model.sameCount == 1 ? "" : "s") already the same")
+                    Text("\(actions) change\(actions == 1 ? "" : "s"), \(model.sameCount) item\(model.sameCount == 1 ? "" : "s") already the same. Replaced items go to the Trash.")
                     if !model.undecided.isEmpty {
                         Text("\(model.undecided.count) changed on both sides with the same date are left alone.")
                             .foregroundStyle(.orange)
                     }
                 }
-                .foregroundStyle(.secondary)
-                Spacer()
+            } buttons: {
                 Button("Close", role: .cancel) { onClose() }.keyboardShortcut(.cancelAction)
                 Button("Sync") { onApply(model) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.scanning || !model.actions.contains(where: \.enabled))
                     .accessibilityIdentifier("sync-apply")
             }
-            .padding(12)
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .frame(minWidth: 760, minHeight: 500)
+        .toolbar {
+            ToolbarItemGroup {
+                Button { showingOptions = true } label: { Label("Options", systemImage: "line.3.horizontal.decrease.circle") }
+                    .labelStyle(.titleAndIcon)
+                    .popover(isPresented: $showingOptions, arrowEdge: .bottom) { options }
+                Button { Task { await model.scan() } } label: { Label("Compare Again", systemImage: "arrow.clockwise") }
+                    .disabled(model.scanning)
+                    .help("Compare Again")
+            }
+        }
         .task { await model.scan() }
     }
 
-    private func folderLabel(_ url: URL, side: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(side).font(.caption).foregroundStyle(.secondary)
-            Label(url.lastPathComponent, systemImage: "folder").font(.headline)
-            Text(PathFormat.posixPath(url)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+    private var options: some View {
+        Form {
+            TextField("Skip names matching", text: $model.excludes)
+                .help("Comma-separated shell patterns, such as *.tmp, node_modules")
+            Toggle(isOn: $model.compareContents) {
+                Text("Compare contents")
+                Text("Checksum files of the same size instead of trusting their dates. Slower.")
+            }
+            Button("Compare Again") { showingOptions = false; Task { await model.scan() } }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .frame(width: 340)
+    }
+
+    /// The arrow between the folders: which way the sync goes, and a menu to change it.
+    private var directionControl: some View {
+        Menu {
+            Picker("Sync", selection: $model.direction) {
+                ForEach(SyncDirection.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("Swap Sides") { model.swap() }
+        } label: {
+            Label(model.direction.title, systemImage: arrow)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .fixedSize()
+        .help("Choose which way to sync, or swap the folders")
+        .accessibilityIdentifier("sync-direction")
+    }
+
+    private var arrow: String {
+        switch model.direction {
+        case .leftToRight: "arrow.right"
+        case .rightToLeft: "arrow.left"
+        case .mirrorLeftToRight: "arrow.right.to.line"
+        case .mirrorRightToLeft: "arrow.left.to.line"
+        case .twoWay: "arrow.left.arrow.right"
+        }
+    }
+
+    private var kinds: [DiffKind] {
+        DiffKind.allCases.filter { kind in model.actions.contains { model.kind(of: $0.path) == kind } }
+    }
+
+    private func count(_ kind: DiffKind) -> Int { model.actions.filter { model.kind(of: $0.path) == kind }.count }
+
+    private var shown: [SyncAction] {
+        guard let filter else { return model.actions }
+        return model.actions.filter { model.kind(of: $0.path) == filter }
+    }
+
+    private func enabled(_ action: SyncAction) -> Binding<Bool> {
+        Binding(get: { model.actions.first { $0.id == action.id }?.enabled ?? false },
+                set: { value in
+                    if let index = model.actions.firstIndex(where: { $0.id == action.id }) { model.actions[index].enabled = value }
+                })
+    }
+
+    private func folderCard(_ url: URL) -> some View {
+        HStack(spacing: 10) {
+            FileIcon(url: url, size: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(url.lastPathComponent).font(.headline)
+                Text(PathFormat.posixPath(url.deletingLastPathComponent()))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
     }
 }

@@ -114,8 +114,7 @@ struct CompressIntent: AppIntent {
         let urls = try fileURLs(files)
         let format = format.format
         let (archive, entry) = try await Task.detached { try Archiver.compress(urls, format: format) }.value
-        try? Journal().append(entry)
-        await MainActor.run { AppModel.current?.jobs.reloadUndo() }
+        await MainActor.run { AppModel.current?.jobs.record(entry) }
         return .result(value: IntentFile(fileURL: archive))
     }
 }

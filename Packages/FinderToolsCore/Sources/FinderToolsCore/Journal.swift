@@ -52,37 +52,26 @@ public struct JournalEntry: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// The recent operations that can be undone, newest last, kept in a JSON file.
+/// The recent operations that can be undone, newest last. Kept in memory only: undo works
+/// until the app quits, like undo in any other Mac app.
 public struct Journal: Sendable {
     public static let limit = 50
-    public let url: URL
+    public private(set) var entries: [JournalEntry] = []
 
-    public init(url: URL = MenuConfigStore.directory.appending(path: "Journal.json")) {
-        self.url = url
-    }
+    public init() {}
 
-    public func entries() -> [JournalEntry] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([JournalEntry].self, from: data)) ?? []
-    }
-
-    public func append(_ entry: JournalEntry) throws {
+    /// Adds an entry (ignored when it has nothing to reverse), keeping the newest `limit`.
+    public mutating func append(_ entry: JournalEntry) {
         guard !entry.steps.isEmpty || !(entry.adminUndo ?? []).isEmpty else { return }
-        try save((entries() + [entry]).suffix(Self.limit))
+        entries = Array((entries + [entry]).suffix(Self.limit))
     }
 
-    public func remove(_ id: UUID) throws {
-        try save(entries().filter { $0.id != id })
+    public mutating func remove(_ id: UUID) {
+        entries.removeAll { $0.id == id }
     }
 
-    private func save<C: Collection>(_ entries: C) throws where C.Element == JournalEntry {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(Array(entries)).write(to: url, options: .atomic)
+    public mutating func removeAll() {
+        entries = []
     }
 }
 

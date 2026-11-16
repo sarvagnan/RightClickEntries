@@ -40,7 +40,6 @@ final class CommandRouter {
                 let text = try PathFormat.format(items, as: style, context: .live())
                 NSPasteboard.general.clearContents()
                 guard NSPasteboard.general.setString(text, forType: .string) else { throw Failure("Couldn't write to the clipboard.") }
-                succeed("Copied \(count(items, "path")) (\(style.title))")
 
             case let .newFile(template):
                 guard let folder = envelope.workingFolder else { throw Failure("No folder to create the file in.") }
@@ -48,16 +47,13 @@ final class CommandRouter {
                 guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else {
                     throw Failure("The template \"\(template)\" is gone. Check the Templates folder.")
                 }
-                let created = try NewFile.create(from: source, in: folder)
-                succeed("Created \(created.lastPathComponent)")
+                _ = try NewFile.create(from: source, in: folder)
 
             case .makeSymlink:
-                let links = try Symlink.create(for: items)
-                succeed(links.count == 1 ? "Created \(links[0].lastPathComponent)" : "Created \(links.count) symlinks")
+                _ = try Symlink.create(for: items)
 
             case let .toggleFlag(flag):
-                let value = try Flags.toggle(flag, on: items)
-                succeed("\(flag.title) \(value ? "on" : "off") for \(count(items, "item"))")
+                _ = try Flags.toggle(flag, on: items)
 
             case .checksums:
                 let files = items.filter { !$0.hasDirectoryPath }
@@ -133,8 +129,7 @@ final class CommandRouter {
                 model.isRenaming = true
                 Task {
                     let renamed = await app.jobs.run(plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items") { _, _ in
-                        let entry = try Renamer.apply(plan)
-                        return (entry, "Renamed \(plan.changes.count) item\(plan.changes.count == 1 ? "" : "s")")
+                        try Renamer.apply(plan)
                     }
                     model.isRenaming = false
                     if renamed { app.windows.close(id) } else { model.updatePlan() }
@@ -151,8 +146,7 @@ final class CommandRouter {
                 app.windows.close(id)
                 Task {
                     await app.jobs.run("Change dates") { _, _ in
-                        let entry = try FileAttributes.setDates(change, on: items)
-                        return (entry, "Changed dates of \(items.count == 1 ? items[0].lastPathComponent : "\(items.count) items")")
+                        try FileAttributes.setDates(change, on: items)
                     }
                 }
             }, onCancel: { [app] in app.windows.close(id) })
@@ -169,8 +163,7 @@ final class CommandRouter {
                 Task {
                     if ownsAll, owner == nil, group == nil {
                         await app.jobs.run("Change permissions") { _, _ in
-                            let entry = try FileAttributes.setPermissions(change, on: items)
-                            return (entry, "Set permissions to \(String(change.mode, radix: 8)) (\(FileAttributes.symbolic(change.mode)))")
+                            try FileAttributes.setPermissions(change, on: items)
                         }
                         return
                     }
@@ -178,8 +171,7 @@ final class CommandRouter {
                     await app.jobs.run("Change permissions") { _, _ in
                         let (commands, undo) = try FileAttributes.adminPermissionCommands(change, owner: owner, group: group, on: items)
                         try Admin.run(commands, reason: "Finder Tools needs to change the owner or permissions of \(what).")
-                        return (JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo),
-                                "Changed \(what) as an administrator")
+                        return JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo)
                     }
                 }
             }, onCancel: { [app] in app.windows.close(id) })
@@ -197,9 +189,7 @@ final class CommandRouter {
             guard password != nil else { return }
         }
         await app.jobs.run("Compress \(count(items, "item"))") { [password] _, cancel in
-            let (archive, entry) = try Archiver.compress(items, format: format, password: password,
-                                                         isCancelled: { cancel.isCancelled })
-            return (entry, "Created \(archive.lastPathComponent)")
+            try Archiver.compress(items, format: format, password: password, isCancelled: { cancel.isCancelled }).1
         }
     }
 
@@ -208,11 +198,10 @@ final class CommandRouter {
             let needsPassword = CancelFlag()
             await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
                 do {
-                    let (result, entry) = try Archiver.expand(archive, isCancelled: { cancel.isCancelled })
-                    return (entry, "Expanded to \(result.lastPathComponent)")
+                    return try Archiver.expand(archive, isCancelled: { cancel.isCancelled }).1
                 } catch let error as ArchiveError where Self.looksPasswordProtected(error) {
                     needsPassword.cancel()  // used as a plain flag here
-                    return (nil, "\(archive.lastPathComponent) is password-protected")
+                    return nil
                 }
             }
             if needsPassword.isCancelled { await expandWithPassword(archive) }
@@ -227,8 +216,7 @@ final class CommandRouter {
         guard let password = await app.windows.askPassword(title: "\(archive.lastPathComponent) is password-protected",
                                                            message: "Enter its password to expand it.", confirm: false) else { return }
         await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
-            let (result, entry) = try Archiver.expand(archive, password: password, isCancelled: { cancel.isCancelled })
-            return (entry, "Expanded to \(result.lastPathComponent)")
+            try Archiver.expand(archive, password: password, isCancelled: { cancel.isCancelled }).1
         }
     }
 
@@ -268,9 +256,7 @@ final class CommandRouter {
         await app.jobs.run("\(plan.mode == .copy ? "Copying" : "Moving") \(what)") { progress, cancel in
             let result = try Transfer.apply(plan, progress: { progress(Double($0) / Double(total)) },
                                             isCancelled: { cancel.isCancelled })
-            let skipped = result.skipped > 0 ? ", skipped \(result.skipped)" : ""
-            let verified = plan.verify ? ", verified" : ""
-            return (result.entry, "\(plan.mode == .copy ? "Copied" : "Moved") \(what) to \(plan.folder.lastPathComponent)\(skipped)\(verified)")
+            return result.entry
         }
     }
 
@@ -296,7 +282,6 @@ final class CommandRouter {
         }
         try process.run()
         running.insert(process)
-        succeed("Comparing \(items[0].lastPathComponent) and \(items[1].lastPathComponent)")
     }
 
     private func showSync(left: URL, right: URL) {
@@ -308,8 +293,7 @@ final class CommandRouter {
                 let (actions, left, right) = (model.actions, model.left, model.right)
                 Task {
                     await app.jobs.run("Sync \(left.lastPathComponent) and \(right.lastPathComponent)") { _, cancel in
-                        let entry = try FolderCompare.apply(actions, left: left, right: right, isCancelled: { cancel.isCancelled })
-                        return (entry, "Synced \(actions.filter(\.enabled).count) items between \(left.lastPathComponent) and \(right.lastPathComponent)")
+                        try FolderCompare.apply(actions, left: left, right: right, isCancelled: { cancel.isCancelled })
                     }
                     await model.scan()
                 }
@@ -337,15 +321,12 @@ final class CommandRouter {
             switch result {
             case let .success(status):
                 model.finish(status)
-                if status == 0 {
-                    succeed("Ran \(script.title)")
-                } else {
+                if status != 0 {
                     if !showOutput { showWindow() }
                     fail("\(script.title) exited with status \(status)")
                 }
             case .failure(is CancellationError):
                 model.finish(nil, cancelled: true)
-                succeed("Stopped \(script.title)")
             case let .failure(error):
                 model.finish(nil)
                 model.append(error.localizedDescription)
@@ -367,7 +348,7 @@ final class CommandRouter {
                         let steps: [UndoStep] = (trashed as URL?).map {
                             [.trashed(original: node.path, trashedAt: $0.path(percentEncoded: false))]
                         } ?? []
-                        return (JournalEntry(title: "Move \(node.name) to the Trash", steps: steps), "Moved \(node.name) to the Trash")
+                        return JournalEntry(title: "Move \(node.name) to the Trash", steps: steps)
                     }
                     if ok { model.removed(node) }
                 }
@@ -385,10 +366,10 @@ final class CommandRouter {
                     let denied = CancelFlag()  // set when the ACL can only be changed as root
                     await app.jobs.run("Change ACL") { _, _ in
                         do {
-                            return (try ACL.write(entries, to: url), "Changed the ACL of \(url.lastPathComponent)")
+                            return try ACL.write(entries, to: url)
                         } catch let error as ACLError where error.description.contains("not permitted") {
                             denied.cancel()
-                            return (nil, "Changing the ACL of \(url.lastPathComponent) needs an administrator")
+                            return nil
                         }
                     }
                     if denied.isCancelled {
@@ -396,9 +377,8 @@ final class CommandRouter {
                         await app.jobs.run("Change ACL as administrator") { _, _ in
                             try Admin.run(Admin.replaceACL(entries, path: path),
                                           reason: "Finder Tools needs to change the access control list of \(url.lastPathComponent).")
-                            return (JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [],
-                                                 adminUndo: Admin.replaceACL(previous, path: path)),
-                                    "Changed the ACL of \(url.lastPathComponent) as an administrator")
+                            return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [],
+                                                 adminUndo: Admin.replaceACL(previous, path: path))
                         }
                     }
                     model.reload()
@@ -415,24 +395,29 @@ final class CommandRouter {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Permanently delete \(plan.summary)?"
+            let how = "They skip the Trash, so they can't be put back, and Undo can't restore them. "
+                + "Each item and everything inside it is removed straight away, like rm -r in Terminal. "
+                + "Hold Option when you choose Delete Permanently to skip this question."
             alert.informativeText = items.count <= 5
-                ? items.map { PathFormat.posixPath($0) }.joined(separator: "\n") + "\n\nThis can't be undone."
-                : "This can't be undone."
+                ? items.map { PathFormat.posixPath($0) }.joined(separator: "\n") + "\n\n" + how
+                : how
             alert.addButton(withTitle: "Delete")
             alert.addButton(withTitle: "Cancel")
             alert.buttons[0].hasDestructiveAction = true
-            guard await app.windows.runModal(alert) == .alertFirstButtonReturn else { return }
+            let help = GuideHelp(command: .deletePermanently)
+            alert.showsHelp = true
+            alert.delegate = help
+            let response = await app.windows.runModal(alert)
+            withExtendedLifetime(help) {}
+            guard response == .alertFirstButtonReturn else { return }
         }
         let failures = await Task.detached { Delete.apply(plan) }.value
-        if failures.isEmpty {
-            succeed("Deleted \(plan.summary)")
-            return
-        }
+        if failures.isEmpty { return }
         let names = failures.map { "\($0.url.lastPathComponent): \($0.message)" }.joined(separator: "\n")
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Couldn't delete \(count(failures.map(\.url), "item"))"
-        alert.informativeText = names + "\n\nDelete as an administrator instead? This can't be undone."
+        alert.informativeText = names + "\n\nDelete as an administrator instead? macOS asks for your password, then /bin/rm -rf removes only these items. This can't be undone."
         alert.addButton(withTitle: "Delete as Administrator…")
         alert.addButton(withTitle: "Cancel")
         alert.buttons[0].hasDestructiveAction = true
@@ -442,7 +427,7 @@ final class CommandRouter {
         let paths = failures.map { PathFormat.posixPath($0.url) }
         await app.jobs.run("Delete as administrator") { _, _ in
             try Admin.run([Admin.remove(paths)], reason: "Finder Tools needs to permanently delete \(paths.count) item\(paths.count == 1 ? "" : "s").")
-            return (nil, "Deleted \(paths.count) item\(paths.count == 1 ? "" : "s") as an administrator")
+            return nil
         }
     }
 
@@ -450,7 +435,6 @@ final class CommandRouter {
         let appURL = URL(filePath: appPath, directoryHint: .isDirectory)
         guard FileManager.default.fileExists(atPath: appPath) else { throw Failure("\(appURL.lastPathComponent) isn't installed.") }
         _ = try await NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
-        succeed("Opened \(count(urls, "item")) in \(appURL.deletingPathExtension().lastPathComponent)")
     }
 
     // MARK: Reporting
@@ -460,13 +444,9 @@ final class CommandRouter {
         init(_ message: String) { self.message = message }
     }
 
-    private func succeed(_ message: String) {
-        app.activity.record(message)
-    }
-
+    /// Failures show as a notification; successes stay quiet, as Finder's own commands do.
     private func fail(_ message: String) {
-        log.error("\(message, privacy: .public)")
-        app.activity.record(message, failed: true)
+        log.error("\(message, privacy: .private)")
         Notifier.post(message)
     }
 
@@ -476,5 +456,18 @@ final class CommandRouter {
 
     private func checksumTitle(_ files: [URL]) -> String {
         files.count == 1 ? "Checksums: \(files[0].lastPathComponent)" : "Checksums: \(files.count) files"
+    }
+}
+
+/// The ? button on an alert: opens the Command Guide at the command.
+final class GuideHelp: NSObject, NSAlertDelegate {
+    let command: BuiltIn
+
+    init(command: BuiltIn) { self.command = command }
+
+    func alertShowHelp(_ alert: NSAlert) -> Bool {
+        let command = command
+        MainActor.assumeIsolated { AppModel.current?.showGuide(command) }
+        return true
     }
 }

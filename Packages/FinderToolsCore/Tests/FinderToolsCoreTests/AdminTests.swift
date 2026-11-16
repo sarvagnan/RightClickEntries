@@ -75,11 +75,4 @@ struct AdminTests {
         let (same, _) = try FileAttributes.adminPermissionCommands(nil, owner: me.owner, group: me.group, on: [file])
         #expect(same.isEmpty)  // nothing changes, nothing to run
     }
-
-    @Test func journalKeepsAdminUndo() throws {
-        let f = try Fixture()
-        let journal = Journal(url: f.root.appending(path: "Journal.json"))
-        try journal.append(JournalEntry(title: "Admin", steps: [], adminUndo: [Admin.chmod(0o644, path: "/a")]))
-        #expect(journal.entries().first?.adminUndo == [Admin.chmod(0o644, path: "/a")])
-    }
 }

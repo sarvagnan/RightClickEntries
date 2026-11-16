@@ -57,16 +57,15 @@ struct DatesView: View {
                         DateRow(field: $field)
                     }
                 } footer: {
-                    Text(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items. Checked dates are set on all of them.")
+                    Text(files.count == 1 ? "Tick a date to change it." : "\(files.count) items. Ticked dates are set on all of them.")
                         .foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
-            Divider()
-            HStack {
+            WindowFooter(command: .dates) {
                 Button("Touch") { onApply(.touch()) }
-                    .help("Set Modified and Last Opened to now")
-                Spacer()
+                    .help("Set Modified and Last Opened to now, like the touch command")
+            } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
                 Button("Apply") { onApply(change) }
@@ -74,9 +73,8 @@ struct DatesView: View {
                     .disabled(change.isEmpty)
                     .accessibilityIdentifier("dates-apply")
             }
-            .padding(12)
         }
-        .frame(minWidth: 560, minHeight: 360)
+        .frame(minWidth: 580, minHeight: 360)
     }
 
     private var change: FileAttributes.DateChange {
@@ -98,11 +96,14 @@ private struct DateRow: View {
             if field.enabled {
                 DatePicker(field.kind.title, selection: $field.date, displayedComponents: [.date, .hourAndMinute])
                     .labelsHidden()
-                TextField("Unix time", value: unixSeconds, format: .number.grouping(.never))
-                    .frame(width: 110)
-                    .accessibilityIdentifier("unix-\(field.kind.rawValue)")
-                    .help("Seconds since 1 Jan 1970")
                 Button("Now") { field.date = Date() }
+                Spacer()
+                TextField("Unix time", value: unixSeconds, format: .number.grouping(.never))
+                    .frame(width: 96)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("unix-\(field.kind.rawValue)")
+                    .help("The same date as seconds since 1 January 1970")
             } else {
                 Text(field.isMixed ? "Mixed" : field.current?.formatted(date: .abbreviated, time: .standard) ?? "—")
                     .foregroundStyle(.secondary)
@@ -159,58 +160,59 @@ struct PermissionsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
                 Section {
-                    Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
+                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                         GridRow {
                             Text("")
-                            Text("Read").font(.caption).foregroundStyle(.secondary)
-                            Text("Write").font(.caption).foregroundStyle(.secondary)
-                            Text("Execute").font(.caption).foregroundStyle(.secondary)
+                            Text("")
+                            Text("Read").font(.caption).foregroundStyle(.secondary).gridColumnAlignment(.center)
+                            Text("Write").font(.caption).foregroundStyle(.secondary).gridColumnAlignment(.center)
+                            Text("Run").font(.caption).foregroundStyle(.secondary).gridColumnAlignment(.center)
                         }
-                        row("Owner", shift: 6, who: infos.count == 1 ? infos[0].owner : nil)
-                        row("Group", shift: 3, who: infos.count == 1 ? infos[0].group : nil)
-                        row("Everyone", shift: 0, who: nil)
+                        row("Owner", shift: 6) {
+                            Picker("Owner", selection: $owner) {
+                                Text(currentOwner).tag(String?.none)
+                                ForEach(users.filter { $0 != currentOwner }, id: \.self) { Text($0).tag(String?.some($0)) }
+                            }
+                            .labelsHidden().fixedSize()
+                        }
+                        row("Group", shift: 3) {
+                            Picker("Group", selection: $group) {
+                                Text(currentGroup).tag(String?.none)
+                                ForEach(groups.filter { $0 != currentGroup }, id: \.self) { Text($0).tag(String?.some($0)) }
+                            }
+                            .labelsHidden().fixedSize()
+                        }
+                        row("Everyone", shift: 0) { Text("everyone else").foregroundStyle(.secondary) }
                     }
-                    Picker("Owner", selection: $owner) {
-                        Text("\(currentOwner) (unchanged)").tag(String?.none)
-                        ForEach(users.filter { $0 != currentOwner }, id: \.self) { Text($0).tag(String?.some($0)) }
-                    }
-                    Picker("Group", selection: $group) {
-                        Text("\(currentGroup) (unchanged)").tag(String?.none)
-                        ForEach(groups.filter { $0 != currentGroup }, id: \.self) { Text($0).tag(String?.some($0)) }
-                    }
-                    HStack(spacing: 16) {
-                        bit("Set User ID", 0o4000)
-                        bit("Set Group ID", 0o2000)
-                        bit("Sticky", 0o1000)
-                    }
+                    .padding(.vertical, 4)
+                }
+                Section {
                     HStack {
+                        Text(FileAttributes.symbolic(mode)).font(.body.monospaced()).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("symbolic")
+                        if isMixed { Text("Items differ now").font(.callout).foregroundStyle(.orange) }
+                        Spacer()
                         TextField("Octal", text: $octal)
-                            .frame(width: 70)
+                            .frame(width: 64)
                             .font(.body.monospaced())
+                            .multilineTextAlignment(.trailing)
                             .onSubmit { if let value = FileAttributes.parseOctal(octal) { mode = value } }
                             .onChange(of: octal) { if let value = FileAttributes.parseOctal(octal) { mode = value } }
                             .accessibilityLabel("Octal mode")
                             .accessibilityIdentifier("octal")
-                        Text(FileAttributes.symbolic(mode)).font(.body.monospaced()).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("symbolic")
-                        if isMixed { Text("Items have different permissions now.").foregroundStyle(.orange) }
                     }
                     if hasFolders {
-                        Toggle("Apply to enclosed items", isOn: $recursive)
-                        if recursive {
-                            Text("Files inside only get execute permission if they already had it.")
-                                .font(.caption).foregroundStyle(.secondary)
+                        Toggle(isOn: $recursive) {
+                            Text("Also change items inside")
+                            Text("Files inside only get Run permission if they already had it.")
                         }
                     }
-                } footer: {
-                    if needsAdmin {
-                        Label(notOwned.isEmpty ? "Changing the owner or group asks for an administrator password."
-                              : "You don't own \(notOwned.map { $0.url.lastPathComponent }.joined(separator: ", ")), so applying asks for an administrator password.",
-                              systemImage: "lock")
-                            .foregroundStyle(.orange)
-                    } else {
-                        Text(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items get the same permissions.")
-                            .foregroundStyle(.secondary)
+                    DisclosureGroup("Special bits") {
+                        HStack(spacing: 16) {
+                            bit("Set User ID", 0o4000)
+                            bit("Set Group ID", 0o2000)
+                            bit("Sticky", 0o1000)
+                        }
                     }
                 }
             }
@@ -219,27 +221,34 @@ struct PermissionsView: View {
                 let text = String(mode, radix: 8)
                 if FileAttributes.parseOctal(octal) != mode { octal = text }
             }
-            Divider()
-            HStack {
-                Spacer()
+            WindowFooter(command: .permissions) {
+                if needsAdmin {
+                    Label(notOwned.isEmpty ? "Changing the owner or group asks for an administrator."
+                          : "You don't own \(notOwned.map { $0.url.lastPathComponent }.joined(separator: ", ")), so applying asks for an administrator.",
+                          systemImage: "lock")
+                } else {
+                    Text(files.count == 1 ? "" : "\(files.count) items get the same permissions.")
+                }
+            } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
                 Button(needsAdmin ? "Apply as Administrator…" : "Apply") { onApply(.init(mode: mode, recursive: recursive), owner, group) }
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("permissions-apply")
             }
-            .padding(12)
         }
-        .frame(minWidth: 480, minHeight: 380)
+        .frame(minWidth: 520, minHeight: 400)
     }
 
-    private func row(_ title: String, shift: Int, who: String?) -> some View {
+    private func row<Who: View>(_ title: String, shift: Int, @ViewBuilder who: () -> Who) -> some View {
         GridRow {
-            Text(who.map { "\(title) (\($0))" } ?? title)
+            Text(title)
+            who()
             ForEach([4, 2, 1], id: \.self) { bit in
                 Toggle(isOn: binding(bit << shift)) { EmptyView() }
                     .toggleStyle(.checkbox)
                     .labelsHidden()
+                    .gridColumnAlignment(.center)
                     .accessibilityLabel("\(title) \(bit == 4 ? "read" : bit == 2 ? "write" : "execute")")
             }
         }

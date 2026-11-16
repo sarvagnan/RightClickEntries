@@ -371,7 +371,7 @@ final class FinderMenuTests: XCTestCase {
         acl.buttons["acl-apply"].click()
         let undo = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: acl.buttons["acl-apply"])
         XCTAssertEqual(XCTWaiter.wait(for: [undo], timeout: 10), .completed, "Apply didn't save")
-        acl.radioButtons["Effective Access"].firstMatch.click()
+        acl.radioButtons["Who Can Do What"].firstMatch.click()
         let allowed = acl.images.matching(NSPredicate(format: "label == 'Allowed'")).firstMatch
         XCTAssertTrue(allowed.waitForExistence(timeout: 5))
         screenshot(acl, "Access Control")
@@ -450,11 +450,19 @@ final class FinderMenuTests: XCTestCase {
     /// Runs last: it edits the menu layout, then resets it.
     func test90_menuEditorRulesChangeFindersMenu() throws {
         let settings = openMain("menu")
-        settings.buttons["Add rule"].click()
-        settings.menuButtons["Add Command"].click()
-        settings.menuItems["Batch Rename…"].click()
+        control("add-rule", orLabel: "New Rule", in: settings).click()
+        control("add-item", orLabel: "Add", in: settings).click()
+        settings.menuItems["Command…"].click()
+        // The Add Command picker: every command with what it does.
+        let picker = settings.sheets.firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "No Add Command picker")
+        XCTAssertTrue(picker.staticTexts["Deletes the selection right away, skipping the Trash."].exists,
+                      "The picker doesn't explain Delete Permanently")
+        control("command-rename", orLabel: "Batch Rename…", in: picker).click()
+        screenshot(picker, "Add Command")
+        control("add-command", orLabel: "Add", in: picker).click()
         // Turn off "Everything", the first rule.
-        settings.checkBoxes.matching(NSPredicate(format: "label == 'Enabled'")).firstMatch.click()
+        control("rule-enabled-0", orLabel: "Enabled", in: settings).click()
         screenshot(settings, "Menu editor")
         settings.typeKey("w", modifierFlags: .command)
 
@@ -472,7 +480,7 @@ final class FinderMenuTests: XCTestCase {
         finder.typeKey(.escape, modifierFlags: [])
 
         let again = openMain("menu")
-        again.menuButtons["More"].click()
+        control("menu-more", orLabel: "More", in: again).click()
         again.menuItems["Reset to Standard Menu"].click()
         again.typeKey("w", modifierFlags: .command)
     }
@@ -482,7 +490,7 @@ final class FinderMenuTests: XCTestCase {
     func test91_mainWindowSetsUpAScript() throws {
         let main = openMain("scripts")
         XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "The example script isn't listed")
-        main.menuButtons["New script"].click()
+        control("new-script", orLabel: "New Script", in: main).click()
         main.menuItems["Shell Script"].click()
         let title = main.textFields["script-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5), "No editor for the new script")
@@ -492,12 +500,23 @@ final class FinderMenuTests: XCTestCase {
         extensions.click()
         extensions.typeText("txt")
         screenshot(main, "Scripts")
-        for section in ["templates", "shortcuts", "history", "setup", "general", "menu"] {
+        for section in ["templates", "shortcuts", "undo", "setup", "guide", "general", "menu"] {
             selectSection(section, in: main)
             sleep(1)
             screenshot(main, section)
-            if section == "templates" {
+            switch section {
+            case "templates":
                 XCTAssertTrue(main.staticTexts["Text File"].exists, "The Text File template isn't listed")
+            case "undo":
+                // Undo history lasts only as long as the app, so it may be empty here.
+                XCTAssertTrue(main.buttons["Undo"].exists || main.staticTexts["Nothing to Undo"].exists, "The Undo section is blank")
+            case "guide":
+                control("guide-deletePermanently", orLabel: "Delete Permanently", in: main).click()
+                let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'rm -r' OR label CONTAINS 'rm -r'")).firstMatch
+                XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn't say how Delete Permanently works")
+                screenshot(main, "guide-delete")
+            default:
+                break
             }
         }
         main.typeKey("w", modifierFlags: .command)
@@ -520,7 +539,7 @@ final class FinderMenuTests: XCTestCase {
         let reopened = hostWindow("Finder Tools")
         selectSection("scripts", in: reopened)
         reopened.staticTexts["Hello From Test"].click()
-        reopened.buttons["Move script to Trash"].click()
+        control("trash-script", orLabel: "Move to Trash", in: reopened).click()
         XCTAssertTrue(reopened.staticTexts["Hello From Test"].waitForNonExistence(timeout: 5), "The script wasn't removed")
         reopened.typeKey("w", modifierFlags: .command)
     }
@@ -542,6 +561,19 @@ final class FinderMenuTests: XCTestCase {
         let window = hostWindow("Finder Tools")
         selectSection(section, in: window)
         return window
+    }
+
+    /// A control found by its identifier, or by its label where SwiftUI didn't pass the
+    /// identifier on (toolbar items).
+    private func control(_ identifier: String, orLabel label: String, in root: XCUIElement) -> XCUIElement {
+        let byID = root.descendants(matching: .any)[identifier].firstMatch
+        if byID.waitForExistence(timeout: 3) { return byID }
+        let byLabel = root.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@", label, label)).firstMatch
+        if !byLabel.waitForExistence(timeout: 3) {
+            attach(root.debugDescription, named: "tree for \(identifier)")
+            XCTFail("No \(identifier) control")
+        }
+        return byLabel
     }
 
     private func selectSection(_ section: String, in window: XCUIElement) {

@@ -22,19 +22,20 @@ extension Fixture {
 // MARK: Journal and undo
 
 struct JournalTests {
-    @Test func appendsKeepsTheNewestAndRemoves() throws {
-        let f = try Fixture()
-        let journal = Journal(url: f.root.appending(path: "Journal.json"))
-        #expect(journal.entries().isEmpty)
+    @Test func appendsKeepsTheNewestAndRemoves() {
+        var journal = Journal()
+        #expect(journal.entries.isEmpty)
         for index in 0..<(Journal.limit + 3) {
-            try journal.append(JournalEntry(title: "op \(index)", steps: [.created(path: "/tmp/\(index)")]))
+            journal.append(JournalEntry(title: "op \(index)", steps: [.created(path: "/tmp/\(index)")]))
         }
-        try journal.append(JournalEntry(title: "empty", steps: []))  // ignored
-        let entries = journal.entries()
-        #expect(entries.count == Journal.limit)
-        #expect(entries.last?.title == "op \(Journal.limit + 2)")
-        try journal.remove(entries.last!.id)
-        #expect(journal.entries().last?.title == "op \(Journal.limit + 1)")
+        journal.append(JournalEntry(title: "empty", steps: []))  // ignored
+        journal.append(JournalEntry(title: "Admin", steps: [], adminUndo: [Admin.chmod(0o644, path: "/a")]))  // kept
+        #expect(journal.entries.count == Journal.limit)
+        #expect(journal.entries.last?.title == "Admin")
+        journal.remove(journal.entries.last!.id)
+        #expect(journal.entries.last?.title == "op \(Journal.limit + 2)")
+        journal.removeAll()
+        #expect(journal.entries.isEmpty)
     }
 
     @Test func undoReversesEveryKindOfStep() throws {

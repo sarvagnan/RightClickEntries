@@ -46,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Undo history used to be saved here; it's kept in memory now.
+        try? FileManager.default.removeItem(at: MenuConfigStore.directory.appending(path: "Journal.json"))
         app.publisher.publish()
         NSApp.servicesProvider = app.services
         NSUpdateDynamicServices()
@@ -62,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await app.health.refresh()
             if let requested {
-                if let section = MainSection(rawValue: requested) { app.showMain(section) }
+                if let section = MainSection(rawValue: requested == "history" ? "undo" : requested) { app.showMain(section) }
             } else if openedByUser, !atLogin {
                 app.showMain(firstLaunch || app.health.hasFailures ? .setup : nil)
             }
@@ -107,30 +109,13 @@ struct StatusMenu: View {
             Button("Undo \(last.title)") { Task { await app.jobs.undoLast() } }
                 .keyboardShortcut("z")
         }
-        Button("History…") { app.showMain(.history) }
-        Divider()
-        if app.activity.entries.isEmpty {
-            Text("No recent activity")
-        } else {
-            Section("Recent") {
-                ForEach(app.activity.entries.prefix(6)) { entry in
-                    Text(entry.failed ? "⚠︎ \(firstLine(entry.message))" : firstLine(entry.message))
-                }
-            }
-            if app.activity.unseenErrors > 0 {
-                Button("Clear Errors") { app.activity.markSeen() }
-            }
-        }
+        Button("Undo History…") { app.showMain(.undo) }
         Divider()
         Button("Open Finder Tools…") { app.showMain() }
             .keyboardShortcut(",")
+        Button("Command Guide") { app.showGuide() }
         Divider()
         Button("Quit Finder Tools") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
-    }
-
-    private func firstLine(_ message: String) -> String {
-        let line = message.split(separator: "\n").first.map(String.init) ?? message
-        return line.count > 70 ? String(line.prefix(69)) + "…" : line
     }
 }

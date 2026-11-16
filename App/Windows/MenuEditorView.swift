@@ -35,14 +35,19 @@ final class MenuEditorModel {
         selection = rule.id
     }
 
-    func removeSelectedRule() {
-        layout.rules.removeAll { $0.id == selection }
-        selection = layout.rules.first?.id
+    func duplicate(_ id: MenuRule.ID) {
+        guard let index = layout.rules.firstIndex(where: { $0.id == id }) else { return }
+        var copy = layout.rules[index]
+        copy.id = UUID()
+        copy.name += " Copy"
+        copy.entries = copy.entries.map { LayoutEntry($0.item, hideIcon: $0.hideIcon) }
+        layout.rules.insert(copy, at: index + 1)
+        selection = copy.id
     }
 
-    func moveRule(by offset: Int) {
-        guard let index = selectedIndex, layout.rules.indices.contains(index + offset) else { return }
-        layout.rules.swapAt(index, index + offset)
+    func remove(_ id: MenuRule.ID) {
+        layout.rules.removeAll { $0.id == id }
+        if selection == id { selection = layout.rules.first?.id }
     }
 
     func reset() {
@@ -53,64 +58,88 @@ final class MenuEditorModel {
     var context: MenuContext { publisher.makeContext() }
 }
 
+/// Finder Menu: rules on the left, the selected rule in the middle, and a preview of the
+/// menu Finder would show on the right.
 struct MenuEditorView: View {
     @State var model: MenuEditorModel
 
     var body: some View {
-        VSplitView {
-            // A fixed-width list beside a flexible editor: an HSplitView sizes the editor to its
-            // ideal width, which overflows the window when it's in the main window's detail pane.
-            HStack(spacing: 0) {
-                rulesList.frame(width: 270)
-                Divider()
-                Group {
-                    if let index = model.selectedIndex {
-                        RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts)
-                    } else {
-                        Text("Add a rule to start.").foregroundStyle(.secondary)
-                    }
+        HStack(spacing: 0) {
+            rulesList.frame(width: 230)
+            Divider()
+            Group {
+                if let index = model.selectedIndex {
+                    RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts)
+                } else {
+                    ContentUnavailableView("No Rule Selected", systemImage: "filemenu.and.selection",
+                                           description: Text("Rules choose which Finder Tools items show in Finder's menu, and for which files."))
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(minHeight: 340)
-            RuleTestArea(layout: model.layout, context: model.context)
-                .frame(minHeight: 180)
+            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            MenuPreview(layout: model.layout, context: model.context)
+                .frame(width: 260)
+        }
+        .toolbar {
+            PaneTitle("Finder Menu")
+            ToolbarItemGroup {
+                Button { model.addRule() } label: { Label("New Rule", systemImage: "plus") }
+                    .labelStyle(.titleAndIcon)
+                    .help("Add a rule")
+                    .accessibilityIdentifier("add-rule")
+                Menu {
+                    Button("Duplicate Rule") { model.selection.map(model.duplicate) }.disabled(model.selection == nil)
+                    Button("Delete Rule") { model.selection.map(model.remove) }.disabled(model.selection == nil)
+                    Divider()
+                    Button("Reset to Standard Menu") { model.reset() }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+                .help("More")
+                .accessibilityIdentifier("menu-more")
+            }
         }
     }
 
     private var rulesList: some View {
-        VStack(spacing: 0) {
-            List(selection: $model.selection) {
-                ForEach($model.layout.rules) { $rule in
-                    HStack {
-                        Toggle("Enabled", isOn: $rule.enabled).labelsHidden().toggleStyle(.checkbox)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(rule.name)
-                            Text(rule.visibility.conditions.isEmpty ? "Always" : rule.visibility.conditions.map(\.title).joined(separator: rule.visibility.match == .all ? " and " : " or "))
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
+        List(selection: $model.selection) {
+            ForEach(Array($model.layout.rules.enumerated()), id: \.element.id) { index, $rule in
+                HStack(spacing: 10) {
+                    Toggle("Enabled", isOn: $rule.enabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .accessibilityIdentifier("rule-enabled-\(index)")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(rule.name).foregroundStyle(rule.enabled ? .primary : .secondary)
+                        Text(Self.summary(rule)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
-                    .tag(rule.id)
+                }
+                .padding(.vertical, 3)
+                .tag(rule.id)
+                .contextMenu {
+                    Button("Duplicate") { model.duplicate(rule.id) }
+                    Button("Delete") { model.remove(rule.id) }
                 }
             }
-            HStack {
-                Button { model.addRule() } label: { Image(systemName: "plus") }.help("Add Rule").accessibilityLabel("Add rule")
-                Button { model.removeSelectedRule() } label: { Image(systemName: "minus") }
-                    .disabled(model.selection == nil).help("Remove Rule").accessibilityLabel("Remove rule")
-                Spacer()
-                Button { model.moveRule(by: -1) } label: { Image(systemName: "chevron.up") }
-                    .disabled(model.selection == nil).help("Move Up").accessibilityLabel("Move rule up")
-                Button { model.moveRule(by: 1) } label: { Image(systemName: "chevron.down") }
-                    .disabled(model.selection == nil).help("Move Down").accessibilityLabel("Move rule down")
-                Menu("More") {
-                    Button("Reset to Standard Menu") { model.reset() }
-                }
-                .fixedSize()
-            }
-            .buttonStyle(.borderless)
-            .padding(8)
-            if let error = model.error { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 8) }
+            .onMove { model.layout.rules.move(fromOffsets: $0, toOffset: $1) }
         }
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                if let error = model.error { Text(error).foregroundStyle(.red) }
+                Text("Drag rules to change their order in Finder's menu.").foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+        }
+    }
+
+    static func summary(_ rule: MenuRule) -> String {
+        let when = rule.visibility.conditions.isEmpty ? "Always"
+            : rule.visibility.conditions.map(\.title).joined(separator: rule.visibility.match == .all ? " and " : " or ")
+        let count = rule.entries.filter { $0.item != .separator }.count
+        return "\(when) · \(count) item\(count == 1 ? "" : "s")"
     }
 }
 
@@ -122,94 +151,193 @@ private struct RuleEditor: View {
 
     var body: some View {
         Form {
-            TextField("Name", text: $rule.name)
             Section {
-                Picker("Show when", selection: $rule.visibility.match) {
-                    ForEach(VisibilityRule.Match.allCases, id: \.self) { Text($0.title).tag($0) }
+                HStack {
+                    TextField("Name", text: $rule.name)
+                        .labelsHidden()
+                        .textFieldStyle(.plain)
+                        .font(.title2.weight(.semibold))
+                        .accessibilityIdentifier("rule-name")
+                    Spacer()
+                    Toggle("On", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
+                        .help(rule.enabled ? "This rule is on" : "This rule is off")
+                }
+            }
+            Section {
+                if rule.visibility.conditions.count > 1 {
+                    HStack(spacing: 6) {
+                        Picker("Match", selection: $rule.visibility.match) {
+                            Text("all").tag(VisibilityRule.Match.all)
+                            Text("any").tag(VisibilityRule.Match.any)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        Text("of these are true:")
+                    }
                 }
                 ForEach(rule.visibility.conditions.indices, id: \.self) { index in
                     ConditionRow(condition: $rule.visibility.conditions[index]) {
                         rule.visibility.conditions.remove(at: index)
                     }
                 }
-                Menu("Add Condition") {
-                    Button("Kind") { rule.visibility.conditions.append(.kind(.file)) }
-                    Button("Extension") { rule.visibility.conditions.append(.fileExtension(["jpg"])) }
-                    Button("File Type") { rule.visibility.conditions.append(.conformsTo(UTType.image.identifier)) }
-                    Button("Name Contains") { rule.visibility.conditions.append(.nameContains("")) }
-                    Button("Name Begins With") { rule.visibility.conditions.append(.nameBeginsWith("")) }
-                    Button("Name Ends With") { rule.visibility.conditions.append(.nameEndsWith("")) }
-                    Button("Name Matches Regex") { rule.visibility.conditions.append(.nameMatches(regex: "")) }
-                    Button("Number Selected") { rule.visibility.conditions.append(.count(min: 1, max: nil)) }
-                    Button("Which Menu") { rule.visibility.conditions.append(.menu([.items])) }
+                Menu {
+                    ForEach(ConditionField.allCases, id: \.self) { field in
+                        Button(field.rawValue) { rule.visibility.conditions.append(field.defaultCondition) }
+                    }
+                } label: {
+                    Label("Add Condition", systemImage: "plus")
                 }
+                .menuStyle(.borderlessButton)
                 .fixedSize()
             } header: {
-                Text("Conditions")
+                Text("Show these items when")
             } footer: {
-                if rule.visibility.conditions.isEmpty { Text("No conditions: this rule always shows.").foregroundStyle(.secondary) }
+                if rule.visibility.conditions.isEmpty {
+                    Text("No conditions: these items always show.").foregroundStyle(.secondary)
+                }
             }
-            Section("Menu Items") {
+            Section {
                 ItemList(entries: $rule.entries, scripts: scripts)
+            } header: {
+                HStack {
+                    Text("Items")
+                    Spacer()
+                    AddItemMenu(entries: $rule.entries, scripts: scripts)
+                }
             }
         }
         .formStyle(.grouped)
     }
 }
 
+// MARK: Conditions
+
+/// What a condition tests, for the first pop-up in its sentence.
+private enum ConditionField: String, CaseIterable {
+    case fileExtension = "Extension"
+    case fileType = "File type"
+    case kind = "Kind"
+    case name = "Name"
+    case count = "Number selected"
+    case menu = "Menu"
+
+    init(_ condition: Condition) {
+        switch condition {
+        case .kind: self = .kind
+        case .fileExtension: self = .fileExtension
+        case .conformsTo: self = .fileType
+        case .nameContains, .nameBeginsWith, .nameEndsWith, .nameMatches: self = .name
+        case .count: self = .count
+        case .menu: self = .menu
+        }
+    }
+
+    var defaultCondition: Condition {
+        switch self {
+        case .kind: .kind(.file)
+        case .fileExtension: .fileExtension(["jpg"])
+        case .fileType: .conformsTo(UTType.image.identifier)
+        case .name: .nameContains("")
+        case .count: .count(min: 1, max: nil)
+        case .menu: .menu([.items])
+        }
+    }
+}
+
+/// How a name condition compares.
+private enum NameTest: String, CaseIterable {
+    case contains = "contains", begins = "begins with", ends = "ends with", regex = "matches regex"
+
+    func make(_ text: String) -> Condition {
+        switch self {
+        case .contains: .nameContains(text)
+        case .begins: .nameBeginsWith(text)
+        case .ends: .nameEndsWith(text)
+        case .regex: .nameMatches(regex: text)
+        }
+    }
+
+    static func split(_ condition: Condition) -> (NameTest, String)? {
+        switch condition {
+        case let .nameContains(text): (.contains, text)
+        case let .nameBeginsWith(text): (.begins, text)
+        case let .nameEndsWith(text): (.ends, text)
+        case let .nameMatches(regex): (.regex, regex)
+        default: nil
+        }
+    }
+}
+
+/// One condition as a sentence: [Extension] is any of [jpg, png].
 private struct ConditionRow: View {
     @Binding var condition: Condition
     let remove: () -> Void
 
     var body: some View {
-        HStack {
-            switch condition {
-            case let .kind(kind):
-                Text("Kind is")
-                Picker("Kind", selection: Binding(get: { kind }, set: { condition = .kind($0) })) {
-                    ForEach(ItemKind.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.labelsHidden().fixedSize()
-            case let .fileExtension(list):
-                Text("Extension is")
-                TextField("jpg, png", text: Binding(get: { list.joined(separator: ", ") },
-                                                    set: { condition = .fileExtension($0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) }))
-            case let .conformsTo(identifier):
-                Text("File type is")
-                Picker("Type", selection: Binding(get: { identifier }, set: { condition = .conformsTo($0) })) {
-                    ForEach(Self.commonTypes, id: \.identifier) { Text($0.localizedDescription ?? $0.identifier).tag($0.identifier) }
-                    if !Self.commonTypes.contains(where: { $0.identifier == identifier }) { Text(identifier).tag(identifier) }
-                }.labelsHidden().fixedSize()
-            case let .nameContains(text):
-                Text("Name contains"); textField(text) { .nameContains($0) }
-            case let .nameBeginsWith(text):
-                Text("Name begins with"); textField(text) { .nameBeginsWith($0) }
-            case let .nameEndsWith(text):
-                Text("Name ends with"); textField(text) { .nameEndsWith($0) }
-            case let .nameMatches(regex):
-                Text("Name matches"); textField(regex) { .nameMatches(regex: $0) }
-            case let .count(min, max):
-                Stepper("At least \(min)", value: Binding(get: { min }, set: { condition = .count(min: $0, max: max) }), in: 0...999).fixedSize()
-                Toggle("At most", isOn: Binding(get: { max != nil }, set: { condition = .count(min: min, max: $0 ? Swift.max(min, 1) : nil) }))
-                    .toggleStyle(.checkbox).fixedSize()
-                if let max {
-                    Stepper("\(max)", value: Binding(get: { max }, set: { condition = .count(min: min, max: $0) }), in: min...999).fixedSize()
-                }
-            case let .menu(kinds):
-                Text("Menu is")
-                ForEach(MenuKind.allCases, id: \.self) { kind in
-                    Toggle(kind.title, isOn: Binding(get: { kinds.contains(kind) },
-                                                     set: { on in condition = .menu(on ? kinds.union([kind]) : kinds.subtracting([kind])) }))
-                        .toggleStyle(.checkbox).fixedSize()
-                }
+        HStack(spacing: 6) {
+            Picker("Test", selection: Binding(get: { ConditionField(condition) },
+                                              set: { if $0 != ConditionField(condition) { condition = $0.defaultCondition } })) {
+                ForEach(ConditionField.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            Spacer()
+            .labelsHidden()
+            .fixedSize()
+            value
+            Spacer(minLength: 4)
             Button(action: remove) { Image(systemName: "minus.circle") }
-                .buttonStyle(.borderless).help("Remove Condition").accessibilityLabel("Remove condition")
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Remove this condition")
+                .accessibilityLabel("Remove condition")
         }
     }
 
-    private func textField(_ value: String, _ make: @escaping (String) -> Condition) -> some View {
-        TextField("Text", text: Binding(get: { value }, set: { condition = make($0) }))
+    @ViewBuilder private var value: some View {
+        switch condition {
+        case let .kind(kind):
+            Text("is")
+            Picker("Kind", selection: Binding(get: { kind }, set: { condition = .kind($0) })) {
+                ForEach(ItemKind.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .labelsHidden().fixedSize()
+        case let .fileExtension(list):
+            Text("is any of")
+            TextField("Extensions", text: Binding(get: { list.joined(separator: ", ") },
+                                                  set: { condition = .fileExtension($0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) }),
+                      prompt: Text("jpg, png"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+        case let .conformsTo(identifier):
+            Text("is")
+            Picker("Type", selection: Binding(get: { identifier }, set: { condition = .conformsTo($0) })) {
+                ForEach(Self.commonTypes, id: \.identifier) { Text($0.localizedDescription ?? $0.identifier).tag($0.identifier) }
+                if !Self.commonTypes.contains(where: { $0.identifier == identifier }) { Text(identifier).tag(identifier) }
+            }
+            .labelsHidden().fixedSize()
+        case .nameContains, .nameBeginsWith, .nameEndsWith, .nameMatches:
+            if let (test, text) = NameTest.split(condition) {
+                Picker("Comparison", selection: Binding(get: { test }, set: { condition = $0.make(text) })) {
+                    ForEach(NameTest.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden().fixedSize()
+                TextField("Text", text: Binding(get: { text }, set: { condition = test.make($0) }))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+            }
+        case let .count(min, max):
+            Text("is at least")
+            Stepper("\(min)", value: Binding(get: { min }, set: { condition = .count(min: $0, max: max) }), in: 0...999).fixedSize()
+            Toggle("and at most", isOn: Binding(get: { max != nil }, set: { condition = .count(min: min, max: $0 ? Swift.max(min, 1) : nil) }))
+                .toggleStyle(.checkbox).fixedSize()
+            if let max {
+                Stepper("\(max)", value: Binding(get: { max }, set: { condition = .count(min: min, max: $0) }), in: min...999).fixedSize()
+            }
+        case let .menu(kinds):
+            Text("is")
+            ForEach(MenuKind.allCases, id: \.self) { kind in
+                Chip(title: kind.title, isOn: Binding(get: { kinds.contains(kind) },
+                                                      set: { on in condition = .menu(on ? kinds.union([kind]) : kinds.subtracting([kind])) }))
+            }
+        }
     }
 
     static let commonTypes: [UTType] = [.image, .movie, .audio, .pdf, .text, .sourceCode, .archive, .spreadsheet,
@@ -218,51 +346,35 @@ private struct ConditionRow: View {
 
 // MARK: Items
 
-private struct ItemList: View {
+/// Adds a command, app, script, submenu or separator to a list of items.
+private struct AddItemMenu: View {
     @Binding var entries: [LayoutEntry]
     let scripts: [Script]
-    @State private var newSubmenuTitle = ""
+    @State private var pickingCommand = false
     @State private var askingSubmenuTitle = false
-    @State private var editingSubmenu: LayoutEntry.ID?
+    @State private var newSubmenuTitle = ""
 
     var body: some View {
-        List {
-            ForEach($entries) { $entry in
-                HStack {
-                    Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).accessibilityHidden(true)
-                    Text(title(of: entry.item))
-                        .foregroundStyle(entry.item == .separator ? .secondary : .primary)
-                    Spacer()
-                    if case .submenu = entry.item {
-                        Button("Edit…") { editingSubmenu = entry.id }.buttonStyle(.borderless)
-                    }
-                    if entry.item != .separator {
-                        Toggle("Hide Icon", isOn: $entry.hideIcon).toggleStyle(.checkbox).fixedSize()
-                    }
-                    Button { entries.removeAll { $0.id == entry.id } } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless).help("Remove Item").accessibilityLabel("Remove \(title(of: entry.item))")
-                }
-            }
-            .onMove { entries.move(fromOffsets: $0, toOffset: $1) }
-        }
-        .frame(minHeight: 160)
-        HStack {
-            Menu("Add Command") {
-                ForEach(BuiltIn.allCases, id: \.self) { builtIn in
-                    Button(builtIn.title) { entries.append(LayoutEntry(.builtIn(builtIn))) }
-                }
-            }
-            Button("Add App…") { chooseApp() }
-            Menu("Add Script") {
+        Menu {
+            Button("Command…") { pickingCommand = true }
+            Button("App…") { chooseApp() }
+            Menu("Script") {
                 if scripts.isEmpty { Text("No scripts in the Scripts folder") }
                 ForEach(scripts, id: \.url) { script in
                     Button(script.title) { entries.append(LayoutEntry(.script(path: script.url.path(percentEncoded: false)))) }
                 }
             }
-            Button("Add Separator") { entries.append(LayoutEntry(.separator)) }
-            Button("Add Submenu…") { askingSubmenuTitle = true }
+            Button("Submenu…") { askingSubmenuTitle = true }
+            Button("Separator") { entries.append(LayoutEntry(.separator)) }
+        } label: {
+            Label("Add", systemImage: "plus")
         }
+        .menuStyle(.borderlessButton)
         .fixedSize()
+        .accessibilityIdentifier("add-item")
+        .sheet(isPresented: $pickingCommand) {
+            CommandPicker { entries.append(LayoutEntry(.builtIn($0))) }
+        }
         .alert("Submenu Title", isPresented: $askingSubmenuTitle) {
             TextField("Title", text: $newSubmenuTitle)
             Button("Add") {
@@ -271,6 +383,98 @@ private struct ItemList: View {
                 newSubmenuTitle = ""
             }
             Button("Cancel", role: .cancel) { newSubmenuTitle = "" }
+        }
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(filePath: "/Applications")
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let name = FileManager.default.displayName(atPath: url.path(percentEncoded: false))
+        entries.append(LayoutEntry(.app(AppRef(name: (name as NSString).deletingPathExtension, path: url.path(percentEncoded: false)))))
+    }
+}
+
+/// Every built-in command with what it does, searchable. Double-click or Add to add one.
+private struct CommandPicker: View {
+    let onAdd: (BuiltIn) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var selection: BuiltIn?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Add Command").font(.headline)
+                Spacer()
+                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(width: 200)
+            }
+            .padding(14)
+            List(selection: $selection) {
+                ForEach(matching, id: \.self) { command in
+                    HStack(spacing: 10) {
+                        SymbolTile(symbol: command.symbol, color: command.tint, size: 26)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(command.title)
+                            Text(command.info.summary).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .tag(command)
+                    .accessibilityIdentifier("command-\(command.rawValue)")
+                }
+            }
+            .contextMenu(forSelectionType: BuiltIn.self) { _ in } primaryAction: { picked in
+                if let command = picked.first { add(command) }
+            }
+            Divider()
+            HStack {
+                Text("Double-click to add").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add") { selection.map(add) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(selection == nil)
+                    .accessibilityIdentifier("add-command")
+            }
+            .padding(14)
+        }
+        .frame(width: 520, height: 520)
+    }
+
+    private var matching: [BuiltIn] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return BuiltIn.allCases }
+        return BuiltIn.allCases.filter { $0.plainTitle.localizedCaseInsensitiveContains(query) || $0.info.summary.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func add(_ command: BuiltIn) {
+        onAdd(command)
+        dismiss()
+    }
+}
+
+private struct ItemList: View {
+    @Binding var entries: [LayoutEntry]
+    let scripts: [Script]
+    @State private var editingSubmenu: LayoutEntry.ID?
+
+    var body: some View {
+        if entries.isEmpty {
+            Text("No items yet. Use Add to put commands, apps or scripts here.").foregroundStyle(.secondary)
+        }
+        ForEach($entries) { $entry in
+            ItemRow(entry: $entry,
+                    editSubmenu: { editingSubmenu = entry.id },
+                    move: { move(entry.id, by: $0) },
+                    remove: { entries.removeAll { $0.id == entry.id } })
+                .draggable(entry.id.uuidString)
+                .dropDestination(for: String.self) { ids, _ in
+                    guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
+                    return drop(id, onto: entry.id)
+                }
         }
         .sheet(item: Binding(get: { editingSubmenu.map(SubmenuID.init) }, set: { editingSubmenu = $0?.id })) { submenu in
             if let index = entries.firstIndex(where: { $0.id == submenu.id }), case let .submenu(title, items) = entries[index].item {
@@ -284,14 +488,111 @@ private struct ItemList: View {
 
     private struct SubmenuID: Identifiable { let id: LayoutEntry.ID }
 
-    private func chooseApp() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(filePath: "/Applications")
-        panel.prompt = "Add"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let name = FileManager.default.displayName(atPath: url.path(percentEncoded: false))
-        entries.append(LayoutEntry(.app(AppRef(name: (name as NSString).deletingPathExtension, path: url.path(percentEncoded: false)))))
+    private func move(_ id: LayoutEntry.ID, by offset: Int) {
+        guard let index = entries.firstIndex(where: { $0.id == id }), entries.indices.contains(index + offset) else { return }
+        entries.swapAt(index, index + offset)
+    }
+
+    /// Moves the dragged item to where `target` is.
+    private func drop(_ id: LayoutEntry.ID, onto target: LayoutEntry.ID) -> Bool {
+        guard id != target, let from = entries.firstIndex(where: { $0.id == id }),
+              let to = entries.firstIndex(where: { $0.id == target }) else { return false }
+        let entry = entries.remove(at: from)
+        entries.insert(entry, at: to)
+        return true
+    }
+}
+
+private struct ItemRow: View {
+    @Binding var entry: LayoutEntry
+    let editSubmenu: () -> Void
+    let move: (Int) -> Void
+    let remove: () -> Void
+    @State private var hovering = false
+    @State private var explaining = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).accessibilityHidden(true)
+            if entry.item == .separator {
+                VStack { Divider() }
+                Text("Separator").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Image(systemName: symbol)
+                    .frame(width: 18)
+                    .foregroundStyle(entry.hideIcon ? .tertiary : .secondary)
+                Text(title(of: entry.item))
+                if case .submenu = entry.item {
+                    Button("Edit…", action: editSubmenu).buttonStyle(.borderless)
+                }
+                Spacer()
+                Text(kind).font(.caption).foregroundStyle(.secondary)
+                if case let .builtIn(command) = entry.item {
+                    Button { explaining = true } label: { Image(systemName: "info.circle") }
+                        .buttonStyle(.borderless)
+                        .help(command.info.summary)
+                        .accessibilityLabel("About \(command.plainTitle)")
+                        .popover(isPresented: $explaining, arrowEdge: .trailing) { CommandInfoPopover(command: command) }
+                }
+                Button { entry.hideIcon.toggle() } label: {
+                    Image(systemName: entry.hideIcon ? "eye.slash" : "eye")
+                }
+                .buttonStyle(.borderless)
+                .opacity(hovering || entry.hideIcon ? 1 : 0)
+                .help(entry.hideIcon ? "Show the icon in Finder's menu" : "Hide the icon in Finder's menu")
+                .accessibilityLabel(entry.hideIcon ? "Show icon" : "Hide icon")
+            }
+            Button(action: remove) { Image(systemName: "minus.circle") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Remove from the menu")
+                .accessibilityLabel("Remove \(title(of: entry.item))")
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Move Up") { move(-1) }
+            Button("Move Down") { move(1) }
+            Divider()
+            Button("Remove", action: remove)
+        }
+    }
+
+    private var symbol: String {
+        switch entry.item {
+        case let .builtIn(command): command.symbol
+        case .app: "arrow.up.forward.app"
+        case .script: "chevron.left.forwardslash.chevron.right"
+        case .submenu: "folder"
+        case .separator: "minus"
+        }
+    }
+
+    private var kind: String {
+        switch entry.item {
+        case .builtIn: "Command"
+        case .app: "App"
+        case .script: "Script"
+        case let .submenu(_, items): "Submenu · \(items.count)"
+        case .separator: ""
+        }
+    }
+}
+
+/// A command's one-line description, with a way into the full Guide page.
+struct CommandInfoPopover: View {
+    let command: BuiltIn
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(command.plainTitle).font(.headline)
+            Text(command.info.summary)
+            Text("Undo: \(command.info.undo)").font(.callout).foregroundStyle(.secondary)
+            Button("How It Works…") { AppModel.current?.showGuide(command) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 280, alignment: .leading)
+        .padding(14)
     }
 }
 
@@ -310,16 +611,30 @@ private struct SubmenuEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            TextField("Title", text: $title).font(.headline)
-            ItemList(entries: $entries, scripts: scripts)
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    TextField("Submenu title", text: $title).font(.headline)
+                }
+                Section {
+                    ItemList(entries: $entries, scripts: scripts)
+                } header: {
+                    HStack {
+                        Text("Items")
+                        Spacer()
+                        AddItemMenu(entries: $entries, scripts: scripts)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            Divider()
             HStack {
                 Spacer()
                 Button("Done") { done(title, entries.map(\.item)) }.keyboardShortcut(.defaultAction)
             }
+            .padding(14)
         }
-        .padding()
-        .frame(width: 560, height: 420)
+        .frame(width: 560, height: 460)
     }
 }
 
@@ -327,99 +642,125 @@ func title(of item: LayoutItem) -> String {
     switch item {
     case let .builtIn(builtIn): builtIn.title
     case let .app(app): "Open in \(app.name)"
-    case let .script(path): "Script: \(URL(filePath: path).deletingPathExtension().lastPathComponent)"
-    case .separator: "— Separator —"
-    case let .submenu(title, items): "\(title) ▸ (\(items.count))"
+    case let .script(path): URL(filePath: path).deletingPathExtension().lastPathComponent
+    case .separator: "Separator"
+    case let .submenu(title, _): title
     }
 }
 
-// MARK: Test area
+// MARK: Preview
 
-/// Shows the computed menu for a sample file and menu, and which rules matched.
-private struct RuleTestArea: View {
+/// The menu Finder would show for a sample selection, drawn like a menu.
+private struct MenuPreview: View {
     let layout: MenuLayout
     let context: MenuContext
-    @State private var samples: [URL] = []
+    @State private var samples: [URL] = [URL(filePath: "/Users/Shared/photo.jpg")]
     @State private var kind = MenuKind.items
+    @State private var dropTargeted = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Test Your Rules").font(.headline)
-                Text("Choose or drop sample files to see the menu Finder would show.")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("Choose Files…") { choose() }
-                    Menu("Samples") {
-                        ForEach(Self.builtInSamples, id: \.self) { path in
-                            Button(path) { samples = [URL(filePath: path, directoryHint: path.hasSuffix("/") ? .isDirectory : .notDirectory)] }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Preview").font(.headline)
+            HStack(spacing: 6) {
+                Menu(sampleTitle) {
+                    ForEach(Self.builtInSamples, id: \.self) { path in
+                        Button((path as NSString).lastPathComponent) {
+                            samples = [URL(filePath: path, directoryHint: path.hasSuffix("/") ? .isDirectory : .notDirectory)]
                         }
                     }
-                    .fixedSize()
+                    Divider()
+                    Button("Choose Files…") { choose() }
                 }
+                .fixedSize()
                 Picker("Menu", selection: $kind) {
                     ForEach(MenuKind.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                .labelsHidden()
                 .fixedSize()
-                Text(samples.isEmpty ? "No sample chosen" : samples.map(\.lastPathComponent).joined(separator: ", "))
-                    .foregroundStyle(.secondary).lineLimit(2)
-                if !samples.isEmpty || kind != .items {
-                    Text("Matching rules: \(matching.isEmpty ? "none" : matching.joined(separator: ", "))")
-                        .font(.caption)
-                }
             }
-            .frame(width: 260, alignment: .leading)
-            Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.body.monospaced()).foregroundStyle(line.hasPrefix("—") ? .secondary : .primary)
-                    }
-                    if lines.isEmpty { Text("(empty menu)").foregroundStyle(.secondary) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                menu
+                    .padding(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityIdentifier("menu-preview")
+            Text(matching.isEmpty ? "No rule matches this." : "Matching rules: \(matching.joined(separator: ", "))")
+                .font(.caption)
+            Text("Drop files here to preview them.").font(.caption).foregroundStyle(.secondary)
         }
-        .padding(12)
+        .padding(14)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(dropTargeted ? Color.accentColor.opacity(0.08) : Color(nsColor: .windowBackgroundColor))
         .dropDestination(for: URL.self) { urls, _ in
             samples = urls.map { url in
                 let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
                 return URL(filePath: url.path(percentEncoded: false), directoryHint: isFolder ? .isDirectory : .notDirectory)
             }
             return true
-        }
+        } isTargeted: { dropTargeted = $0 }
     }
+
+    private var menu: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if lines.isEmpty {
+                Text("Nothing from Finder Tools").foregroundStyle(.secondary).padding(8)
+            }
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                switch line {
+                case let .item(title, symbol, submenu):
+                    HStack(spacing: 7) {
+                        Image(systemName: symbol ?? "circle").opacity(symbol == nil ? 0 : 1).frame(width: 16).foregroundStyle(.secondary)
+                        Text(title).lineLimit(1)
+                        Spacer()
+                        if submenu { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary) }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                case .separator:
+                    Divider().padding(.vertical, 4).padding(.horizontal, 8)
+                }
+            }
+        }
+        .font(.system(size: 13))
+        .padding(5)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.separator))
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+    }
+
+    private enum Line { case item(String, String?, submenu: Bool), separator }
 
     static let builtInSamples = ["/Users/Shared/photo.jpg", "/Users/Shared/notes.txt", "/Users/Shared/report.pdf",
                                  "/Users/Shared/archive.zip", "/Users/Shared/Folder/", "/Applications/Safari.app/"]
 
+    private var sampleTitle: String {
+        switch samples.count {
+        case 0: "No selection"
+        case 1: samples[0].lastPathComponent
+        default: "\(samples.count) items"
+        }
+    }
+
     private var config: MenuConfig { layout.compile(context) }
+    private var selection: [URL] { kind == .items || kind == .toolbar ? samples : [] }
     private var matching: [String] { config.matchingGroups(for: kind, selection: samples) }
 
-    private var lines: [String] {
-        var result: [String] = []
-        func walk(_ nodes: [VisibleNode], depth: Int) {
-            for node in nodes {
-                let indent = String(repeating: "    ", count: depth)
-                switch node {
-                case let .entry(_, entry): result.append(indent + entry.title)
-                case let .submenu(title, _, children):
-                    result.append(indent + title + " ▸")
-                    walk(children, depth: depth + 1)
-                case .separator: result.append(indent + "———")
-                }
+    /// The top level, as Finder shows it before a submenu opens.
+    private var lines: [Line] {
+        config.visibleTree(for: kind, selection: selection).map { node in
+            switch node {
+            case let .entry(_, entry): .item(entry.title, entry.symbolName, submenu: false)
+            case let .submenu(title, symbol, _): .item(title, symbol, submenu: true)
+            case .separator: .separator
             }
         }
-        walk(config.visibleTree(for: kind, selection: kind == .items || kind == .toolbar ? samples : []), depth: 0)
-        return result
     }
 
     private func choose() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "Test"
+        panel.prompt = "Preview"
         guard panel.runModal() == .OK else { return }
         samples = panel.urls.map { url in
             let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false

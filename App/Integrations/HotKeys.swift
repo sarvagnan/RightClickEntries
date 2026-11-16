@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import FinderToolsCore
+import Observation
 import SwiftUI
 
 /// A key plus modifiers, stored in Carbon's terms because that's what RegisterEventHotKey takes.
@@ -70,13 +71,17 @@ enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
 }
 
 /// Registers the shortcuts with Carbon and runs commands on Finder's selection.
-@MainActor
+@MainActor @Observable
 final class HotKeyCenter {
     static let defaultsKey = "hotKeys"
 
-    private unowned let app: AppModel
-    private var registered: [HotKeyCommand: EventHotKeyRef] = [:]
-    private var handler: EventHandlerRef?
+    @ObservationIgnored private unowned let app: AppModel
+    @ObservationIgnored private var registered: [HotKeyCommand: EventHotKeyRef] = [:]
+    @ObservationIgnored private var handler: EventHandlerRef?
+    /// Shortcuts macOS refused, usually because another app already uses them.
+    private(set) var unavailable: Set<HotKeyCommand> = []
+    /// Bumped when the shortcuts change, so views showing `combos` refresh.
+    private var revision = 0
 
     init(app: AppModel) {
         self.app = app
@@ -84,6 +89,7 @@ final class HotKeyCenter {
 
     var combos: [HotKeyCommand: KeyCombo] {
         get {
+            _ = revision
             guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
                   let stored = try? JSONDecoder().decode([String: KeyCombo].self, from: data) else { return [:] }
             return Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in HotKeyCommand(rawValue: key).map { ($0, value) } })
@@ -91,6 +97,7 @@ final class HotKeyCenter {
         set {
             let stored = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) })
             UserDefaults.standard.set(try? JSONEncoder().encode(stored), forKey: Self.defaultsKey)
+            revision += 1
             registerAll()
         }
     }
@@ -99,13 +106,14 @@ final class HotKeyCenter {
         installHandler()
         for ref in registered.values { UnregisterEventHotKey(ref) }
         registered = [:]
+        unavailable = []
         for (command, combo) in combos {
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: OSType(0x4654_6C6B), id: command.id)  // "FTlk"
             if RegisterEventHotKey(combo.keyCode, combo.modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr, let ref {
                 registered[command] = ref
             } else {
-                app.activity.record("Couldn't register \(combo.display) for \(command.title); another app may use it.", failed: true)
+                unavailable.insert(command)
             }
         }
     }
@@ -134,7 +142,7 @@ final class HotKeyCenter {
             app.router.perform(CommandEnvelope(action: action, menuKind: selection.isEmpty ? .container : .items,
                                                selection: selection, folder: folder))
         } catch {
-            app.activity.record("\(command.title): \(error.localizedDescription)", failed: true)
+            Notifier.post("\(command.title): \(error.localizedDescription)")
         }
     }
 

@@ -38,28 +38,29 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 Open Finder Tools from /Applications or Spotlight, or choose **Open Finder Tools…** (⌘,) from its menu bar item. While the window is open the app has a Dock icon; closing it leaves just the menu bar item. The sidebar has:
 
 - **Finder Menu:** the rules editor described below.
-- **Scripts:** the scripts in the Scripts folder. Create one (shell, Python or AppleScript), set its menu title, icon, which selections, extensions and menus it shows for, and whether it opens an output window. These options are saved in the script's `.json` file. Edit opens the script in the editor you pick.
-- **New File Templates:** add, edit or remove the files listed under New File.
-- **Keyboard Shortcuts:** global shortcuts for Finder Tools commands.
-- **History:** Undo for recent operations, and what ran recently.
-- **System Setup:** the health checks below.
-- **General:** open at login, the terminal and compare tool, copy verification.
+- **Scripts:** the scripts in the Scripts folder. Create one (shell, Python or AppleScript), then set its menu title, its icon (picked from a grid), which selections, file types and menus it shows for, and whether its output window opens always or only when it fails. These options are saved in the script's `.json` file.
+- **Templates:** the files listed under New File, as a grid of icons. Drop files in to add them; right-click to edit, rename, duplicate or remove one.
+- **Shortcuts:** global keyboard shortcuts for Finder Tools commands.
+- **Undo:** the operations you can still undo (see Undo below).
+- **Setup:** the health checks below, with a summary at the top.
+- **Command Guide:** what each command does, how it does it, whether it can be undone and when it asks for an administrator. The ⓘ next to items in Finder Menu, the descriptions in its Add Command picker and the **?** button in every command window open it.
+- **General:** open at login, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
 
 Launching it again while it's running, from Finder, Spotlight or the Dock, brings the window back. When a Finder command starts the app, or it opens at login, no window appears.
 
 ### Customizing the menu
 
-**Finder Menu** edits the menu as a list of rules:
-- **Conditions:** kind, extension, file type, name tests, how many items are selected, and which menu. A rule can match all of them or any.
-- **Items:** built-in commands, apps, scripts, separators and submenus. Each item has a Hide Icon option.
+**Finder Menu** edits the menu as a list of rules, each with an on/off switch:
+- **Conditions** read as sentences, such as "Extension is any of jpg, png": kind, extension, file type, name tests, how many items are selected, and which menu. A rule can match all of them or any.
+- **Items:** built-in commands, apps, scripts, separators and submenus. Drag them to reorder; hover to hide an item's icon.
 
-The rule test area previews the menu for a sample file and shows which rules matched. "Reset to Standard Menu" brings back the default. The layout is saved in `MenuLayout.json`.
+The preview on the right draws the menu Finder would show for a sample file (or files you drop on it) and lists which rules matched. **More ▸ Reset to Standard Menu** brings back the default. The layout is saved in `MenuLayout.json`.
 
 ### Services, Shortcuts and keyboard shortcuts
 
 - **Services:** Copy POSIX Path, Batch Rename…, Checksums…, Show Sizes… and Compress to ZIP, under Finder ▸ Services. System Settings can give them shortcuts.
 - **Shortcuts:** Copy Path, Get Checksum and Compress Files are available as actions. A shortcut that takes files can also be a Finder Quick Action.
-- **Global keyboard shortcuts:** set them in the Keyboard Shortcuts section. They act on Finder's selection, and the first one you use asks for Automation permission.
+- **Global keyboard shortcuts:** set them in the Shortcuts section. They act on Finder's selection, and the first one you use asks for Automation permission.
 
 ### Administrator operations
 
@@ -87,7 +88,7 @@ Compare Folders… lists the differences and syncs in one of these modes:
 
 ### Undo
 
-Renames, date and permission changes, archives, copies and moves are recorded in `Journal.json` next to the config. **Undo <operation>** in the menu bar reverses the latest one:
+Renames, date and permission changes, archives, copies and moves can be undone until Finder Tools quits. The history is kept in memory only, like undo in other Mac apps; macOS itself doesn't record changes made by other apps, so nothing else can reverse them. **Undo <operation>** in the menu bar, or the Undo section, reverses the latest one:
 - created items go to the Trash rather than being deleted;
 - items a copy or move replaced come back out of the Trash.
 
@@ -97,7 +98,7 @@ Long jobs show progress in the menu bar, with Cancel. If a job is cancelled or f
 
 The host app writes the menu to `~/Library/Application Support/FinderTools/MenuConfig.json`, and New File templates live in `Templates/` next to it. Add, remove or rename a template and the menu updates. The sandboxed extension reads that folder through a read-only `temporary-exception` entitlement, because an App Group needs a Team ID.
 
-The menu bar icon lists recent activity. It switches to a warning triangle when an action fails or a System Setup check needs attention. System Setup checks:
+Finder Tools keeps no log of what it does. Successes are silent, as with Finder's own commands; a failure shows as a notification. The menu bar icon switches to a warning triangle when a Setup check needs attention. Setup checks:
 - that the extension is enabled;
 - which copy of the app macOS loads;
 - that the app and extension versions match;

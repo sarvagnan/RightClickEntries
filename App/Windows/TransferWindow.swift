@@ -11,61 +11,83 @@ struct TransferConflictView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(conflicts.count) item\(conflicts.count == 1 ? " is" : "s are") already in \(plan.folder.lastPathComponent)")
-                    .font(.headline)
-                Text("Choose what to do with each. Replaced items go to the Trash, and Undo puts them back.")
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
+            Text("\(conflicts.count) item\(conflicts.count == 1 ? " is" : "s are") already in “\(plan.folder.lastPathComponent)”")
+                .font(.title3.weight(.semibold))
+                .padding([.horizontal, .top], 16)
+                .padding(.bottom, 8)
 
-            List {
-                ForEach(conflicts) { item in
-                    HStack {
-                        Image(systemName: item.sourceIsDirectory ? "folder" : "doc")
-                            .foregroundStyle(.secondary)
+            Table(conflicts) {
+                TableColumn("Item") { item in
+                    HStack(spacing: 6) {
+                        FileIcon(url: item.source, size: 16)
                         Text(item.source.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Picker("Action for \(item.source.lastPathComponent)", selection: choiceBinding(item.id)) {
-                            ForEach(choices(for: item), id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
                     }
                 }
+                TableColumn("Compared with the one there") { item in
+                    Text(Self.comparison(item)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                TableColumn("Do") { item in
+                    Picker("Action for \(item.source.lastPathComponent)", selection: choiceBinding(item.id)) {
+                        ForEach(choices(for: item), id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                .width(150)
             }
-            .frame(minHeight: 140)
+            .alternatingRowBackgrounds(.disabled)
+            .frame(minHeight: 120)
 
             Form {
-                Picker("Apply to all", selection: applyAllBinding) {
-                    Text("—").tag(ConflictChoice?.none)
+                if anyMerge {
+                    Picker("Inside merged folders, files that clash", selection: $plan.nestedChoice) {
+                        ForEach([ConflictChoice.replaceIfNewer, .replace, .keepBoth, .skip], id: \.self) { Text($0.title).tag($0) }
+                    }
+                }
+                Toggle(isOn: $plan.verify) {
+                    Text("Verify copies")
+                    Text("Compare SHA-256 checksums of each copy with its original.")
+                }
+            }
+            .formStyle(.grouped)
+            .frame(height: anyMerge ? 150 : 100)
+
+            WindowFooter(command: plan.mode == .copy ? .copyTo : .moveTo) {
+                Picker("All:", selection: applyAllBinding) {
+                    Text("Mixed").tag(ConflictChoice?.none)
                     ForEach([ConflictChoice.keepBoth, .replace, .replaceIfNewer, .skip], id: \.self) {
                         Text($0.title).tag(ConflictChoice?.some($0))
                     }
                     if conflicts.contains(where: \.canMerge) { Text("Merge Folders").tag(ConflictChoice?.some(.merge)) }
                 }
-                if anyMerge {
-                    Picker("Files already inside merged folders", selection: $plan.nestedChoice) {
-                        ForEach([ConflictChoice.replaceIfNewer, .replace, .keepBoth, .skip], id: \.self) { Text($0.title).tag($0) }
-                    }
-                }
-                Toggle("Verify copies (compare SHA-256)", isOn: $plan.verify)
-            }
-            .formStyle(.grouped)
-            .frame(height: anyMerge ? 170 : 130)
-
-            Divider()
-            HStack {
-                Spacer()
+                .fixedSize()
+                Text("Replaced items go to the Trash.")
+            } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
                 Button(plan.mode.verb) { onStart(plan) }
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("transfer-start")
             }
-            .padding(12)
         }
-        .frame(minWidth: 540, minHeight: 380)
+        .frame(minWidth: 600, minHeight: 380)
+    }
+
+    /// How the incoming item compares with the one in the way: newer or older, and size.
+    static func comparison(_ item: TransferPlan.Item) -> String {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .totalFileSizeKey]
+        let mine = try? item.source.resourceValues(forKeys: keys)
+        let theirs = try? item.destination.resourceValues(forKeys: keys)
+        if item.sourceIsDirectory, item.existingIsDirectory == true { return "Both are folders; they can be merged" }
+        if item.sourceIsDirectory != (item.existingIsDirectory == true) { return "One is a folder, the other a file" }
+        var parts: [String] = []
+        if let a = mine?.contentModificationDate, let b = theirs?.contentModificationDate {
+            parts.append(a > b ? "Yours is newer" : a < b ? "Yours is older" : "Same date")
+        }
+        if let a = mine?.totalFileSize, let b = theirs?.totalFileSize {
+            parts.append(a == b ? "same size" : "\(ByteCountFormatter.string(fromByteCount: Int64(a), countStyle: .file)) vs \(ByteCountFormatter.string(fromByteCount: Int64(b), countStyle: .file))")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func choices(for item: TransferPlan.Item) -> [ConflictChoice] {

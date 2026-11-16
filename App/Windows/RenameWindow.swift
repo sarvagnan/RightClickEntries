@@ -148,15 +148,66 @@ struct RenameView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Rules").font(.headline)
-                Spacer()
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(Array($model.rules.enumerated()), id: \.element.id) { index, $rule in
+                        StepRow(number: index + 1, rule: $rule,
+                                canMoveUp: index > 0,
+                                canMoveDown: index < model.rules.count - 1,
+                                move: { offset in move(rule.id, by: offset) },
+                                remove: { model.rules.removeAll { $0.id == rule.id } })
+                    }
+                    if model.rules.isEmpty {
+                        Text("Add a step to start.").foregroundStyle(.secondary).padding()
+                    }
+                }
+                .padding(14)
+            }
+            // Hug the steps and scroll past four.
+            .frame(height: min(CGFloat(max(model.rules.count, 1)) * 74 + 20, 316))
+
+            Divider()
+            Table(model.plan.items) {
+                TableColumn("Original") { item in
+                    Text(Self.diff(item).old).lineLimit(1).truncationMode(.middle)
+                }
+                TableColumn("New name") { item in
+                    HStack(spacing: 4) {
+                        if let issue = item.issue {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                                .help(issue.description)
+                                .accessibilityLabel(issue.description)
+                        }
+                        Text(Self.diff(item).new)
+                            .lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(item.issue != nil ? .red : (item.isChange ? .primary : .secondary))
+                    }
+                    .help(item.issue?.description ?? "")
+                }
+            }
+            .alternatingRowBackgrounds(.disabled)
+            .frame(minHeight: 160)
+
+            WindowFooter(command: .rename) {
+                Text(model.summary).foregroundStyle(model.plan.canApply ? Color.secondary : Color.red)
+            } buttons: {
+                Button("Cancel", role: .cancel) { onCancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Rename") { onRename(model.plan) }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("rename-apply")
+                    .disabled(!model.plan.canApply || model.isRenaming)
+            }
+        }
+        .frame(minWidth: 680, minHeight: 520)
+        .toolbar {
+            ToolbarItemGroup {
                 Menu("Presets") {
                     ForEach(model.presets) { preset in
                         Button(preset.name) { model.apply(preset: preset) }
                     }
                     if !model.presets.isEmpty { Divider() }
-                    Button("Save Current Rules as Preset…") { showingSavePreset = true }
+                    Button("Save Steps as Preset…") { showingSavePreset = true }
                     if !model.presets.isEmpty {
                         Menu("Delete Preset") {
                             ForEach(model.presets) { preset in
@@ -165,74 +216,16 @@ struct RenameView: View {
                         }
                     }
                 }
-                .fixedSize()
                 Menu {
                     ForEach(EditableRule.Kind.allCases) { kind in
                         Button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
                     }
                 } label: {
-                    Label("Add Rule", systemImage: "plus")
+                    Label("Add Step", systemImage: "plus")
                 }
-                .fixedSize()
+                .labelStyle(.titleAndIcon)
             }
-            .padding([.horizontal, .top], 12)
-            .padding(.bottom, 6)
-
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach($model.rules) { $rule in
-                        RuleEditor(rule: $rule,
-                                   canMoveUp: model.rules.first?.id != rule.id,
-                                   canMoveDown: model.rules.last?.id != rule.id,
-                                   move: { offset in move(rule.id, by: offset) },
-                                   remove: { model.rules.removeAll { $0.id == rule.id } })
-                    }
-                    if model.rules.isEmpty {
-                        Text("Add a rule to start.").foregroundStyle(.secondary).padding()
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
-            // Hug the rules (about 52 points each) and scroll past five.
-            .frame(height: min(CGFloat(max(model.rules.count, 1)) * 52 + 8, 268))
-
-            Divider()
-            Table(model.plan.items) {
-                TableColumn("Current Name") { item in
-                    Text(item.source.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                }
-                TableColumn("New Name") { item in
-                    HStack(spacing: 4) {
-                        if let issue = item.issue {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                                .help(issue.description)
-                                .accessibilityLabel(issue.description)
-                        }
-                        Text(item.newName)
-                            .lineLimit(1).truncationMode(.middle)
-                            .fontWeight(item.isChange ? .semibold : .regular)
-                            .foregroundStyle(item.issue != nil ? .red : (item.isChange ? .primary : .secondary))
-                    }
-                    .help(item.issue?.description ?? "")
-                }
-            }
-            .frame(minHeight: 180)
-
-            Divider()
-            HStack {
-                Text(model.summary)
-                    .foregroundStyle(model.plan.canApply ? Color.secondary : Color.red)
-                Spacer()
-                Button("Cancel", role: .cancel) { onCancel() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Rename") { onRename(model.plan) }
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("rename-apply")
-                    .disabled(!model.plan.canApply || model.isRenaming)
-            }
-            .padding(12)
         }
-        .frame(minWidth: 640, minHeight: 520)
         .alert("Save Preset", isPresented: $showingSavePreset) {
             TextField("Name", text: $presetName)
             Button("Save") {
@@ -242,7 +235,7 @@ struct RenameView: View {
             }
             Button("Cancel", role: .cancel) { presetName = "" }
         } message: {
-            Text("Saves the current rules so you can reuse them.")
+            Text("Saves these steps so you can reuse them.")
         }
     }
 
@@ -251,96 +244,187 @@ struct RenameView: View {
               model.rules.indices.contains(index + offset) else { return }
         model.rules.swapAt(index, index + offset)
     }
+
+    /// The old and new names with the part that changes marked: struck through in red in the
+    /// old name, green in the new one. Only the middle differs; the shared start and end don't.
+    static func diff(_ item: RenamePlan.Item) -> (old: AttributedString, new: AttributedString) {
+        let old = item.source.lastPathComponent
+        let new = item.newName
+        guard item.isChange, item.issue == nil else { return (AttributedString(old), AttributedString(new)) }
+        let oldChars = Array(old), newChars = Array(new)
+        var prefix = 0
+        while prefix < min(oldChars.count, newChars.count), oldChars[prefix] == newChars[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < min(oldChars.count, newChars.count) - prefix,
+              oldChars[oldChars.count - 1 - suffix] == newChars[newChars.count - 1 - suffix] { suffix += 1 }
+        func mark(_ chars: [Character], removed: Bool) -> AttributedString {
+            var head = AttributedString(String(chars[..<prefix]))
+            var middle = AttributedString(String(chars[prefix..<(chars.count - suffix)]))
+            middle.foregroundColor = removed ? .red : .green
+            if removed { middle.strikethroughStyle = .single } else { middle.inlinePresentationIntent = .stronglyEmphasized }
+            head.append(middle)
+            head.append(AttributedString(String(chars[(chars.count - suffix)...])))
+            return head
+        }
+        return (mark(oldChars, removed: true), mark(newChars, removed: false))
+    }
 }
 
-private struct RuleEditor: View {
+/// One step, read as a sentence: "Replace text [ren-] with [done-]", with its less common
+/// options summarised underneath and set in a popover.
+private struct StepRow: View {
+    let number: Int
     @Binding var rule: EditableRule
     let canMoveUp: Bool
     let canMoveDown: Bool
     let move: (Int) -> Void
     let remove: () -> Void
+    @State private var showingOptions = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Picker("Rule", selection: $rule.kind) {
-                ForEach(EditableRule.Kind.allCases) { Text($0.title).tag($0) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(number)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 16)
+                Picker("Step", selection: $rule.kind) {
+                    ForEach(EditableRule.Kind.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                fields
+                Spacer(minLength: 0)
+                Menu {
+                    Button("Move Up") { move(-1) }.disabled(!canMoveUp)
+                    Button("Move Down") { move(1) }.disabled(!canMoveDown)
+                    Divider()
+                    Button("Remove Step", action: remove)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Step options")
+                Button(action: remove) { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Remove Step")
+                    .accessibilityLabel("Remove rule")
             }
-            .labelsHidden()
-            .frame(width: 170)
-            fields
-            Spacer(minLength: 0)
-            Button { move(-1) } label: { Image(systemName: "chevron.up") }
-                .disabled(!canMoveUp).help("Move Up").accessibilityLabel("Move rule up")
-            Button { move(1) } label: { Image(systemName: "chevron.down") }
-                .disabled(!canMoveDown).help("Move Down").accessibilityLabel("Move rule down")
-            Button(action: remove) { Image(systemName: "minus.circle") }
-                .help("Remove Rule").accessibilityLabel("Remove rule")
+            if let summary = optionsSummary {
+                HStack(spacing: 6) {
+                    Text(summary).font(.callout).foregroundStyle(.secondary)
+                    Button("Options") { showingOptions = true }
+                        .buttonStyle(.link)
+                        .font(.callout)
+                        .popover(isPresented: $showingOptions, arrowEdge: .bottom) { options.padding(14) }
+                }
+                .padding(.leading, 24)
+            }
         }
-        .buttonStyle(.borderless)
-        .padding(8)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .padding(10)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
     }
 
     @ViewBuilder private var fields: some View {
         switch rule.kind {
         case .replace, .regex:
+            Text(rule.kind == .regex ? "Pattern" : "Find").foregroundStyle(.secondary)
             TextField(rule.kind == .regex ? "Pattern" : "Find", text: $rule.find).frame(minWidth: 90)
                 .accessibilityIdentifier("rule-find")
+            Text("with").foregroundStyle(.secondary)
             TextField(rule.kind == .regex ? "Replace ($1…)" : "Replace with", text: $rule.replacement).frame(minWidth: 90)
                 .accessibilityIdentifier("rule-replacement")
-            if rule.kind == .replace {
-                Picker("Occurrence", selection: $rule.occurrence) {
-                    ForEach(Occurrence.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.labelsHidden().fixedSize()
-            }
-            targetPicker
-            Toggle("Match case", isOn: $rule.caseSensitive).toggleStyle(.checkbox).fixedSize()
         case .insert:
             TextField("Text", text: $rule.text).frame(minWidth: 120)
+            Text("at the").foregroundStyle(.secondary)
             positionPicker
         case .remove:
             Stepper("\(rule.count) character\(rule.count == 1 ? "" : "s")", value: $rule.count, in: 1...255).fixedSize()
             Text("from the").foregroundStyle(.secondary)
             positionPicker
         case .changeCase:
+            Text("to").foregroundStyle(.secondary)
             Picker("Case", selection: $rule.textCase) {
                 ForEach(TextCase.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
-            targetPicker
         case .trim:
             Text("Removes spaces at the ends and collapses repeated spaces.").foregroundStyle(.secondary)
         case .sequence:
-            Stepper("Start \(rule.start)", value: $rule.start, in: 0...999_999).fixedSize()
-            Stepper("Step \(rule.step)", value: $rule.step, in: 1...1000).fixedSize()
-            Stepper("Digits \(rule.padding)", value: $rule.padding, in: 1...8).fixedSize()
-            separatorField
+            Text("Start").foregroundStyle(.secondary)
+            TextField("Start", value: $rule.start, format: .number.grouping(.never)).frame(width: 52)
+            Text("Digits").foregroundStyle(.secondary)
+            Stepper("\(rule.padding)", value: $rule.padding, in: 1...8).fixedSize()
+            Text("at the").foregroundStyle(.secondary)
             positionPicker
         case .date:
             Picker("Date", selection: $rule.dateSource) {
                 ForEach(DateSource.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
+            Text("as").foregroundStyle(.secondary)
             TextField("Format", text: $rule.dateFormat).frame(width: 110)
                 .help("A date pattern such as yyyy-MM-dd or yyyyMMdd_HHmm")
-            separatorField
+            Text("at the").foregroundStyle(.secondary)
             positionPicker
         case .setExtension:
+            Text("to").foregroundStyle(.secondary)
             TextField("Extension (empty removes it)", text: $rule.newExtension).frame(minWidth: 180)
         }
     }
 
-    private var targetPicker: some View {
-        Picker("Apply to", selection: $rule.target) {
-            ForEach(RenameTarget.allCases, id: \.self) { Text($0.title).tag($0) }
-        }.labelsHidden().fixedSize()
+    /// The options that don't fit the sentence, as one line; nil when a step has none.
+    private var optionsSummary: String? {
+        let target = switch rule.target {
+        case .name: "in the name"
+        case .fileExtension: "in the extension"
+        case .both: "in the name and extension"
+        }
+        let matching = rule.caseSensitive ? "matching case" : "ignoring case"
+        switch rule.kind {
+        case .replace:
+            let occurrence = switch rule.occurrence {
+            case .all: "All occurrences"
+            case .first: "First occurrence"
+            case .last: "Last occurrence"
+            }
+            return [occurrence, target, matching].joined(separator: " · ")
+        case .regex: return [target.prefix(1).uppercased() + target.dropFirst(), matching].joined(separator: " · ")
+        case .changeCase: return target.prefix(1).uppercased() + target.dropFirst()
+        case .sequence: return "Counting by \(rule.step) · separated by “\(rule.separator)”"
+        case .date: return "Separated by “\(rule.separator)”"
+        default: return nil
+        }
+    }
+
+    @ViewBuilder private var options: some View {
+        Form {
+            switch rule.kind {
+            case .replace, .regex, .changeCase:
+                if rule.kind == .replace {
+                    Picker("Replace", selection: $rule.occurrence) {
+                        ForEach(Occurrence.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                }
+                Picker("Apply to", selection: $rule.target) {
+                    ForEach(RenameTarget.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                if rule.kind != .changeCase {
+                    Toggle("Match case", isOn: $rule.caseSensitive)
+                }
+            case .sequence:
+                Stepper("Count by \(rule.step)", value: $rule.step, in: 1...1000)
+                TextField("Separator", text: $rule.separator)
+            case .date:
+                TextField("Separator", text: $rule.separator)
+            default:
+                EmptyView()
+            }
+        }
+        .frame(width: 260)
     }
 
     private var positionPicker: some View {
         Picker("Position", selection: $rule.position) {
-            ForEach(RenamePosition.allCases, id: \.self) { Text($0.title).tag($0) }
+            ForEach(RenamePosition.allCases, id: \.self) { Text($0.title.lowercased()).tag($0) }
         }.labelsHidden().pickerStyle(.segmented).fixedSize()
-    }
-
-    private var separatorField: some View {
-        TextField("Separator", text: $rule.separator).frame(width: 50).help("Separator")
     }
 }

@@ -71,53 +71,67 @@ struct ACLView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // A segmented picker rather than a TabView, which would take over the window title.
-            Picker("View", selection: $showingAccess) {
-                Text("Entries").tag(false)
-                Text("Effective Access").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .padding(10)
-            Divider()
             Group {
                 if showingAccess { accessTab } else { entriesTab }
             }
             .frame(maxHeight: .infinity)
-            Divider()
-            HStack {
-                if let error = model.error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                Spacer()
+            WindowFooter(command: .accessControl) {
+                if let error = model.error {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                } else {
+                    Text("Earlier entries win. Apply asks for an administrator if the item isn't yours.")
+                }
+            } buttons: {
                 Button("Close", role: .cancel) { onClose() }.keyboardShortcut(.cancelAction)
                 Button("Apply") { onApply(model) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.hasChanges)
                     .accessibilityIdentifier("acl-apply")
             }
-            .padding(12)
         }
-        .frame(minWidth: 680, minHeight: 520)
+        .frame(minWidth: 720, minHeight: 520)
+        .toolbar {
+            ToolbarItem {
+                // A segmented picker rather than a TabView, which would take over the window title.
+                Picker("View", selection: $showingAccess) {
+                    Text("Entries").tag(false)
+                    Text("Who Can Do What").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
     }
 
     private var entriesTab: some View {
-        HSplitView {
+        HStack(spacing: 0) {
             VStack(spacing: 0) {
                 List(selection: $model.selection) {
                     ForEach(model.entries) { entry in
-                        HStack {
-                            Image(systemName: entry.allow ? "checkmark.circle" : "nosign")
+                        HStack(spacing: 8) {
+                            Text(entry.allow ? "Allow" : "Deny")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background((entry.allow ? Color.green : .red).opacity(0.18), in: Capsule())
                                 .foregroundStyle(entry.allow ? .green : .red)
-                                .accessibilityLabel(entry.allow ? "Allow" : "Deny")
-                            Text(entry.principal.displayName)
-                            if entry.inherited { Text("inherited").font(.caption).foregroundStyle(.secondary) }
-                            Spacer()
-                            Text("\(entry.permissions.count)").foregroundStyle(.secondary).help("Permissions")
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(entry.principal.displayName)
+                                Text(entry.inherited ? "Inherited" : summary(entry))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
+                        .opacity(entry.inherited ? 0.6 : 1)
+                        .padding(.vertical, 2)
                         .tag(entry.id)
                     }
                 }
-                .overlay { if model.entries.isEmpty { Text("No ACL entries. POSIX permissions apply.").foregroundStyle(.secondary).padding() } }
+                .overlay {
+                    if model.entries.isEmpty {
+                        ContentUnavailableView("No Entries", systemImage: "person.2",
+                                               description: Text("Only the Unix permissions apply. Add an entry to allow or deny someone more."))
+                    }
+                }
                 HStack {
                     Button { model.add() } label: { Image(systemName: "plus") }.help("Add Entry").accessibilityLabel("Add entry")
                     Button { model.removeSelected() } label: { Image(systemName: "minus") }
@@ -129,27 +143,38 @@ struct ACLView: View {
                         .disabled(model.selection == nil).help("Move Down").accessibilityLabel("Move down")
                 }
                 .buttonStyle(.borderless)
-                .padding(8)
+                .padding(10)
             }
-            .frame(minWidth: 220)
-
+            .frame(width: 260)
+            Divider()
             if let index = model.entries.firstIndex(where: { $0.id == model.selection }) {
                 EntryEditor(entry: $model.entries[index], principals: model.principals, isFolder: model.isFolder)
-                    .frame(minWidth: 380)
+                    .frame(maxWidth: .infinity)
             } else {
-                Text("Select an entry to edit it.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView("No Entry Selected", systemImage: "person.2.badge.key")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
 
+    private func summary(_ entry: ACLEntry) -> String {
+        let names = ACLPermission.allCases.filter(entry.permissions.contains).map { $0.title(forFolder: model.isFolder) }
+        if names.isEmpty { return "Nothing" }
+        if names.count == ACLPermission.allCases.count { return "Everything" }
+        return names.prefix(3).joined(separator: ", ") + (names.count > 3 ? "…" : "")
+    }
+
     private var accessTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("User", selection: Binding(get: { model.accessUser }, set: { model.accessUser = $0; model.computeAccess() })) {
-                ForEach(model.principals.filter { !$0.isGroup }) { Text($0.name).tag(ACLPrincipal?.some($0)) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Picker("User", selection: Binding(get: { model.accessUser }, set: { model.accessUser = $0; model.computeAccess() })) {
+                    ForEach(model.principals.filter { !$0.isGroup }) { Text($0.name).tag(ACLPrincipal?.some($0)) }
+                }
+                .frame(maxWidth: 300)
+                Spacer()
             }
-            .frame(maxWidth: 320)
-            Text("Based on the saved ACL and POSIX permissions; apply changes first to see their effect.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text("Combines the saved entries, the Unix permissions and the enclosing folder. Apply changes first to see their effect.")
+                .font(.callout).foregroundStyle(.secondary)
             Table(model.access) {
                 TableColumn("Permission") { Text($0.permission.title(forFolder: model.isFolder)) }
                 TableColumn("") { access in
@@ -160,8 +185,9 @@ struct ACLView: View {
                 .width(30)
                 TableColumn("Why") { Text($0.reason).foregroundStyle(.secondary) }
             }
+            .alternatingRowBackgrounds(.disabled)
         }
-        .padding(12)
+        .padding(16)
     }
 }
 
@@ -172,31 +198,48 @@ private struct EntryEditor: View {
 
     var body: some View {
         Form {
-            Picker("Type", selection: $entry.allow) {
-                Text("Allow").tag(true)
-                Text("Deny").tag(false)
-            }
-            .pickerStyle(.segmented)
-            Picker("User or group", selection: $entry.principal) {
-                ForEach(principals) { Text($0.displayName).tag($0) }
-                if !principals.contains(entry.principal) { Text(entry.principal.displayName).tag(entry.principal) }
-            }
-            Section("Permissions") {
+            Section {
                 HStack {
-                    Button("Read Only") { entry.permissions = ACLPermission.readOnly }
-                    Button("Read & Write") { entry.permissions = ACLPermission.readWrite }
-                    Button("All") { entry.permissions = Set(ACLPermission.allCases) }
-                    Button("None") { entry.permissions = [] }
+                    Picker("Type", selection: $entry.allow) {
+                        Text("Allow").tag(true)
+                        Text("Deny").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    Picker("User or group", selection: $entry.principal) {
+                        ForEach(principals) { Text($0.displayName).tag($0) }
+                        if !principals.contains(entry.principal) { Text(entry.principal.displayName).tag(entry.principal) }
+                    }
+                    .labelsHidden()
                 }
-                .buttonStyle(.borderless)
-                ForEach(ACLPermission.allCases, id: \.self) { permission in
-                    Toggle(permission.title(forFolder: isFolder), isOn: Binding(
-                        get: { entry.permissions.contains(permission) },
-                        set: { if $0 { entry.permissions.insert(permission) } else { entry.permissions.remove(permission) } }))
+            }
+            Section {
+                LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 6) {
+                    ForEach(ACLPermission.allCases, id: \.self) { permission in
+                        Toggle(permission.title(forFolder: isFolder), isOn: Binding(
+                            get: { entry.permissions.contains(permission) },
+                            set: { if $0 { entry.permissions.insert(permission) } else { entry.permissions.remove(permission) } }))
+                            .toggleStyle(.checkbox)
+                    }
+                }
+                .padding(.vertical, 4)
+            } header: {
+                HStack {
+                    Text("Permissions")
+                    Spacer()
+                    Menu("Preset") {
+                        Button("Read Only") { entry.permissions = ACLPermission.readOnly }
+                        Button("Read & Write") { entry.permissions = ACLPermission.readWrite }
+                        Button("All") { entry.permissions = Set(ACLPermission.allCases) }
+                        Button("None") { entry.permissions = [] }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
             }
             if isFolder {
-                Section("Inheritance") {
+                Section("Applies to") {
                     ForEach(ACLInheritance.allCases, id: \.self) { flag in
                         Toggle(flag.title, isOn: Binding(
                             get: { entry.inheritance.contains(flag) },

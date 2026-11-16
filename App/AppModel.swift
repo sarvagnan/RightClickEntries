@@ -9,7 +9,6 @@ final class AppModel {
     static let recentFoldersKey = "recentFolders"
     static let verifyCopiesKey = "verifyCopies"
 
-    let activity = ActivityLog()
     let health: HealthMonitor
     let publisher = ConfigPublisher()
     let windows = WindowManager()
@@ -23,7 +22,7 @@ final class AppModel {
 
     init() {
         health = HealthMonitor(publisher: publisher)
-        jobs = JobCenter(activity: activity)
+        jobs = JobCenter()
         AppModel.current = self
     }
 
@@ -37,8 +36,8 @@ final class AppModel {
         publisher.publish()
     }
 
-    /// Problems worth a badge on the menu bar icon.
-    var needsAttention: Bool { health.hasFailures || activity.unseenErrors > 0 }
+    /// Setup problems, shown as a warning on the menu bar icon.
+    var needsAttention: Bool { health.hasFailures }
     var isBusy: Bool { !jobs.jobs.isEmpty }
 
     /// The main window's current section.
@@ -47,13 +46,21 @@ final class AppModel {
     /// Opens the main window, switching to `section` if one is given.
     func showMain(_ section: MainSection? = nil) {
         if let section { self.section = section }
-        windows.show(id: "main", title: "Finder Tools", size: CGSize(width: 1040, height: 700)) {
+        windows.show(id: "main", title: "Finder Tools", size: CGSize(width: 1200, height: 740), hidesTitle: true) {
             MainWindowView(app: self)
         }
     }
 
+    /// The command the Command Guide shows.
+    var guideCommand: BuiltIn? = .copyPath
+
+    /// Opens the Command Guide, at `command` if one is given.
+    func showGuide(_ command: BuiltIn? = nil) {
+        if let command { guideCommand = command }
+        showMain(.guide)
+    }
+
     func showSetup() {
-        activity.markSeen()
         showMain(.setup)
         Task { await health.refresh() }
     }
@@ -61,28 +68,6 @@ final class AppModel {
     func openTemplatesFolder() {
         NSWorkspace.shared.open(MenuConfigStore.templatesURL)
     }
-}
-
-/// Recent results, newest first, for the menu bar.
-@MainActor @Observable
-final class ActivityLog {
-    struct Entry: Identifiable {
-        let id = UUID()
-        let date = Date()
-        let message: String
-        let failed: Bool
-    }
-
-    private(set) var entries: [Entry] = []
-    private(set) var unseenErrors = 0
-
-    func record(_ message: String, failed: Bool = false) {
-        entries.insert(Entry(message: message, failed: failed), at: 0)
-        if entries.count > 20 { entries.removeLast() }
-        if failed { unseenErrors += 1 }
-    }
-
-    func markSeen() { unseenErrors = 0 }
 }
 
 enum Notifier {

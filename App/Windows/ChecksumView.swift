@@ -92,20 +92,22 @@ struct ChecksumView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
-                ForEach(ChecksumAlgorithm.allCases, id: \.self) { algorithm in
-                    Toggle(algorithm.title, isOn: Binding(
-                        get: { model.shown.contains(algorithm) },
-                        set: { if $0 { model.shown.insert(algorithm) } else { model.shown.remove(algorithm) } }
-                    ))
+            HStack(spacing: 8) {
+                Image(systemName: matchSymbol).foregroundStyle(matchColor)
+                TextField("Paste a checksum to check it", text: $model.pasted)
+                    .textFieldStyle(.plain)
+                    .font(.body.monospaced())
+                if let match = model.matchDescription {
+                    Text(match.text).font(.callout).foregroundStyle(matchColor)
                 }
             }
-            .toggleStyle(.checkbox)
-            .padding(12)
-            Divider()
-            List {
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).strokeBorder(matchColor.opacity(model.matchDescription == nil ? 0.3 : 0.8)))
+            .padding([.horizontal, .top], 16)
+            Form {
                 ForEach(model.rows) { row in
-                    Section(row.url.lastPathComponent) {
+                    Section {
                         if let error = row.error {
                             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                         } else if row.digests.isEmpty {
@@ -113,28 +115,56 @@ struct ChecksumView: View {
                                 Text("Reading \(ByteCountFormatter.string(fromByteCount: row.bytesRead, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))")
                             }
                         } else {
+                            let matched = Set(Checksum.matches(model.pasted, in: row.digests))
                             ForEach(ChecksumAlgorithm.allCases.filter(model.shown.contains), id: \.self) { algorithm in
                                 DigestRow(algorithm: algorithm, digest: row.digests[algorithm] ?? "")
+                                    .listRowBackground(matched.contains(algorithm) ? Color.green.opacity(0.15) : nil)
                             }
+                        }
+                    } header: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(row.url.lastPathComponent)
+                            Text(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))
+                                .font(.callout).foregroundStyle(.secondary)
                         }
                     }
                 }
             }
-            Divider()
-            HStack {
-                TextField("Paste a checksum to compare", text: $model.pasted)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.body.monospaced())
-                if let match = model.matchDescription {
-                    Label(match.text, systemImage: match.matched ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(match.matched ? .green : .red)
-                }
+            .formStyle(.grouped)
+            WindowFooter(command: .checksums) {
+                Text("MD5 and SHA-1 catch corruption; use SHA-256 to check a file hasn't been tampered with.")
+            } buttons: {
+                EmptyView()
             }
-            .padding(12)
         }
-        .frame(minWidth: 560, minHeight: 300)
+        .frame(minWidth: 600, minHeight: 320)
+        .toolbar {
+            ToolbarItem {
+                Menu {
+                    ForEach(ChecksumAlgorithm.allCases, id: \.self) { algorithm in
+                        Toggle(algorithm.title, isOn: Binding(
+                            get: { model.shown.contains(algorithm) },
+                            set: { if $0 { model.shown.insert(algorithm) } else { model.shown.remove(algorithm) } }
+                        ))
+                    }
+                } label: {
+                    Text(ChecksumAlgorithm.allCases.filter(model.shown.contains).map(\.title).joined(separator: " · "))
+                }
+                .help("Choose which checksums to show")
+            }
+        }
         .onAppear { model.start() }
         .onDisappear { model.cancel() }
+    }
+
+    private var matchColor: Color {
+        guard let match = model.matchDescription else { return .secondary }
+        return match.matched ? .green : .red
+    }
+
+    private var matchSymbol: String {
+        guard let match = model.matchDescription else { return "doc.on.clipboard" }
+        return match.matched ? "checkmark.circle.fill" : "xmark.circle.fill"
     }
 }
 

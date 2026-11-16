@@ -1,0 +1,80 @@
+import FinderToolsCore
+import SwiftUI
+
+/// Operations that can be undone, newest first. Only the newest can be undone, so changes
+/// are always reversed in the opposite order they were made. Kept until the app quits.
+struct UndoPane: View {
+    let jobs: JobCenter
+
+    var body: some View {
+        Group {
+            if jobs.undoable.isEmpty {
+                ContentUnavailableView("Nothing to Undo", systemImage: "arrow.uturn.backward",
+                                       description: Text("Renames, copies, moves, permission changes and other changes made with Finder Tools can be undone here until Finder Tools quits."))
+            } else {
+                Form {
+                    Section {
+                        ForEach(Array(jobs.undoable.reversed().enumerated()), id: \.element.id) { index, entry in
+                            HStack(alignment: .center, spacing: 10) {
+                                Image(systemName: symbol(entry)).foregroundStyle(.secondary).frame(width: 18)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.title)
+                                    Text("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summary(entry))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if index == 0 {
+                                    Button("Undo") { Task { await jobs.undoLast() } }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    } footer: {
+                        Text("Undo goes newest first. Created items go to the Trash; replaced items come back from it. This list is cleared when Finder Tools quits.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .formStyle(.grouped)
+                .readableWidth(700)
+            }
+        }
+        .toolbar {
+            PaneTitle("Undo")
+            ToolbarItem {
+                Button("Clear Undo History") { jobs.clearUndo() }
+                    .disabled(jobs.undoable.isEmpty)
+            }
+        }
+    }
+
+    private func symbol(_ entry: JournalEntry) -> String {
+        if entry.adminUndo != nil { return "lock.shield" }
+        switch entry.steps.first {
+        case .renamed?: return "pencil"
+        case .created?: return "doc.badge.plus"
+        case .moved?: return "folder"
+        case .trashed?: return "trash"
+        case let .attributes(_, saved)?: return saved.permissions != nil ? "lock.shield" : "calendar"
+        case .acl?: return "person.2.badge.key"
+        case .removedEmptyFolder?, nil: return "arrow.uturn.backward"
+        }
+    }
+
+    private func summary(_ entry: JournalEntry) -> String {
+        if entry.steps.isEmpty { return "as an administrator" }
+        var counts: [String: Int] = [:]
+        for step in entry.steps {
+            let kind = switch step {
+            case .renamed: "renamed"
+            case .created: "created"
+            case .moved: "moved"
+            case .trashed: "replaced"
+            case .attributes: "changed"
+            case .removedEmptyFolder: "folder removed"
+            case .acl: "ACL changed"
+            }
+            counts[kind, default: 0] += 1
+        }
+        return counts.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+    }
+}

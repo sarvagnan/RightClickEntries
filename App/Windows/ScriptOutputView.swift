@@ -36,16 +36,16 @@ struct ScriptOutputView: View {
                         .font(.body.monospaced())
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
+                        .padding(14)
                         .id("end")
                 }
                 .onChange(of: model.text) { proxy.scrollTo("end", anchor: .bottom) }
             }
+            .background(Color(nsColor: .textBackgroundColor))
             .accessibilityIdentifier("script-output")
-            Divider()
-            HStack {
+            WindowFooter(command: .scripts) {
                 statusLabel
-                Spacer()
+            } buttons: {
                 Button("Copy Output") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(model.text, forType: .string)
@@ -55,7 +55,6 @@ struct ScriptOutputView: View {
                     Button("Stop") { model.cancel.cancel() }
                 }
             }
-            .padding(10)
         }
         .frame(minWidth: 520, minHeight: 300)
     }

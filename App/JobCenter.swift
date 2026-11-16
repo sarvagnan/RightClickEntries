@@ -3,8 +3,8 @@ import FinderToolsCore
 import Observation
 import os
 
-/// Long-running operations: progress and Cancel in the menu bar, results in the activity
-/// log, and an undo journal for everything that can be reversed.
+/// Long-running operations: progress and Cancel in the menu bar, a notification when one
+/// fails, and undo for everything that can be reversed. Undo history is kept in memory only.
 @MainActor @Observable
 final class JobCenter {
     struct Job: Identifiable {
@@ -16,22 +16,17 @@ final class JobCenter {
     }
 
     private(set) var jobs: [Job] = []
-    /// Newest last, mirrored from the journal file.
-    private(set) var undoable: [JournalEntry] = []
-    @ObservationIgnored private let journal = Journal()
+    private var journal = Journal()
     @ObservationIgnored private let log = Logger(subsystem: "local.findertools.FinderTools", category: "JobCenter")
-    @ObservationIgnored private unowned let activity: ActivityLog
 
-    init(activity: ActivityLog) {
-        self.activity = activity
-        undoable = journal.entries()
-    }
+    /// Operations that can be undone, newest last.
+    var undoable: [JournalEntry] { journal.entries }
 
     /// Runs `work` off the main thread. `work` gets a progress reporter (0…1) and a cancel
-    /// check, and returns the journal entry plus a message for the activity log.
+    /// check, and returns what undo needs (nil when there's nothing to undo).
     @discardableResult
     func run(_ title: String,
-             work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void, _ cancelled: CancelFlag) throws -> (JournalEntry?, String))
+             work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void, _ cancelled: CancelFlag) throws -> JournalEntry?)
         async -> Bool {
         let flag = CancelFlag()
         let job = Job(title: title, fraction: nil, cancel: flag)
@@ -46,69 +41,54 @@ final class JobCenter {
         }
         let result = await Task.detached(priority: .userInitiated) { Result { try work(report, flag) } }.value
         switch result {
-        case let .success((entry, message)):
+        case let .success(entry):
             if let entry { record(entry) }
-            activity.record(message)
             return true
         case let .failure(error):
             if let partial = error as? PartialFailure {
                 record(partial.entry)
-                if partial.underlying is CancellationError {
-                    activity.record("\(title) cancelled. Undo reverses what was done.")
-                    return false
+                if !(partial.underlying is CancellationError) {
+                    fail("\(title) failed: \(partial.message)" + (partial.entry.steps.isEmpty ? "" : " Undo reverses what was done."))
                 }
-                fail("\(title) failed: \(partial.message)" + (partial.entry.steps.isEmpty ? "" : " Undo reverses what was done."))
-            } else if error is CancellationError || (error as? Admin.Failure)?.cancelled == true {
-                activity.record("\(title) cancelled.")
-            } else {
+            } else if !(error is CancellationError || (error as? Admin.Failure)?.cancelled == true) {
                 fail("\(title) failed: \(describe(error))")
             }
             return false
         }
     }
 
-    private func record(_ entry: JournalEntry) {
-        guard !entry.steps.isEmpty else { return }
-        do {
-            try journal.append(entry)
-        } catch {
-            activity.record("Couldn't save undo information: \(error.localizedDescription)", failed: true)
-        }
-        undoable = journal.entries()
+    /// Adds an operation done outside a job (App Intents) to the undo history.
+    func record(_ entry: JournalEntry) {
+        journal.append(entry)
     }
 
-    /// Picks up entries written outside the job center (App Intents).
-    func reloadUndo() { undoable = journal.entries() }
+    func clearUndo() {
+        journal.removeAll()
+    }
 
     func undoLast() async {
-        guard let entry = undoable.last else { return }
+        guard let entry = journal.entries.last else { return }
         if let commands = entry.adminUndo, !commands.isEmpty {
             do {
                 try await Task.detached { try Admin.run(commands, reason: "Finder Tools needs to undo “\(entry.title)”.") }.value
-                try? journal.remove(entry.id)
-                undoable = journal.entries()
-                activity.record("Undid \(entry.title)")
+                journal.remove(entry.id)
             } catch let failure as Admin.Failure where failure.cancelled {
-                activity.record("Undo of \(entry.title) cancelled.")
+                // Dismissed the password prompt: leave it undoable.
             } catch {
                 fail("Couldn't undo \(entry.title): \(describe(error))")
             }
             return
         }
         let failures = await Task.detached { Undo.undo(entry) }.value
-        try? journal.remove(entry.id)
-        undoable = journal.entries()
-        if failures.isEmpty {
-            activity.record("Undid \(entry.title)")
-        } else {
+        journal.remove(entry.id)
+        if !failures.isEmpty {
             fail("Couldn't fully undo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
                 .joined(separator: "; "))
         }
     }
 
     private func fail(_ message: String) {
-        log.error("\(message, privacy: .public)")
-        activity.record(message, failed: true)
+        log.error("\(message, privacy: .private)")
         Notifier.post(message)
     }
 

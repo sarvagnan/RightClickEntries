@@ -1,0 +1,369 @@
+import AppKit
+import FinderToolsCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Opens scripts and templates for editing in the app chosen in General.
+enum Editing {
+    static let editorKey = "scriptEditorPath"
+
+    /// The chosen editor, or TextEdit when none is set.
+    static var editorURL: URL {
+        let path = UserDefaults.standard.string(forKey: editorKey) ?? ""
+        if !path.isEmpty, FileManager.default.fileExists(atPath: path) { return URL(filePath: path) }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")!
+    }
+
+    static var editorName: String {
+        FileManager.default.displayName(atPath: editorURL.path(percentEncoded: false)).replacingOccurrences(of: ".app", with: "")
+    }
+
+    /// Text files open in the editor, never their default app: double-clicking a `.sh` can run it.
+    /// Anything else (a Pages template, say) opens the usual way.
+    static func open(_ url: URL) {
+        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? .data
+        let isText = [UTType.text, .sourceCode, .script, .shellScript, .propertyList, .json].contains { type.conforms(to: $0) }
+            || url.pathExtension.isEmpty
+        if isText {
+            NSWorkspace.shared.open([url], withApplicationAt: editorURL, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+// MARK: Scripts
+
+/// Lists the scripts in the Scripts folder and edits each one's options (its `.json` file).
+struct ScriptsPane: View {
+    let app: AppModel
+    @State private var scripts: [Script] = []
+    @State private var selection: URL?
+    @State private var error: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            List(selection: $selection) {
+                ForEach(scripts, id: \.url) { script in
+                    HStack(spacing: 9) {
+                        SymbolTile(symbol: script.manifest.symbol ?? ScriptEditor.defaultSymbol, color: script.kind.tint, size: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(script.title)
+                            Text(Self.summary(script)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .tag(script.url)
+                }
+            }
+            .overlay {
+                if scripts.isEmpty {
+                    ContentUnavailableView("No Scripts", systemImage: "chevron.left.forwardslash.chevron.right",
+                                           description: Text("Make one with New Script."))
+                }
+            }
+            .frame(width: 250)
+            Divider()
+            Group {
+                if let script = selected {
+                    ScriptEditor(script: script, onError: { error = $0 }).id(script.url)
+                } else {
+                    ContentUnavailableView("No Script Selected", systemImage: "chevron.left.forwardslash.chevron.right",
+                                           description: Text("Scripts appear under Scripts in Finder's menu, or wherever you place them in Finder Menu."))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.bar)
+            }
+        }
+        .toolbar {
+            PaneTitle("Scripts")
+            ToolbarItemGroup {
+                Menu {
+                    Button("Shell Script") { create("sh") }
+                    Button("Python Script") { create("py") }
+                    Button("AppleScript") { create("applescript") }
+                } label: {
+                    Label("New Script", systemImage: "plus")
+                }
+                .help("New Script")
+                .accessibilityIdentifier("new-script")
+                Button { NSWorkspace.shared.open(ScriptCatalog.folder) } label: {
+                    Label("Open Scripts Folder", systemImage: "folder")
+                }
+                .help("Open the Scripts folder in Finder")
+                Button { trashSelected() } label: {
+                    Label("Move to Trash", systemImage: "trash")
+                }
+                .disabled(selected == nil)
+                .help("Move the script to the Trash")
+                .accessibilityIdentifier("trash-script")
+            }
+        }
+        .onAppear(perform: reload)
+        .onChange(of: app.publisher.revision) { reload() }
+    }
+
+    static func summary(_ script: Script) -> String {
+        let kind = script.kind.title.replacingOccurrences(of: " script", with: "")
+        let types = script.manifest.extensions.map { $0.joined(separator: ", ") }
+        return [kind, types ?? ScriptEditor.requirementTitle(script.manifest.requires).lowercased()].joined(separator: " · ")
+    }
+
+    private var selected: Script? { scripts.first { $0.url == selection } }
+
+    private func reload() {
+        scripts = ScriptCatalog.load()
+        if selected == nil { selection = scripts.first?.url }
+    }
+
+    private func create(_ ext: String) {
+        let folder = ScriptCatalog.folder
+        let contents: String = switch ext {
+        case "py": "#!/usr/bin/env python3\n# Selected paths arrive in sys.argv[1:].\nimport sys\n\nfor path in sys.argv[1:]:\n    print(path)\n"
+        case "applescript": "on run argv\n\t-- argv is the list of selected paths\n\trepeat with p in argv\n\t\tlog p\n\tend repeat\nend run\n"
+        default: "#!/bin/bash\n# Selected paths arrive as arguments. Also set: FT_SELECTION, FT_TARGET_DIR, FT_MENU_KIND.\nset -euo pipefail\n\nfor path in \"$@\"; do\n    echo \"$path\"\ndone\n"
+        }
+        let url = folder.appending(path: UniqueName.make("New Script.\(ext)", in: folder))
+        do {
+            try Data(contents.utf8).write(to: url)
+            if ext != "applescript" {
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path(percentEncoded: false))
+            }
+            reload()
+            selection = url
+            error = nil
+        } catch {
+            self.error = "Couldn't create the script: \(error.localizedDescription)"
+        }
+    }
+
+    private func trashSelected() {
+        guard let script = selected else { return }
+        do {
+            try FileManager.default.trashItem(at: script.url, resultingItemURL: nil)
+            let manifest = ScriptEditor.manifestURL(for: script)
+            if FileManager.default.fileExists(atPath: manifest.path(percentEncoded: false)) {
+                try FileManager.default.trashItem(at: manifest, resultingItemURL: nil)
+            }
+            selection = nil
+            reload()
+        } catch {
+            self.error = "Couldn't move \(script.url.lastPathComponent) to the Trash: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// One script's options, saved to `<script file>.json` as they change.
+private struct ScriptEditor: View {
+    static let defaultSymbol = "chevron.left.forwardslash.chevron.right"
+
+    let script: Script
+    let onError: (String?) -> Void
+    @State private var manifest: ScriptManifest
+    @State private var extensions: String
+    @State private var choosingSymbol = false
+
+    init(script: Script, onError: @escaping (String?) -> Void) {
+        self.script = script
+        self.onError = onError
+        _manifest = State(initialValue: script.manifest)
+        _extensions = State(initialValue: (script.manifest.extensions ?? []).joined(separator: ", "))
+    }
+
+    static func manifestURL(for script: Script) -> URL {
+        script.url.deletingLastPathComponent().appending(path: script.url.lastPathComponent + ".json")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .readableWidth(620)
+            Form {
+                Section {
+                    Picker("Selection", selection: Binding(get: { manifest.requires == Requirement.none ? nil : manifest.requires },
+                                                           set: { manifest.requires = $0 })) {
+                        ForEach(Self.requirements, id: \.self) { requirement in
+                            Text(Self.requirementTitle(requirement)).tag(requirement)
+                        }
+                    }
+                    TextField("File types", text: $extensions, prompt: Text("Any, or e.g. jpg, png"))
+                        .onSubmit(saveExtensions)
+                        .onChange(of: extensions) { saveExtensions() }
+                        .accessibilityIdentifier("script-extensions")
+                    LabeledContent("Menus") {
+                        HStack(spacing: 6) {
+                            ForEach(MenuKind.allCases, id: \.self) { kind in
+                                Chip(title: kind.title, isOn: menuBinding(kind))
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Shows in Finder's menu when")
+                } footer: {
+                    if manifest.requires == nil || manifest.requires == Requirement.none {
+                        Text("With nothing selected, it runs on the folder you right-clicked in.").foregroundStyle(.secondary)
+                    }
+                }
+                Section("When it runs") {
+                    Picker("Output window", selection: Binding(get: { manifest.showOutput ?? false },
+                                                               set: { manifest.showOutput = $0 ? true : nil })) {
+                        Text("Only if it fails").tag(false)
+                        Text("Always").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section {
+                    DisclosureGroup("Script environment") {
+                        Text("""
+                        The selected paths are the arguments. Also set:
+                        FT_SELECTION   selected paths, one per line
+                        FT_TARGET_DIR  the folder you right-clicked in
+                        FT_MENU_KIND   items, container, sidebar or toolbar
+                        """)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .readableWidth(640)
+        }
+        .onChange(of: manifest) { save() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button { choosingSymbol = true } label: {
+                SymbolTile(symbol: manifest.symbol ?? Self.defaultSymbol, color: script.kind.tint, size: 44)
+            }
+            .buttonStyle(.plain)
+            .help("Choose the icon shown in Finder's menu")
+            .accessibilityLabel("Choose icon")
+            .popover(isPresented: $choosingSymbol, arrowEdge: .bottom) {
+                SymbolPicker(symbol: $manifest.symbol)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                TextField("Menu title", text: optional(\.title),
+                          prompt: Text(script.url.deletingPathExtension().lastPathComponent))
+                    .textFieldStyle(.plain)
+                    .font(.title2.weight(.semibold))
+                    .accessibilityIdentifier("script-title")
+                Text("\(script.url.lastPathComponent) · \(script.kind.title)")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Edit in \(Editing.editorName)") { edit() }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
+        }
+    }
+
+    static let requirements: [Requirement?] = [nil, .selection, .filesOnly, .archives, .exactlyTwoFiles, .exactlyTwoFolders]
+
+    static func requirementTitle(_ requirement: Requirement?) -> String {
+        switch requirement {
+        case nil, .none?: "Anything"
+        case .selection?: "Something selected"
+        case .filesOnly?: "Files only"
+        case .archives?: "Archives"
+        case .exactlyTwoFiles?: "Two files"
+        case .exactlyTwoFolders?: "Two folders"
+        }
+    }
+
+    /// An empty field means "not set", so the default applies.
+    private func optional(_ key: WritableKeyPath<ScriptManifest, String?>) -> Binding<String> {
+        Binding(get: { manifest[keyPath: key] ?? "" },
+                set: { manifest[keyPath: key] = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 })
+    }
+
+    /// No menus chosen at all means every menu.
+    private func menuBinding(_ kind: MenuKind) -> Binding<Bool> {
+        Binding(get: { manifest.menus?.contains(kind) ?? true },
+                set: { on in
+                    var menus = Set(manifest.menus ?? MenuKind.allCases)
+                    if on { menus.insert(kind) } else { menus.remove(kind) }
+                    manifest.menus = menus.count == MenuKind.allCases.count || menus.isEmpty
+                        ? nil : MenuKind.allCases.filter(menus.contains)
+                })
+    }
+
+    private func saveExtensions() {
+        let list = extensions.split(whereSeparator: { $0 == "," || $0 == " " })
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased() }
+            .filter { !$0.isEmpty }
+        let value = list.isEmpty ? nil : list
+        if manifest.extensions != value { manifest.extensions = value }
+    }
+
+    private func save() {
+        let url = Self.manifestURL(for: script)
+        do {
+            if manifest == ScriptManifest() {
+                if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                    try FileManager.default.removeItem(at: url)
+                }
+            } else {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try encoder.encode(manifest).write(to: url, options: .atomic)
+            }
+            onError(nil)
+        } catch {
+            onError("Couldn't save \(url.lastPathComponent): \(error.localizedDescription)")
+        }
+    }
+
+    private func edit() {
+        if script.kind == .appleScript || script.kind == .workflow {
+            NSWorkspace.shared.open(script.url)  // Script Editor or Automator
+        } else {
+            Editing.open(script.url)
+        }
+    }
+}
+
+/// A grid of common symbols, plus a field for any other SF Symbol name.
+private struct SymbolPicker: View {
+    @Binding var symbol: String?
+    @State private var custom = ""
+
+    static let symbols = [
+        "chevron.left.forwardslash.chevron.right", "terminal", "applescript", "gearshape", "wand.and.stars", "hammer",
+        "doc.text", "doc.on.doc", "photo", "film", "music.note", "archivebox", "folder", "tray.and.arrow.down",
+        "arrow.triangle.2.circlepath", "arrow.up.arrow.down", "text.magnifyingglass", "number", "tag", "link",
+        "globe", "icloud", "bolt", "paperplane", "trash", "scissors", "paintbrush", "crop", "textformat",
+        "list.bullet", "checkmark.seal", "lock", "key", "printer", "square.and.arrow.up", "sparkles",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 9), spacing: 6) {
+                ForEach(Self.symbols, id: \.self) { name in
+                    Button { symbol = name } label: {
+                        Image(systemName: name)
+                            .frame(width: 30, height: 30)
+                            .background(symbol == name ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .help(name)
+                }
+            }
+            HStack {
+                TextField("Other symbol name", text: $custom)
+                    .onSubmit { if !custom.isEmpty { symbol = custom } }
+                Button("Default") { symbol = nil }
+            }
+        }
+        .padding(12)
+        .frame(width: 330)
+    }
+}

@@ -1,0 +1,337 @@
+import AppKit
+import FinderToolsCore
+import ServiceManagement
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: Templates
+
+/// The New File templates, as a grid of file icons: each file is one item in Finder's
+/// New File menu, named after the file.
+struct TemplatesPane: View {
+    let app: AppModel
+    @State private var names: [String] = []
+    @State private var selection: String?
+    @State private var renaming: String?
+    @State private var newName = ""
+    @State private var importing = false
+    @State private var dropTargeted = false
+    @State private var error: String?
+
+    private var folder: URL { MenuConfigStore.templatesURL }
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 116, maximum: 140), spacing: 14)], spacing: 14) {
+                ForEach(names, id: \.self) { name in
+                    tile(name)
+                }
+                addTile
+            }
+            .padding(20)
+            Text(error ?? "Choosing a template under New File in Finder puts a copy of it in that folder. The file's name is the menu title.")
+                .font(.callout)
+                .foregroundStyle(error == nil ? Color.secondary : .red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { selection = nil; commitRename() }
+        .dropDestination(for: URL.self) { urls, _ in
+            add(urls)
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case let .success(urls) = result { add(urls) }
+        }
+        .toolbar {
+            PaneTitle("Templates")
+            ToolbarItemGroup {
+                Button { importing = true } label: { Label("Add Files…", systemImage: "plus") }
+                    .help("Add files as templates")
+                Button { app.openTemplatesFolder() } label: { Label("Open Templates Folder", systemImage: "folder") }
+                    .help("Open the Templates folder in Finder")
+            }
+        }
+        .onAppear(perform: reload)
+        .onChange(of: app.publisher.revision) { reload() }
+    }
+
+    private func tile(_ name: String) -> some View {
+        let url = folder.appending(path: name)
+        let selected = selection == name
+        return VStack(spacing: 6) {
+            FileIcon(url: url, size: 56)
+            if renaming == name {
+                TextField("Name", text: $newName)
+                    .multilineTextAlignment(.center)
+                    .onSubmit(commitRename)
+                    .onExitCommand { renaming = nil }
+            } else {
+                Text((name as NSString).deletingPathExtension)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 4)
+                    .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(selected ? .white : .primary)
+            }
+            Text(url.pathExtension.isEmpty ? "no extension" : ".\(url.pathExtension)")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { Editing.open(url) }
+        .onTapGesture {
+            commitRename()
+            selection = name
+        }
+        .contextMenu {
+            Button("Edit") { Editing.open(url) }
+            Button("Rename") { startRename(name) }
+            Button("Duplicate") { duplicate(name) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            Divider()
+            Button("Move to Trash") { trash(name) }
+        }
+    }
+
+    private var addTile: some View {
+        Button { importing = true } label: {
+            VStack(spacing: 4) {
+                Image(systemName: "plus").font(.title2)
+                Text("Drop files here\nor click to add").font(.caption).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 104)
+            .background(RoundedRectangle(cornerRadius: 10).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.5)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add template")
+    }
+
+    private func reload() {
+        names = Templates.list(in: folder)
+        if let selection, !names.contains(selection) { self.selection = nil }
+    }
+
+    private func add(_ urls: [URL]) {
+        do {
+            for source in urls {
+                let name = UniqueName.make(source.lastPathComponent, in: folder)
+                try FileManager.default.copyItem(at: source, to: folder.appending(path: name))
+                selection = name
+            }
+            error = nil
+            reload()
+        } catch {
+            self.error = "Couldn't add the template: \(error.localizedDescription)"
+        }
+    }
+
+    private func startRename(_ name: String) {
+        selection = name
+        newName = (name as NSString).deletingPathExtension
+        renaming = name
+    }
+
+    /// Renames the file; the extension stays unless a new one is typed.
+    private func commitRename() {
+        guard let old = renaming else { return }
+        renaming = nil
+        let trimmed = newName.trimmingCharacters(in: .whitespaces)
+        let ext = (old as NSString).pathExtension
+        guard !trimmed.isEmpty, !trimmed.contains("/") else { return }
+        let target = (trimmed as NSString).pathExtension.isEmpty && !ext.isEmpty ? "\(trimmed).\(ext)" : trimmed
+        guard target != old else { return }
+        do {
+            guard !FileManager.default.fileExists(atPath: folder.appending(path: target).path(percentEncoded: false)) else {
+                error = "There's already a template called \(target)."
+                return
+            }
+            try FileManager.default.moveItem(at: folder.appending(path: old), to: folder.appending(path: target))
+            selection = target
+            error = nil
+            reload()
+        } catch {
+            self.error = "Couldn't rename \(old): \(error.localizedDescription)"
+        }
+    }
+
+    private func duplicate(_ name: String) {
+        add([folder.appending(path: name)])
+    }
+
+    private func trash(_ name: String) {
+        do {
+            try FileManager.default.trashItem(at: folder.appending(path: name), resultingItemURL: nil)
+            error = nil
+            reload()
+        } catch {
+            self.error = "Couldn't move \(name) to the Trash: \(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: Shortcuts
+
+struct ShortcutsPane: View {
+    let app: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(HotKeyCommand.allCases, id: \.self) { command in
+                    LabeledContent {
+                        ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
+                                                        set: { app.hotKeys.combos[command] = $0 }))
+                            .frame(width: 170)
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(command.title)
+                                if app.hotKeys.unavailable.contains(command) {
+                                    Text("Another app already uses this shortcut. Pick a different one.")
+                                        .font(.caption).foregroundStyle(.orange)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: command.builtIn.symbol).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("Work in any app, on Finder's selection")
+            } footer: {
+                Text("The first use asks for permission to control Finder.").foregroundStyle(.secondary)
+            }
+            Section("Services") {
+                LabeledContent("Finder Tools' five Services can have shortcuts too") {
+                    Button("Open Keyboard Settings…") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .readableWidth()
+        .toolbar { PaneTitle("Shortcuts") }
+    }
+}
+
+extension HotKeyCommand {
+    var builtIn: BuiltIn {
+        switch self {
+        case .copyPath: .copyPath
+        case .batchRename: .rename
+        case .checksums: .checksums
+        case .showSizes: .showSizes
+        case .compressZIP: .compress
+        case .openInTerminal: .openInTerminal
+        }
+    }
+}
+
+// MARK: General
+
+struct GeneralSettings: View {
+    let app: AppModel
+    @AppStorage(ConfigPublisher.terminalPathKey) private var terminalPath = ""
+    @AppStorage(AppModel.verifyCopiesKey) private var verifyCopies = false
+    @AppStorage(ConfigPublisher.compareToolKey) private var compareTool = ""
+    @AppStorage(Editing.editorKey) private var editorPath = ""
+    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginNote: String?
+    @State private var copied = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: $opensAtLogin) {
+                    Text("Open at login")
+                    Text(loginNote ?? "Keeps shortcuts, Services and the menu bar item ready. Otherwise Finder Tools starts the first time you use its Finder menu.")
+                }
+                .onChange(of: opensAtLogin) { setOpensAtLogin(opensAtLogin) }
+            }
+            Section("Apps") {
+                Picker("Open in Terminal uses", selection: $terminalPath) {
+                    ForEach(ConfigPublisher.installedApps(ConfigPublisher.knownTerminals), id: \.path) { terminal in
+                        Text(terminal.name).tag(terminal.path)
+                    }
+                }
+                .onChange(of: terminalPath) { app.publisher.publish() }
+                if CompareTool.installed.isEmpty {
+                    LabeledContent("Compare files with") {
+                        Text("Install FileMerge (Xcode), Kaleidoscope, BBEdit, VS Code or Beyond Compare").foregroundStyle(.secondary)
+                    }
+                } else {
+                    Picker("Compare files with", selection: $compareTool) {
+                        ForEach(CompareTool.installed, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .onChange(of: compareTool) { app.publisher.publish() }
+                }
+                Picker(selection: $editorPath) {
+                    Text("TextEdit").tag("")
+                    ForEach(ConfigPublisher.installedApps(ConfigPublisher.knownEditors).filter { $0.name != "TextEdit" }, id: \.path) {
+                        Text($0.name).tag($0.path)
+                    }
+                } label: {
+                    Text("Edit scripts and templates with")
+                    Text("Text files always open here, never in their default app, which for a shell script could run it.")
+                }
+                LabeledContent("Open With menu") {
+                    Text(ConfigPublisher.installedApps(ConfigPublisher.knownEditors).map(\.name).joined(separator: ", "))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section("Copying") {
+                Toggle(isOn: $verifyCopies) {
+                    Text("Verify copies")
+                    Text("Compare SHA-256 checksums after Copy To and Move To. Slower for big files.")
+                }
+            }
+            Section("Optional tools") {
+                LabeledContent {
+                    if let path = Archiver.sevenZipPath() {
+                        Text(path).foregroundStyle(.secondary)
+                    } else {
+                        HStack {
+                            Text("Not installed").foregroundStyle(.secondary)
+                            Button(copied ? "Copied" : "Copy Install Command") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString("brew install sevenzip", forType: .string)
+                                copied = true
+                            }
+                        }
+                    }
+                } label: {
+                    Text("7-Zip")
+                    Text("Adds 7z and password-protected archives to Compress.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .readableWidth()
+        .toolbar { PaneTitle("General") }
+        .onAppear {
+            if terminalPath.isEmpty { terminalPath = app.publisher.terminal.path }
+            if compareTool.isEmpty { compareTool = app.publisher.compareTool?.rawValue ?? "" }
+            opensAtLogin = SMAppService.mainApp.status == .enabled
+        }
+    }
+
+    private func setOpensAtLogin(_ on: Bool) {
+        let service = SMAppService.mainApp
+        guard on != (service.status == .enabled) else { return }
+        do {
+            if on { try service.register() } else { try service.unregister() }
+            loginNote = service.status == .requiresApproval
+                ? "Allow Finder Tools in System Settings ▸ General ▸ Login Items to finish." : nil
+        } catch {
+            loginNote = "Couldn't change the login item: \(error.localizedDescription)"
+            opensAtLogin = service.status == .enabled
+        }
+    }
+}

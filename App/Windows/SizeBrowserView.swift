@@ -60,28 +60,26 @@ struct SizeBrowserView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Button { if model.path.count > 1 { model.path.removeLast() } } label: { Image(systemName: "chevron.left") }
-                    .disabled(model.path.count <= 1)
-                    .help("Back").accessibilityLabel("Back")
+            HStack(spacing: 2) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         ForEach(Array(model.path.enumerated()), id: \.element.id) { index, node in
-                            if index > 0 { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
+                            if index > 0 { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
                             Button(node.name) { model.path = Array(model.path.prefix(index + 1)) }
                                 .buttonStyle(.borderless)
+                                .fontWeight(index == model.path.count - 1 ? .semibold : .regular)
+                                .foregroundStyle(index == model.path.count - 1 ? .primary : .secondary)
                         }
                     }
                 }
                 Spacer()
                 if let current = model.current {
-                    Text("\(ByteCountFormatter.string(fromByteCount: current.size, countStyle: .file)), \(current.itemCount.formatted()) items")
+                    Text("\(ByteCountFormatter.string(fromByteCount: current.size, countStyle: .file)) · \(current.itemCount.formatted()) items")
                         .foregroundStyle(.secondary)
                 }
-                Button { Task { await model.scan() } } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(model.scanning).help("Scan Again").accessibilityLabel("Scan again")
             }
-            .padding(10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
             Divider()
 
             if model.scanning {
@@ -93,7 +91,7 @@ struct SizeBrowserView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = model.error {
-                Label(error, systemImage: "exclamationmark.triangle").frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView(error, systemImage: "exclamationmark.triangle")
             } else if let current = model.current {
                 let _ = model.revision
                 List(current.children, selection: $selection) { node in
@@ -102,12 +100,36 @@ struct SizeBrowserView: View {
                         .onTapGesture(count: 2) { model.open(node) }
                         .contextMenu { menu(for: node) }
                 }
+                .alternatingRowBackgrounds(.disabled)
                 .accessibilityIdentifier("size-list")
             }
+            WindowFooter(command: .showSizes) {
+                Text("Double-click a folder to look inside. Right-click for more.")
+            } buttons: {
+                Button("Show in Finder") { selected.map { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) } }
+                    .disabled(selected == nil)
+                Button("Move to Trash") { selected.map(onTrash) }
+                    .disabled(selected == nil)
+            }
         }
-        .frame(minWidth: 560, minHeight: 420)
+        .frame(minWidth: 600, minHeight: 440)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button { if model.path.count > 1 { model.path.removeLast() } } label: { Label("Back", systemImage: "chevron.left") }
+                    .disabled(model.path.count <= 1)
+                    .help("Back")
+            }
+            ToolbarItem {
+                Button { Task { await model.scan() } } label: { Label("Scan Again", systemImage: "arrow.clockwise") }
+                    .disabled(model.scanning)
+                    .help("Scan Again")
+                    .accessibilityLabel("Scan again")
+            }
+        }
         .task { if model.tree == nil { await model.scan() } }
     }
+
+    private var selected: SizeNode? { model.current?.children.first { $0.id == selection } }
 
     @ViewBuilder private func menu(for node: SizeNode) -> some View {
         if node.isDirectory, !node.children.isEmpty { Button("Open") { model.open(node) } }
@@ -127,22 +149,25 @@ private struct SizeRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: node.isDirectory ? "folder.fill" : "doc").foregroundStyle(node.isDirectory ? .blue : .secondary)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(node.name).lineLimit(1).truncationMode(.middle)
-                GeometryReader { geometry in
-                    Capsule().fill(.tint.opacity(0.7))
-                        .frame(width: max(2, geometry.size.width * CGFloat(node.size) / CGFloat(total)))
+            FileIcon(url: node.url, size: 18)
+            Text(node.name).lineLimit(1).truncationMode(.middle)
+                .frame(width: 190, alignment: .leading)
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary)
+                    Capsule().fill(.tint)
+                        .frame(width: max(3, geometry.size.width * CGFloat(node.size) / CGFloat(total)))
                 }
-                .frame(height: 4)
             }
+            .frame(height: 6)
             Text(ByteCountFormatter.string(fromByteCount: node.size, countStyle: .file))
                 .monospacedDigit()
-                .frame(width: 80, alignment: .trailing)
-            Text(percent).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+                .frame(width: 76, alignment: .trailing)
+            Text(percent).monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                .opacity(node.isDirectory && !node.children.isEmpty ? 1 : 0)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
     }
 

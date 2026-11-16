@@ -1,45 +1,86 @@
 import SwiftUI
 
-/// System Setup: every check, with a button for the ones that have a fix.
+/// System Setup: a summary, then every check, with a button for the ones that have a fix.
 struct SetupView: View {
     let app: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            List(app.health.checks) { check in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    StatusIcon(status: check.status)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(check.title).font(.headline)
-                        Text(check.detail)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+        Form {
+            Section {
+                summary
+            }
+            Section {
+                ForEach(sortedChecks) { check in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        StatusIcon(status: check.status)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(check.title)
+                            Text(check.detail)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        if let fix = check.fix {
+                            Button(fix.title) { app.health.perform(fix) }
+                        }
                     }
-                    Spacer(minLength: 8)
-                    if let fix = check.fix {
-                        Button(fix.title) { app.health.perform(fix) }
-                    }
+                    .padding(.vertical, 3)
+                    .accessibilityElement(children: .combine)
                 }
-                .padding(.vertical, 4)
-                .accessibilityElement(children: .combine)
             }
-            .overlay {
-                if app.health.checks.isEmpty { ProgressView("Checking…") }
-            }
-            Divider()
-            HStack {
-                if let date = app.health.lastRefresh {
-                    Text("Checked \(date.formatted(date: .omitted, time: .standard))")
-                        .foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .readableWidth(680)
+        .overlay { if app.health.checks.isEmpty { ProgressView("Checking…") } }
+        .toolbar {
+            PaneTitle("Setup")
+            ToolbarItem {
+                Button { Task { await app.health.refresh() } } label: {
+                    Label("Check Again", systemImage: "arrow.clockwise")
                 }
-                Spacer()
-                Button("Check Again") { Task { await app.health.refresh() } }
-                    .keyboardShortcut("r")
+                .labelStyle(.titleAndIcon)
+                .keyboardShortcut("r")
             }
-            .padding(12)
         }
         .frame(minWidth: 520, minHeight: 380)
+    }
+
+    /// Problems first, so the one thing to fix is at the top.
+    private var sortedChecks: [HealthMonitor.Check] {
+        app.health.checks.enumerated().sorted { a, b in
+            let (ra, rb) = (rank(a.element.status), rank(b.element.status))
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    private func rank(_ status: HealthMonitor.Status) -> Int {
+        switch status {
+        case .failure: 0
+        case .warning: 1
+        case .ok: 2
+        case .info: 3
+        }
+    }
+
+    private var summary: some View {
+        let problems = app.health.checks.filter { $0.status == .failure || $0.status == .warning }
+        let checked = app.health.lastRefresh.map { "Checked at \($0.formatted(date: .omitted, time: .shortened))." } ?? ""
+        return HStack(spacing: 14) {
+            Image(systemName: problems.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .font(.system(size: 34))
+                .foregroundStyle(problems.isEmpty ? .green : .orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(problems.isEmpty ? "Finder Tools is set up"
+                     : problems.count == 1 ? "One thing needs your attention" : "\(problems.count) things need your attention")
+                    .font(.title3.weight(.semibold))
+                Text(problems.isEmpty ? "Everything is working. \(checked)" : "Everything else is working. \(checked)")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 
