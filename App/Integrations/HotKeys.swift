@@ -186,15 +186,19 @@ final class HotKeyCenter {
 /// Click, then press the shortcut. Escape cancels; Delete clears.
 struct ShortcutRecorder: NSViewRepresentable {
     @Binding var combo: KeyCombo?
+    /// What the shortcut does, for VoiceOver ("Shortcut for Copy Path").
+    var name = "Shortcut"
 
     func makeNSView(context: Context) -> RecorderView {
         let view = RecorderView()
+        view.setAccessibilityLabel(name)
         view.onChange = { combo = $0 }
         view.combo = combo
         return view
     }
 
     func updateNSView(_ view: RecorderView, context: Context) {
+        view.setAccessibilityLabel(name)
         view.combo = combo
         view.onChange = { combo = $0 }
     }
@@ -210,7 +214,6 @@ struct ShortcutRecorder: NSViewRepresentable {
             target = self
             action = #selector(startRecording)
             updateTitle()
-            setAccessibilityLabel("Shortcut")
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

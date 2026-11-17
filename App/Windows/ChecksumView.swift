@@ -185,16 +185,8 @@ struct ChecksumView: View {
                     if model.shown.contains(algorithm) { model.shown.remove(algorithm) } else { model.shown.insert(algorithm) }
                 }
             }),
-            .menu("Copy", enabled: model.rows.contains { !$0.digests.isEmpty },
-                  ChecksumAlgorithm.allCases.filter(model.shown.contains).map { algorithm in
-                      .button("Copy \(algorithm.title)") {
-                          let lines = model.rows.compactMap { row in
-                              row.digests[algorithm].map { model.rows.count == 1 ? $0 : "\($0)  \(row.url.lastPathComponent)" }
-                          }
-                          NSPasteboard.general.clearContents()
-                          NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
-                      }
-                  }),
+            .divider("copy"),
+        ] + copyItems + [
             .divider("stop"),
             .button("Stop", key: ".", enabled: model.isHashing) { model.cancel() },
         ])
@@ -215,6 +207,29 @@ struct ChecksumView: View {
         }
         .onAppear { model.start() }
         .onDisappear { model.cancel() }
+    }
+
+    /// Copy <algorithm> for each shown checksum: with one file, the digest; with several, a
+    /// submenu of All Files (one "digest  name" line each) and each file on its own.
+    private var copyItems: [WindowMenu.Item] {
+        ChecksumAlgorithm.allCases.filter(model.shown.contains).map { algorithm in
+            let ready = model.rows.filter { $0.digests[algorithm] != nil }
+            func copy(_ text: String) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+            if model.rows.count == 1 {
+                return .button("Copy \(algorithm.title)", enabled: !ready.isEmpty) { ready.first?.digests[algorithm].map(copy) }
+            }
+            return .menu("Copy \(algorithm.title)", enabled: !ready.isEmpty, [
+                .button("All Files") {
+                    copy(ready.compactMap { row in row.digests[algorithm].map { "\($0)  \(row.url.lastPathComponent)" } }.joined(separator: "\n"))
+                },
+                .divider("files-\(algorithm.title)"),
+            ] + ready.map { row in
+                .button(row.url.lastPathComponent) { row.digests[algorithm].map(copy) }
+            })
+        }
     }
 
     private var matchColor: Color {

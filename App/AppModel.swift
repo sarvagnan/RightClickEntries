@@ -97,6 +97,10 @@ final class AppModel {
     var scriptSelection: URL? = UserDefaults.standard.url(forKey: "scriptSelection") {
         didSet { UserDefaults.standard.set(scriptSelection, forKey: "scriptSelection") }
     }
+    /// A template rename that was being typed when the Templates section closed and couldn't
+    /// be applied: the template, and the name typed so far. Templates resumes it.
+    var templateRenameDraft: (template: String, name: String)?
+
     var templateSelection: String? = UserDefaults.standard.string(forKey: "templateSelection") {
         didSet { UserDefaults.standard.set(templateSelection, forKey: "templateSelection") }
     }

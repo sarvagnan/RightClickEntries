@@ -23,6 +23,8 @@ struct TemplatesPane: View {
     @State private var importing = false
     @State private var dropTargeted = false
     @State private var error: String?
+    /// Why the name being typed can't be used, shown under the field.
+    @State private var renameProblem: String?
 
     private var folder: URL { MenuConfigStore.templatesURL }
 
@@ -51,7 +53,7 @@ struct TemplatesPane: View {
                 .padding(.horizontal, 20)
         }
         .contentShape(Rectangle())
-        .onTapGesture { selection = nil; commitRename() }
+        .onTapGesture { if commitRename() { selection = nil } }
         // Keyboard: arrows move the selection, Return renames, Delete moves to the Trash, and
         // File ▸ Open in <editor> (⌘O) edits.
         .focusable()
@@ -92,7 +94,21 @@ struct TemplatesPane: View {
                     .help("Open the Templates folder in Finder")
             }
         }
-        .onAppear(perform: reload)
+        .onAppear {
+            reload()
+            // Resume a rename that was still being typed when the section closed.
+            if let draft = app.templateRenameDraft, names.contains(draft.template) {
+                startRename(draft.template)
+                newName = draft.name
+                commitRename(keepingDraft: true)
+            }
+            app.templateRenameDraft = nil
+        }
+        // Leaving the section finishes a rename like clicking elsewhere does; a name that
+        // can't be used is kept and comes back with the section.
+        .onDisappear {
+            if let old = renaming, !commitRename() { app.templateRenameDraft = (old, newName) }
+        }
         .onChange(of: app.publisher.revision) { reload() }
     }
 
@@ -135,9 +151,16 @@ struct TemplatesPane: View {
             if renaming == name {
                 TextField("Name", text: $newName, prompt: .hint("Name"))
                     .multilineTextAlignment(.center)
-                    .accessibilityLabel("Template name")
-                    .onSubmit(commitRename)
-                    .onExitCommand { renaming = nil }
+                    .accessibilityLabel("Name of the \((name as NSString).deletingPathExtension) template")
+                    .onSubmit { commitRename() }
+                    .onExitCommand { cancelRename() }
+                    .onChange(of: newName) { renameProblem = nil }
+                if let renameProblem {
+                    Text(renameProblem)
+                        .font(.caption).foregroundStyle(Color.dangerText)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text((name as NSString).deletingPathExtension)
                     .lineLimit(2)
@@ -157,14 +180,15 @@ struct TemplatesPane: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { Editing.open(url) }
         .onTapGesture {
-            commitRename()
+            guard renaming != name, commitRename() else { return }
             selection = name
             gridFocused = true
         }
         // Drag a template out to put a copy of it in Finder or another app.
         .draggable(url)
         // One element for VoiceOver: the template's name, whether it's selected, and its actions.
-        .accessibilityElement(children: .ignore)
+        // While it's being renamed, its name field is reachable instead.
+        .accessibilityElement(children: renaming == name ? .contain : .ignore)
         .accessibilityLabel("\((name as NSString).deletingPathExtension), \(url.pathExtension.isEmpty ? "no extension" : url.pathExtension) template")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { selection = name }
@@ -221,8 +245,13 @@ struct TemplatesPane: View {
     }
 
     /// Edit ▸ Undo for a change to the Templates folder.
-    private func recordUndo(_ title: String, _ steps: [UndoStep]) {
-        FileUndo.register(JournalEntry(title: title, steps: steps), with: undoManager) { reload() }
+    /// After Undo or Redo, the first of `select` that exists is selected, so the restored
+    /// template is the one in view.
+    private func recordUndo(_ title: String, _ steps: [UndoStep], select: [String] = []) {
+        FileUndo.register(JournalEntry(title: title, steps: steps), with: undoManager) {
+            reload()
+            if let name = select.first(where: names.contains) { selection = name }
+        }
     }
 
     private func show(_ error: Error, doing action: String) {
@@ -233,34 +262,51 @@ struct TemplatesPane: View {
     private func startRename(_ name: String) {
         selection = name
         newName = (name as NSString).deletingPathExtension
+        renameProblem = nil
         renaming = name
     }
 
-    /// Renames the file; the extension stays unless a new one is typed.
-    private func commitRename() {
-        guard let old = renaming else { return }
+    private func cancelRename() {
         renaming = nil
+        renameProblem = nil
+    }
+
+    /// Renames the file; the extension stays unless a new one is typed. A name that can't be
+    /// used keeps the field open with the reason under it, and returns false.
+    @discardableResult
+    private func commitRename(keepingDraft: Bool = false) -> Bool {
+        guard let old = renaming else { return true }
         let trimmed = newName.trimmingCharacters(in: .whitespaces)
         let ext = (old as NSString).pathExtension
         guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains(":") else {
-            error = "A template’s name can’t be empty or contain “/” or “:”. It’s still called \((old as NSString).deletingPathExtension)."
-            return
+            renameProblem = trimmed.isEmpty ? "Type a name, or press Escape to keep “\((old as NSString).deletingPathExtension)”."
+                                            : "Names can’t contain “/” or “:”. Remove it, or press Escape."
+            return false
         }
         let target = (trimmed as NSString).pathExtension.isEmpty && !ext.isEmpty ? "\(trimmed).\(ext)" : trimmed
-        guard target != old else { return }
+        guard target != old else {
+            cancelRename()
+            return true
+        }
+        guard !FileManager.default.fileExists(atPath: folder.appending(path: target).path(percentEncoded: false)) else {
+            renameProblem = "There’s already a template called \(target). Type a different name, or press Escape."
+            return false
+        }
+        if keepingDraft { return false }
         do {
-            guard !FileManager.default.fileExists(atPath: folder.appending(path: target).path(percentEncoded: false)) else {
-                error = "There’s already a template called \(target)."
-                return
-            }
             try FileManager.default.moveItem(at: folder.appending(path: old), to: folder.appending(path: target))
             recordUndo("Rename Template", [.renamed(from: folder.appending(path: old).path(percentEncoded: false),
-                                                     to: folder.appending(path: target).path(percentEncoded: false))])
+                                                     to: folder.appending(path: target).path(percentEncoded: false))],
+                       select: [old, target])
+            cancelRename()
             selection = target
             error = nil
             reload()
+            return true
         } catch {
+            cancelRename()
             show(error, doing: "rename \(old)")
+            return true
         }
     }
 
@@ -268,7 +314,8 @@ struct TemplatesPane: View {
         do {
             let copy = UniqueName.make(name, in: folder)
             try FileManager.default.copyItem(at: folder.appending(path: name), to: folder.appending(path: copy))
-            recordUndo("Duplicate Template", [.created(path: folder.appending(path: copy).path(percentEncoded: false))])
+            recordUndo("Duplicate Template", [.created(path: folder.appending(path: copy).path(percentEncoded: false))],
+                       select: [copy, name])
             selection = copy
             error = nil
             reload()
@@ -283,7 +330,8 @@ struct TemplatesPane: View {
             try FileManager.default.trashItem(at: folder.appending(path: name), resultingItemURL: &trashed)
             if let trashed = trashed as URL? {
                 recordUndo("Move Template to Trash", [.trashed(original: folder.appending(path: name).path(percentEncoded: false),
-                                                               trashedAt: trashed.path(percentEncoded: false))])
+                                                               trashedAt: trashed.path(percentEncoded: false))],
+                           select: [name])
             }
             error = nil
             reload()
@@ -304,7 +352,8 @@ struct ShortcutsPane: View {
                 ForEach(HotKeyCommand.allCases, id: \.self) { command in
                     LabeledContent {
                         ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
-                                                        set: { app.hotKeys.combos[command] = $0 }))
+                                                        set: { app.hotKeys.combos[command] = $0 }),
+                                         name: "Shortcut for \(command.title)")
                             .frame(width: 170)
                     } label: {
                         Label {

@@ -52,9 +52,20 @@ final class ACLModel {
         selection = nil
     }
 
+    func canMove(by offset: Int) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == selection }) else { return false }
+        return entries.indices.contains(index + offset)
+    }
+
     func move(by offset: Int) {
-        guard let index = entries.firstIndex(where: { $0.id == selection }), entries.indices.contains(index + offset) else { return }
+        guard canMove(by: offset), let index = entries.firstIndex(where: { $0.id == selection }) else { return }
         entries.swapAt(index, index + offset)
+    }
+
+    /// Gives the selected entry one of the permission presets.
+    func setSelectedPermissions(_ permissions: Set<ACLPermission>) {
+        guard let index = entries.firstIndex(where: { $0.id == selection }) else { return }
+        entries[index].permissions = permissions
     }
 
     func computeAccess() {
@@ -93,8 +104,14 @@ struct ACLView: View {
         .windowMenu("Access", [
             .button("Add Entry", key: "n", modifiers: [.command, .shift]) { model.add() },
             .button("Remove Entry", enabled: model.selection != nil) { model.removeSelected() },
-            .button("Move Entry Up", key: .upArrow, modifiers: [.command, .option], enabled: model.selection != nil) { model.move(by: -1) },
-            .button("Move Entry Down", key: .downArrow, modifiers: [.command, .option], enabled: model.selection != nil) { model.move(by: 1) },
+            .button("Move Entry Up", key: .upArrow, modifiers: [.command, .option], enabled: model.canMove(by: -1)) { model.move(by: -1) },
+            .button("Move Entry Down", key: .downArrow, modifiers: [.command, .option], enabled: model.canMove(by: 1)) { model.move(by: 1) },
+            .menu("Permissions Preset", enabled: model.selection != nil, [
+                .button("Read Only") { model.setSelectedPermissions(ACLPermission.readOnly) },
+                .button("Read & Write") { model.setSelectedPermissions(ACLPermission.readWrite) },
+                .button("All") { model.setSelectedPermissions(Set(ACLPermission.allCases)) },
+                .button("None") { model.setSelectedPermissions([]) },
+            ]),
             .divider("view"),
             .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
             .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },
@@ -153,9 +170,9 @@ struct ACLView: View {
                         .disabled(model.selection == nil).help("Remove this entry").accessibilityLabel("Remove entry")
                     Spacer()
                     Button { model.move(by: -1) } label: { Image(systemName: "chevron.up") }
-                        .disabled(model.selection == nil).help("Move this entry up; earlier entries win").accessibilityLabel("Move up")
+                        .disabled(!model.canMove(by: -1)).help("Move this entry up; earlier entries win").accessibilityLabel("Move up")
                     Button { model.move(by: 1) } label: { Image(systemName: "chevron.down") }
-                        .disabled(model.selection == nil).help("Move this entry down").accessibilityLabel("Move down")
+                        .disabled(!model.canMove(by: 1)).help("Move this entry down").accessibilityLabel("Move down")
                 }
                 .buttonStyle(.borderless)
                 .padding(10)

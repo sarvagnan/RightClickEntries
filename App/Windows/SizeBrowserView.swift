@@ -88,6 +88,7 @@ struct SizeBrowserView: View {
                     Text("Scanned \(model.scanned.items.formatted()) items, \(ByteCountFormatter.string(fromByteCount: model.scanned.bytes, countStyle: .file))")
                         .foregroundStyle(Color.secondaryText)
                     Button("Stop") { model.cancel.cancel() }
+                        .keyboardShortcut(".", modifiers: .command)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let problem = model.problem {
@@ -178,6 +179,7 @@ struct SizeBrowserView: View {
             .button("Move to Trash", key: .delete, enabled: selected != nil) { selected.map(onTrash) },
             .divider("scan"),
             .button("Scan Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
+            .button("Stop Scanning", key: ".", enabled: model.scanning) { model.cancel.cancel() },
         ])
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
