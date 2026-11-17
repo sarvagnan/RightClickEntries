@@ -73,8 +73,9 @@ final class GradingTests: XCTestCase, FinderDriving {
         for section in ["menu", "guide"] {
             selectSection(section, in: main)
             sleep(1)
-            // Scroll the pane's content (right of the sidebar) by pointing at it.
-            let content = main.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.6))
+            // Scroll the pane's content (right of the sidebar) by pointing at it: the editor's
+            // rule, or the guide's command list (its detail card is too short to scroll).
+            let content = main.coordinate(withNormalizedOffset: CGVector(dx: section == "guide" ? 0.28 : 0.55, dy: 0.6))
             content.hover()
             content.scroll(byDeltaX: 0, deltaY: -400)
             sleep(1)
