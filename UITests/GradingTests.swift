@@ -158,6 +158,19 @@ final class GradingTests: XCTestCase, FinderDriving {
             if openMenuBarItem(title) {
                 sleep(1)
                 capture(XCUIScreen.main, "menu-\(title)")
+                // The open menu's items as text (the bar's tree above is taken with every menu closed).
+                attach(host.menuBars.firstMatch.menuBarItems[title].debugDescription, named: "\(appearance)-tree-menu-\(title).txt")
+                host.typeKey(.escape, modifierFlags: [])
+            }
+        }
+        // The fifth menu follows the section: Setup above, and here Rule and Script.
+        for (section, title) in [("menu", "Rule"), ("scripts", "Script")] {
+            selectSection(section, in: main)
+            sleep(1)
+            if openMenuBarItem(title) {
+                sleep(1)
+                capture(XCUIScreen.main, "menu-\(title)")
+                attach(host.menuBars.firstMatch.menuBarItems[title].debugDescription, named: "\(appearance)-tree-menu-\(title).txt")
                 host.typeKey(.escape, modifierFlags: [])
             }
         }

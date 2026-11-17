@@ -36,6 +36,7 @@ enum Editing {
 
 /// Lists the scripts in the Scripts folder and edits each one’s options (its `.json` file).
 struct ScriptsPane: View {
+    @State private var choosingSymbol = false
     let app: AppModel
     @Environment(\.undoManager) private var undoManager
     @State private var scripts: [Script] = []
@@ -82,7 +83,7 @@ struct ScriptsPane: View {
             Divider()
             Group {
                 if let script = selected {
-                    ScriptEditor(script: script, onError: { error = $0 }).id(script.url)
+                    ScriptEditor(script: script, onError: { error = $0 }, choosingSymbol: $choosingSymbol).id(script.url)
                 } else {
                     EmptyState("No Script Selected", systemImage: "chevron.left.forwardslash.chevron.right",
                                            description: Text("Scripts appear under Scripts in Finder’s menu, or wherever you place them in Finder Menu."))
@@ -148,6 +149,7 @@ struct ScriptsPane: View {
         case .editSelected: if let selected { Editing.open(selected.url) }
         case .revealSelected: if let selected { NSWorkspace.shared.activateFileViewerSelecting([selected.url]) }
         case .trashSelected: trashSelected()
+        case .chooseIcon: if selected != nil { choosingSymbol = true }
         default: return
         }
         app.paneRequest = nil
@@ -220,11 +222,13 @@ private struct ScriptEditor: View {
     @Environment(\.undoManager) private var undoManager
     @AppStorage("showsScriptEnvironment") private var showsEnvironment = false
     @State private var extensions: String
-    @State private var choosingSymbol = false
+    /// Kept by the pane, so Script ▸ Choose Icon… can open the picker.
+    @Binding var choosingSymbol: Bool
 
-    init(script: Script, onError: @escaping (String?) -> Void) {
+    init(script: Script, onError: @escaping (String?) -> Void, choosingSymbol: Binding<Bool>) {
         self.script = script
         self.onError = onError
+        _choosingSymbol = choosingSymbol
         _manifest = State(initialValue: script.manifest)
         _extensions = State(initialValue: (script.manifest.extensions ?? []).joined(separator: ", "))
     }

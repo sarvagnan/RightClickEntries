@@ -108,16 +108,29 @@ struct MenuBarCommands: Commands {
             }
             // A command window's own ⌘R (Scan Again, Compare Again) wins while it's in front.
             .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut("r") : nil)
+            // Operations running in the background, as in the progress window and the menu bar
+            // item; ⌘. stops the first unless a command window's own Stop is in front.
+            if !app.jobs.jobs.isEmpty {
+                Divider()
+                ForEach(Array(app.jobs.jobs.enumerated()), id: \.element.id) { index, job in
+                    Button("Stop \(job.title)") { job.cancel.cancel() }
+                        .keyboardShortcut(index == 0 && app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
+                }
+            }
             Divider()
         }
 
         // MARK: Rule, or the frontmost command window's own menu
 
-        CommandMenu(app.keyWindowMenu?.title ?? (app.section == .guide ? "Command" : "Rule")) {
+        CommandMenu(app.keyWindowMenu?.title ?? sectionMenuTitle) {
             if let menu = app.keyWindowMenu {
                 WindowMenuItems(items: menu.items)
             } else if app.section == .guide {
                 GuideCommands(app: app)
+            } else if app.section == .scripts {
+                ScriptCommands(app: app)
+            } else if app.section == .setup {
+                SetupCommands(app: app)
             } else {
                 RuleCommands(app: app, editor: app.menuEditor)
             }
@@ -130,6 +143,16 @@ struct MenuBarCommands: Commands {
                     ShortcutsReference()
                 }
             }
+        }
+    }
+
+    /// The fifth menu's title for the main window's section.
+    private var sectionMenuTitle: String {
+        switch app.section {
+        case .guide: "Command"
+        case .scripts: "Script"
+        case .setup: "Setup"
+        default: "Rule"
         }
     }
 
@@ -229,5 +252,43 @@ private struct GuideCommands: View {
             .disabled(!HotKeyCommand.allCases.contains { $0.builtIn == command })
         Divider()
         Button("Find Command…") { app.request(.focusSearch, in: .guide) }
+    }
+}
+
+/// The Scripts section's commands, for the selected script.
+private struct ScriptCommands: View {
+    let app: AppModel
+
+    var body: some View {
+        let selected = app.scriptSelection != nil
+        Menu("New Script") {
+            Button("Shell Script") { app.request(.newScript("sh"), in: .scripts) }
+            Button("Python Script") { app.request(.newScript("py"), in: .scripts) }
+            Button("AppleScript") { app.request(.newScript("applescript"), in: .scripts) }
+        }
+        Divider()
+        Button("Open in \(Editing.editorName)") { app.request(.editSelected, in: .scripts) }.disabled(!selected)
+        Button("Show in Finder") { app.request(.revealSelected, in: .scripts) }.disabled(!selected)
+        Button("Choose Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
+        Divider()
+        Button("Move to Trash") { app.request(.trashSelected, in: .scripts) }.disabled(!selected)
+    }
+}
+
+/// Setup's commands: check again, and each fix the checks offer.
+private struct SetupCommands: View {
+    let app: AppModel
+
+    var body: some View {
+        Button("Check Again") { app.showSetup() }
+        let fixes = app.health.checks.compactMap { check in check.fix.map { (check.title, $0) } }
+        if !fixes.isEmpty {
+            Divider()
+            ForEach(fixes, id: \.0) { title, fix in
+                Section(title) {
+                    Button(fix.title) { app.health.perform(fix) }
+                }
+            }
+        }
     }
 }

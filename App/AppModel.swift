@@ -81,6 +81,8 @@ final class AppModel {
         case addTemplates
         /// File-menu commands for the script or template selected in its section.
         case editSelected, revealSelected, renameSelected, duplicateSelected, trashSelected
+        /// Script ▸ Choose Icon… for the selected script.
+        case chooseIcon
         /// Edit ▸ Find in the Command Guide.
         case focusSearch
     }
