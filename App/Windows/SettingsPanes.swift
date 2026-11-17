@@ -163,6 +163,16 @@ struct TemplatesPane: View {
         }
         // Drag a template out to put a copy of it in Finder or another app.
         .draggable(url)
+        // One element for VoiceOver: the template's name, whether it's selected, and its actions.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\((name as NSString).deletingPathExtension), \(url.pathExtension.isEmpty ? "no extension" : url.pathExtension) template")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { selection = name }
+        .accessibilityAction(named: "Edit") { Editing.open(url) }
+        .accessibilityAction(named: "Rename") { startRename(name) }
+        .accessibilityAction(named: "Duplicate") { duplicate(name) }
+        .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        .accessibilityAction(named: "Move to Trash") { trash(name) }
         .contextMenu {
             Button("Edit") { Editing.open(url) }
             Button("Rename…") { startRename(name) }

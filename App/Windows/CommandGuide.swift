@@ -27,6 +27,14 @@ struct CommandGuideView: View {
                 }
             }
             .onAppear { if let command = app.guideCommand { proxy.scrollTo(command, anchor: .center) } }
+            .overlay {
+                if matching.isEmpty {
+                    EmptyState("No Matches", systemImage: "magnifyingglass",
+                               description: Text("No command mentions “\(search)”. Try another word, or clear the search.")) {
+                        Button("Clear Search") { search = "" }
+                    }
+                }
+            }
             }
             .searchable(text: $search, placement: .toolbar, prompt: "Search Commands")
             .searchFocused($searchFocused)

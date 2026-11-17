@@ -200,10 +200,12 @@ final class WindowManager: NSObject, NSWindowDelegate {
     /// Asks for a password (twice when `confirm` is set). `action` names the button that
     /// goes ahead, such as "Compress". Nil if cancelled.
     func askPassword(title: String, message: String, action: String, confirm: Bool) async -> String? {
+        // Why the last attempt was refused, shown in the next alert rather than a separate one.
+        var problem: String?
         while true {
             let alert = NSAlert()
             alert.messageText = title
-            alert.informativeText = message
+            alert.informativeText = problem.map { "\($0)\n\n\(message)" } ?? message
             let field = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 220, height: 24))
             field.placeholderString = "Password"
             let again = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 220, height: 24))
@@ -223,11 +225,12 @@ final class WindowManager: NSObject, NSWindowDelegate {
             alert.addButton(withTitle: "Cancel")
             guard await runModal(alert) == .alertFirstButtonReturn else { return nil }
             let password = field.stringValue
-            if password.isEmpty { continue }
+            if password.isEmpty {
+                problem = "Type a password, or click Cancel."
+                continue
+            }
             if confirm, password != again.stringValue {
-                let mismatch = NSAlert()
-                mismatch.messageText = "The passwords don’t match."
-                _ = await runModal(mismatch)
+                problem = "The two passwords didn’t match. Type the same password in both fields."
                 continue
             }
             return password

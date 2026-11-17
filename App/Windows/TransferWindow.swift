@@ -71,6 +71,17 @@ struct TransferConflictView: View {
             }
         }
         .frame(minWidth: 600, minHeight: 380)
+        .windowMenu(plan.mode == .copy ? "Copy" : "Move", [
+            .menu("For All Clashes", ([ConflictChoice.keepBoth, .replace, .replaceIfNewer, .skip]
+                                     + (conflicts.contains(where: \.canMerge) ? [.merge] : [])).map { choice in
+                .toggle(choice == .merge ? "Merge Folders" : choice.title, isOn: applyAllBinding.wrappedValue == choice) {
+                    applyAllBinding.wrappedValue = choice
+                }
+            }),
+            .toggle("Verify Copies", isOn: plan.verify) { plan.verify.toggle() },
+            .divider("go"),
+            .button(plan.mode.verb, key: .return) { onStart(plan) },
+        ])
     }
 
     /// How the incoming item compares with the one in the way: newer or older, and size.

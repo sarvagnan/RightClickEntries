@@ -90,6 +90,7 @@ struct MenuBarCommands: Commands {
             Divider()
             Button(app.showsMenuPreview ? "Hide Menu Preview" : "Show Menu Preview") { app.showsMenuPreview.toggle() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(app.section != .menu || app.keyWindowMenu != nil)
             Divider()
             Button("Make Text Bigger") { app.textScaleStep += 1 }
                 .keyboardShortcut("+")
@@ -111,9 +112,11 @@ struct MenuBarCommands: Commands {
 
         // MARK: Rule, or the frontmost command window's own menu
 
-        CommandMenu(app.keyWindowMenu?.title ?? "Rule") {
+        CommandMenu(app.keyWindowMenu?.title ?? (app.section == .guide ? "Command" : "Rule")) {
             if let menu = app.keyWindowMenu {
                 WindowMenuItems(items: menu.items)
+            } else if app.section == .guide {
+                GuideCommands(app: app)
             } else {
                 RuleCommands(app: app, editor: app.menuEditor)
             }
@@ -210,5 +213,20 @@ private struct RuleCommands: View {
     private func ask(_ request: MenuEditorModel.Request) {
         app.showMain(.menu)
         editor.request = request
+    }
+}
+
+/// The Command Guide's commands, for the command it shows.
+private struct GuideCommands: View {
+    let app: AppModel
+
+    var body: some View {
+        let command = app.guideCommand
+        Button("Show in Finder Menu Editor") { app.showMain(.menu) }
+            .disabled(command == nil)
+        Button("Add a Keyboard Shortcut…") { app.showSettings(.shortcuts) }
+            .disabled(!HotKeyCommand.allCases.contains { $0.builtIn == command })
+        Divider()
+        Button("Find Command…") { app.request(.focusSearch, in: .guide) }
     }
 }

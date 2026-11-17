@@ -225,6 +225,11 @@ struct MenuEditorView: View {
         .toolbar {
             PaneTitle("Finder Menu")
             ToolbarItemGroup(placement: .primaryAction) {
+                // Brings the menu preview back (or hides it); the same as View ▸ Show Menu Preview.
+                Toggle(isOn: Binding(get: { showsPreview }, set: { AppModel.current?.showsMenuPreview = $0 })) {
+                    Label("Preview", systemImage: "sidebar.trailing")
+                }
+                .help(showsPreview ? "Hide the menu preview" : "Show the menu preview")
                 Button { model.addRule() } label: { Label("New Rule", systemImage: "plus") }
                     .labelStyle(.titleAndIcon)
                     .help("Add a rule")
@@ -313,6 +318,7 @@ private struct RuleEditor: View {
     @FocusState private var nameFocused: Bool
 
     var body: some View {
+        ScrollViewReader { proxy in
         Form {
             Section {
                 HStack {
@@ -374,6 +380,9 @@ private struct RuleEditor: View {
             }
         }
         .formStyle(.grouped)
+        // Back where it was: the selected item in view.
+        .onAppear { if let item = model.selectedItem { proxy.scrollTo(item, anchor: .center) } }
+        }
         .task(id: rule.id) {
             guard model.pendingNameFocus else { return }
             model.pendingNameFocus = false
@@ -526,6 +535,8 @@ private struct AddItemMenu: View {
     let scripts: [Script]
     /// Set by the Rule menu to open the command picker, app chooser or submenu prompt.
     @Binding var request: MenuEditorModel.Request?
+    /// Submenus go one level deep, as in Finder’s own menus.
+    var allowsSubmenus = true
     let add: (LayoutItem) -> Void
     @State private var pickingCommand = false
     @State private var askingSubmenuTitle = false
@@ -541,7 +552,9 @@ private struct AddItemMenu: View {
                     Button(script.title) { add(.script(path: script.url.path(percentEncoded: false))) }
                 }
             }
-            Button("Submenu…") { askingSubmenuTitle = true }
+            if allowsSubmenus {
+                Button("Submenu…") { askingSubmenuTitle = true }
+            }
             Button("Separator") { add(.separator) }
         } label: {
             Label("Add", systemImage: "plus")
@@ -878,7 +891,7 @@ private struct SubmenuEditor: View {
                     HStack {
                         Text("Items")
                         Spacer()
-                        AddItemMenu(scripts: scripts, request: .constant(nil)) { entries.append(LayoutEntry($0)) }
+                        AddItemMenu(scripts: scripts, request: .constant(nil), allowsSubmenus: false) { entries.append(LayoutEntry($0)) }
                     }
                 }
             }

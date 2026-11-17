@@ -352,6 +352,7 @@ private struct StepRow: View {
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
+                .help("Move or remove this step")
                 .fixedSize()
                 .accessibilityLabel("Step options")
                 Button(action: remove) { Image(systemName: "minus.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
@@ -414,13 +415,13 @@ private struct StepRow: View {
             Picker("Date", selection: $rule.dateSource) {
                 ForEach(DateSource.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
-            Text("as").foregroundStyle(Color.secondaryText)
+            Text("in the format").foregroundStyle(Color.secondaryText)
             TextField("Format", text: $rule.dateFormat).frame(width: 110).accessibilityLabel("Date format, step \(number)")
                 .help("A date pattern such as yyyy-MM-dd or yyyyMMdd_HHmm")
             Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .setExtension:
-            Text("to").foregroundStyle(Color.secondaryText)
+            Text("New extension").foregroundStyle(Color.secondaryText)
             TextField("Extension", text: $rule.newExtension).frame(minWidth: 120).accessibilityLabel("New extension, step \(number)")
             Text("Leave empty to remove it.").font(.caption).foregroundStyle(Color.secondaryText)
         }

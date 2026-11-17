@@ -66,10 +66,7 @@ struct ScriptsPane: View {
                         Button("Edit in \(Editing.editorName)") { Editing.open(script.url) }
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
                         Divider()
-                        Button("Move to Trash") {
-                            selection = script.url
-                            trashSelected()
-                        }
+                        Button("Move to Trash") { trash(script) }
                     }
                 }
             }
@@ -186,6 +183,12 @@ struct ScriptsPane: View {
 
     private func trashSelected() {
         guard let script = selected else { return }
+        trash(script)
+    }
+
+    /// Moves a script (and its options file) to the Trash; the selection moves on only if it
+    /// was this script.
+    private func trash(_ script: Script) {
         var steps: [UndoStep] = []
         defer {
             FileUndo.register(JournalEntry(title: "Move Script to Trash", steps: steps), with: undoManager) { reload() }
@@ -199,7 +202,7 @@ struct ScriptsPane: View {
                     steps.append(.trashed(original: url.path(percentEncoded: false), trashedAt: trashed.path(percentEncoded: false)))
                 }
             }
-            selection = nil
+            if selection == script.url { selection = nil }
             reload()
         } catch {
             show(error, doing: "move \(script.url.lastPathComponent) to the Trash")
@@ -256,6 +259,8 @@ private struct ScriptEditor: View {
                         HStack(spacing: 6) {
                             ForEach(MenuKind.allCases, id: \.self) { kind in
                                 Chip(title: kind.title, isOn: menuBinding(kind))
+                                    .disabled(isLastMenu(kind))
+                                    .help(isLastMenu(kind) ? "A script shows in at least one menu" : "")
                             }
                         }
                     }
@@ -366,9 +371,15 @@ private struct ScriptEditor: View {
                 set: { on in
                     var menus = Set(manifest.menus ?? MenuKind.allCases)
                     if on { menus.insert(kind) } else { menus.remove(kind) }
-                    manifest.menus = menus.count == MenuKind.allCases.count || menus.isEmpty
-                        ? nil : MenuKind.allCases.filter(menus.contains)
+                    // At least one stays on (the last checkbox is dimmed); all four is stored as "every menu".
+                    guard !menus.isEmpty else { return }
+                    manifest.menus = menus.count == MenuKind.allCases.count ? nil : MenuKind.allCases.filter(menus.contains)
                 })
+    }
+
+    /// The only menu still chosen can't be turned off: a script has to show somewhere.
+    private func isLastMenu(_ kind: MenuKind) -> Bool {
+        (manifest.menus ?? MenuKind.allCases) == [kind]
     }
 
     private func saveExtensions() {

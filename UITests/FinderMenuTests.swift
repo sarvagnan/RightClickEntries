@@ -519,7 +519,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
             screenshot(main, section)
             switch section {
             case "templates":
-                XCTAssertTrue(main.staticTexts["Text File"].exists, "The Text File template isn’t listed")
+                XCTAssertTrue(main.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Text File'")).firstMatch.exists,
+                              "The Text File template isn’t listed")
             case "undo":
                 // Undo history lasts only as long as the app, so it may be empty here.
                 XCTAssertTrue(main.buttons["Undo"].exists || main.staticTexts["Nothing to Undo"].exists, "The Undo section is blank")

@@ -111,10 +111,9 @@ final class AppModel {
     func confirmResetMenu() {
         let alert = NSAlert()
         alert.messageText = "Reset Finder’s menu to the standard one?"
-        alert.informativeText = "Your rules are replaced with the single standard rule. This can’t be undone."
+        alert.informativeText = "Your rules are replaced with the single standard rule. Edit ▸ Undo brings them back until Finder Tools quits."
         alert.addButton(withTitle: "Reset Finder Menu")
         alert.addButton(withTitle: "Cancel")
-        alert.buttons[0].hasDestructiveAction = true
         Task {
             guard await windows.runModal(alert) == .alertFirstButtonReturn else { return }
             menuEditor.reset()

@@ -81,7 +81,12 @@ final class ChecksumModel {
     func cancel() {
         task?.cancel()
         hashing?.cancel()
-        if isHashing { stopped = true }
+        guard isHashing else { return }
+        stopped = true
+        // Files it never reached say so, rather than keeping a progress bar that won't move.
+        for index in rows.indices where rows[index].digests.isEmpty && rows[index].error == nil && rows[index].bytesRead == 0 {
+            rows[index].error = "Not checked: stopped before this file."
+        }
     }
 
     var isHashing: Bool {
@@ -235,7 +240,8 @@ private struct DigestRow: View {
             Text(digest)
                 .font(.content(monospaced: true))
                 .textSelection(.enabled)
-                .lineLimit(1)
+                // At larger text sizes the whole digest wraps rather than losing characters.
+                .lineLimit((AppModel.current?.textScaleStep ?? 0) > 1 ? 3 : 1)
                 .truncationMode(.middle)
             Spacer()
             Button {

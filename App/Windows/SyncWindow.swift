@@ -69,6 +69,12 @@ struct SyncView: View {
     let onApply: (SyncModel) -> Void
     let onClose: () -> Void
     @State private var filter: DiffKind?
+    @State private var selectedRow: SyncAction.ID?
+
+    /// The selected row's item, on whichever side has it.
+    private var selectedURL: URL? {
+        selectedRow.flatMap { id in shown.first { $0.id == id } }.map { model.existingURL($0.path) }
+    }
     @State private var showingOptions = false
 
     var body: some View {
@@ -109,7 +115,7 @@ struct SyncView: View {
                     Task { await model.scan() }
                 }
             } else {
-                Table(shown) {
+                Table(shown, selection: $selectedRow) {
                     TableColumn("") { action in
                         Toggle("Include \(action.path)", isOn: enabled(action)).labelsHidden().toggleStyle(.checkbox)
                     }
@@ -125,6 +131,16 @@ struct SyncView: View {
                     TableColumn("Action") { action in
                         Text(action.operation.title)
                             .foregroundStyle(action.operation == .removeFromLeft || action.operation == .removeFromRight ? Color.dangerText : Color.primary)
+                    }
+                }
+                .contextMenu(forSelectionType: SyncAction.ID.self) { ids in
+                    if let id = ids.first, let action = shown.first(where: { $0.id == id }) {
+                        let url = model.existingURL(action.path)
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        Button("Copy Path") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(url.path(percentEncoded: false), forType: .string)
+                        }
                     }
                 }
                 .alternatingRowBackgrounds(.disabled)
@@ -161,6 +177,15 @@ struct SyncView: View {
             .menu("Sync Direction", SyncDirection.allCases.map { direction in
                 .toggle(direction.title, isOn: model.direction == direction) { model.direction = direction }
             }),
+            .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: selectedURL != nil) {
+                selectedURL.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+            },
+            .button("Copy Path", key: "c", modifiers: [.command, .option], enabled: selectedURL != nil) {
+                guard let url = selectedURL else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.path(percentEncoded: false), forType: .string)
+            },
+            .divider("side"),
             .button("Swap Sides") { model.swap() },
             .toggle("Compare Contents", isOn: model.compareContents) { model.compareContents.toggle() },
             .button("Compare Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
