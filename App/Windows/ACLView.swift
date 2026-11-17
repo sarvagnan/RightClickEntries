@@ -133,7 +133,7 @@ struct ACLView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(entry.principal.displayName)
                                 Text(entry.inherited ? "Inherited" : summary(entry))
-                                    .font(.caption).rowSecondaryText().lineLimit(1)
+                                    .font(.callout).rowSecondaryText().lineLimit(1)
                             }
                         }
                         .opacity(entry.inherited ? 0.6 : 1)
@@ -166,7 +166,8 @@ struct ACLView: View {
                 EntryEditor(entry: $model.entries[index], principals: model.principals, isFolder: model.isFolder)
                     .frame(maxWidth: .infinity)
             } else {
-                EmptyState("No Entry Selected", systemImage: "person.2.badge.key")
+                EmptyState("No Entry Selected", systemImage: "person.2.badge.key",
+                           description: Text("Select an entry to change it, or add one with +."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

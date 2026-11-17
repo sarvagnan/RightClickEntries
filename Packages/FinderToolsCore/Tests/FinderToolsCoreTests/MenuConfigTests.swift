@@ -18,7 +18,7 @@ struct MenuConfigTests {
 
     @Test func itemsMenuForFilesShowsEverything() {
         let tree = config.visibleTree(for: .items, selection: [URL(filePath: "/a.txt")])
-        #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Make Symlink", "Open in Terminal", "Open With ▸", "—",
+        #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Make Symlink", "Open in Terminal", "Open in Editor ▸", "—",
                                  "Batch Rename…", "Change Dates…", "Permissions…", "Toggle Flag ▸", "Checksums…",
                                  "Access Control…", "Show Sizes…", "—",
                                  "Compress ▸", "Copy To ▸", "Move To ▸"])

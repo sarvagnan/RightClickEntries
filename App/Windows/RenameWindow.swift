@@ -380,17 +380,17 @@ private struct StepRow: View {
         switch rule.kind {
         case .replace, .regex:
             Text(rule.kind == .regex ? "Pattern" : "Find").foregroundStyle(Color.secondaryText)
-            TextField(rule.kind == .regex ? "Pattern" : "Find", text: $rule.find).frame(minWidth: 90)
+            TextField(rule.kind == .regex ? "Pattern" : "Find", text: $rule.find, prompt: .hint(rule.kind == .regex ? "Pattern" : "Find")).frame(minWidth: 90)
                 .accessibilityLabel(rule.kind == .regex ? "Pattern for step \(number)" : "Find for step \(number)")
                 .focused($textFocused)
                 .accessibilityIdentifier("rule-find")
             Text("with").foregroundStyle(Color.secondaryText)
-            TextField(rule.kind == .regex ? "Replace ($1…)" : "Replace with", text: $rule.replacement).frame(minWidth: 90)
+            TextField(rule.kind == .regex ? "Replace ($1…)" : "Replace with", text: $rule.replacement, prompt: .hint(rule.kind == .regex ? "Replace ($1…)" : "Replace with")).frame(minWidth: 90)
                 .accessibilityLabel("Replace with, step \(number)")
                 .accessibilityIdentifier("rule-replacement")
         case .insert:
             Text("Insert").foregroundStyle(Color.secondaryText)
-            TextField("Text", text: $rule.text).frame(minWidth: 120).accessibilityLabel("Text to insert, step \(number)")
+            TextField("Text", text: $rule.text, prompt: .hint("Text")).frame(minWidth: 120).accessibilityLabel("Text to insert, step \(number)")
             Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .remove:
@@ -406,7 +406,7 @@ private struct StepRow: View {
             Text("Removes spaces at the ends and collapses repeated spaces.").foregroundStyle(Color.secondaryText)
         case .sequence:
             Text("Start").foregroundStyle(Color.secondaryText)
-            TextField("Start", value: $rule.start, format: .number.grouping(.never)).frame(width: 52).accessibilityLabel("Start number, step \(number)")
+            TextField("Start", value: $rule.start, format: .number.grouping(.never), prompt: .hint("Start")).frame(width: 52).accessibilityLabel("Start number, step \(number)")
             Text("Digits").foregroundStyle(Color.secondaryText)
             Stepper("\(rule.padding)", value: $rule.padding, in: 1...8).fixedSize()
             Text("at the").foregroundStyle(Color.secondaryText)
@@ -416,13 +416,13 @@ private struct StepRow: View {
                 ForEach(DateSource.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
             Text("in the format").foregroundStyle(Color.secondaryText)
-            TextField("Format", text: $rule.dateFormat).frame(width: 110).accessibilityLabel("Date format, step \(number)")
+            TextField("Format", text: $rule.dateFormat, prompt: .hint("Format")).frame(width: 110).accessibilityLabel("Date format, step \(number)")
                 .help("A date pattern such as yyyy-MM-dd or yyyyMMdd_HHmm")
             Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .setExtension:
             Text("New extension").foregroundStyle(Color.secondaryText)
-            TextField("Extension", text: $rule.newExtension).frame(minWidth: 120).accessibilityLabel("New extension, step \(number)")
+            TextField("Extension", text: $rule.newExtension, prompt: .hint("Extension")).frame(minWidth: 120).accessibilityLabel("New extension, step \(number)")
             Text("Leave empty to remove it.").font(.caption).foregroundStyle(Color.secondaryText)
         }
     }
@@ -468,9 +468,9 @@ private struct StepRow: View {
                 }
             case .sequence:
                 Stepper("Count by \(rule.step)", value: $rule.step, in: 1...1000)
-                TextField("Separator", text: $rule.separator)
+                TextField("Separator", text: $rule.separator, prompt: .hint("Separator"))
             case .date:
-                TextField("Separator", text: $rule.separator)
+                TextField("Separator", text: $rule.separator, prompt: .hint("Separator"))
             default:
                 EmptyView()
             }

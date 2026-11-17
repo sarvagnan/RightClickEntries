@@ -121,7 +121,7 @@ final class CommandRouter {
     private func showRename(_ items: [URL]) {
         let id = "rename-\(UUID().uuidString)"
         let model = RenameModel(files: items)
-        app.windows.show(id: id, title: items.count == 1 ? "Rename \(items[0].lastPathComponent)" : "Rename \(items.count) Items",
+        app.windows.show(id: id, title: items.count == 1 ? "Batch Rename: \(items[0].lastPathComponent)" : "Batch Rename: \(items.count) Items",
                          size: CGSize(width: 760, height: 600)) {
             RenameView(model: model, onRename: { [app] plan in
                 model.isRenaming = true
@@ -241,7 +241,7 @@ final class CommandRouter {
             return
         }
         let id = "transfer-\(UUID().uuidString)"
-        app.windows.show(id: id, title: "\(mode.verb) to \(folder.lastPathComponent)", size: CGSize(width: 580, height: 420)) {
+        app.windows.show(id: id, title: "\(mode.verb) To: \(folder.lastPathComponent)", size: CGSize(width: 580, height: 420)) {
             TransferConflictView(plan: plan, onStart: { [weak self, app] plan in
                 app.windows.close(id)
                 Task { await self?.runTransfer(plan) }
@@ -286,15 +286,17 @@ final class CommandRouter {
     private func showSync(left: URL, right: URL) {
         let id = "sync-\(PathFormat.posixPath(left))|\(PathFormat.posixPath(right))"
         let model = SyncModel(left: left, right: right)
-        app.windows.show(id: id, title: "Compare \(left.lastPathComponent) and \(right.lastPathComponent)",
+        app.windows.show(id: id, title: "Compare Folders: \(left.lastPathComponent) and \(right.lastPathComponent)",
                          size: CGSize(width: 820, height: 560)) {
             SyncView(model: model, onApply: { [app] model in
                 let (actions, left, right) = (model.actions, model.left, model.right)
                 Task {
-                    await app.jobs.run("Sync \(left.lastPathComponent) and \(right.lastPathComponent)") { _, cancel in
+                    let done = await app.jobs.run("Sync \(left.lastPathComponent) and \(right.lastPathComponent)") { _, cancel in
                         try FolderCompare.apply(actions, left: left, right: right, isCancelled: { cancel.isCancelled })
                     }
                     await model.scan()
+                    // Says what happened, rather than an empty list that looks as if nothing did.
+                    if done { model.synced = actions.count }
                 }
             }, onClose: { [app] in app.windows.close(id) })
         }
@@ -322,7 +324,7 @@ final class CommandRouter {
                 model.finish(status)
                 if status != 0 {
                     if !showOutput { showWindow() }
-                    fail("\(script.title) exited with status \(status). Its output window shows what it printed; to change the script, choose Edit in Finder Tools ▸ Scripts.")
+                    fail("\(script.title) exited with status \(status). Its output window shows what it printed; to change the script, select it in Finder Tools ▸ Scripts and choose Open in \(Editing.editorName).")
                 }
             case .failure(is CancellationError):
                 model.finish(nil, cancelled: true)

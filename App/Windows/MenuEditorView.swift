@@ -324,7 +324,7 @@ private struct RuleEditor: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Rule name").font(.caption).foregroundStyle(Color.secondaryText)
-                        TextField("Rule name", text: $rule.name)
+                        TextField("Rule name", text: $rule.name, prompt: .hint("Rule name"))
                             .focused($nameFocused)
                             .labelsHidden()
                             .textFieldStyle(.plain)
@@ -485,7 +485,7 @@ private struct ConditionRow: View {
             Text("is any of")
             TextField("Extensions", text: Binding(get: { list.joined(separator: ", ") },
                                                   set: { condition = .fileExtension($0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) }),
-                      prompt: Text("jpg, png"))
+                      prompt: .hint("jpg, png"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Extensions")
@@ -502,7 +502,7 @@ private struct ConditionRow: View {
                     ForEach(NameTest.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .labelsHidden().fixedSize()
-                TextField("Text", text: Binding(get: { text }, set: { condition = test.make($0) }))
+                TextField("Text", text: Binding(get: { text }, set: { condition = test.make($0) }), prompt: .hint("Text"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Name text")
@@ -608,7 +608,7 @@ private struct CommandPicker: View {
             HStack {
                 Text("Add Command").font(.headline)
                 Spacer()
-                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(width: 200).accessibilityLabel("Search commands")
+                TextField("Search", text: $search, prompt: .hint("Search")).textFieldStyle(.roundedBorder).frame(width: 200).accessibilityLabel("Search commands")
             }
             .padding(14)
             List(selection: $selection) {

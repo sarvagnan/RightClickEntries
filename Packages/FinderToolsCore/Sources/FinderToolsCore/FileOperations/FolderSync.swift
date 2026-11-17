@@ -21,6 +21,18 @@ public enum DiffKind: String, Sendable, CaseIterable {
         case .same: "Same"
         }
     }
+
+    /// The title in title case, for a segment of the filter control.
+    public var segmentTitle: String {
+        switch self {
+        case .leftOnly: "Only on Left"
+        case .rightOnly: "Only on Right"
+        case .leftNewer: "Newer on Left"
+        case .rightNewer: "Newer on Right"
+        case .different: "Different"
+        case .same: "Same"
+        }
+    }
 }
 
 public struct DiffItem: Equatable, Identifiable, Sendable {

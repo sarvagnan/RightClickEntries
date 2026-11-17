@@ -487,7 +487,9 @@ private struct RowSecondaryText: ViewModifier {
 
     func body(content: Content) -> some View {
         if prominence == .increased {
-            content.foregroundStyle(.secondary)
+            // On an accent-filled selection the system's secondary tint is about 3.4:1;
+            // near-white keeps it secondary and above 4.5:1 on both appearances' accents.
+            content.foregroundStyle(Color.white.opacity(0.92))
         } else {
             content.foregroundStyle(Color.secondaryText)
         }
@@ -496,4 +498,22 @@ private struct RowSecondaryText: ViewModifier {
 
 extension View {
     func rowSecondaryText() -> some View { modifier(RowSecondaryText()) }
+}
+
+extension NSItemProvider {
+    /// What Copy puts on the pasteboard for a file, as Finder does: the file itself, so it
+    /// can be pasted into a Finder window, plus its path as text for Terminal and editors.
+    static func file(_ url: URL) -> NSItemProvider {
+        let provider = NSItemProvider(object: url as NSURL)
+        provider.registerObject(url.path(percentEncoded: false) as NSString, visibility: .all)
+        return provider
+    }
+}
+
+extension Text {
+    /// A text field's placeholder in the secondary text colour. The system placeholder
+    /// colour is about 3.9:1 on a light window, too faint for prompts that carry meaning.
+    static func hint(_ string: String) -> Text {
+        Text(string).foregroundStyle(Color.secondaryText)
+    }
 }

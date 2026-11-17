@@ -9,8 +9,13 @@ struct UndoPane: View {
     var body: some View {
         Group {
             if jobs.undoable.isEmpty {
-                EmptyState("Nothing to Undo", systemImage: "arrow.uturn.backward",
-                                       description: Text("Renames, copies, moves, permission changes and other changes made with Finder Tools can be undone here until Finder Tools quits."))
+                // In a scroll view like the other sections, so the toolbar meets it the same way
+                // (without one, the window draws a hairline under the toolbar).
+                ScrollView {
+                    EmptyState("Nothing to Undo", systemImage: "arrow.uturn.backward",
+                               description: Text("Renames, copies, moves, permission changes and other changes made with Finder Tools can be undone here until Finder Tools quits."))
+                        .containerRelativeFrame([.horizontal, .vertical])
+                }
             } else {
                 Form {
                     Section {

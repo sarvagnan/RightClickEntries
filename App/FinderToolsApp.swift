@@ -70,8 +70,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         // SwiftUI builds the main menu; keep the standard text submenus in its Edit menu.
-        NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { TextMenus.install() }
+        // The text submenus follow the field being edited (see TextMenus.swift).
+        NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: .main) { [app] _ in
+            MainActor.assumeIsolated { app.textEditing.refresh() }
         }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [app] _ in
             Task { @MainActor in await app.health.refresh() }
@@ -110,12 +111,13 @@ struct StatusMenu: View {
             Divider()
         }
         if let last = app.jobs.undoable.last {
+            // The same shortcuts as Edit ▸ Undo/Redo … in Finder, so one action has one shortcut.
             Button("Undo \(last.title)") { Task { await app.jobs.undoLast() } }
-                .keyboardShortcut("z")
+                .keyboardShortcut("z", modifiers: [.command, .option])
         }
         if let redo = app.jobs.redoable {
             Button("Redo \(redo.title)") { Task { await app.jobs.redoLast() } }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .keyboardShortcut("z", modifiers: [.command, .option, .shift])
         }
         Button("Undo History") { app.showMain(.undo) }
         Divider()

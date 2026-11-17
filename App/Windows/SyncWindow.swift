@@ -13,6 +13,8 @@ final class SyncModel {
     var actions: [SyncAction] = []
     private(set) var scanning = false
     private(set) var problem: Problem?
+    /// How many changes the last Sync made, until anything else changes the plan.
+    var synced: Int?
 
     init(left: URL, right: URL) {
         self.left = left
@@ -39,6 +41,7 @@ final class SyncModel {
     func stopScanning() { cancel.cancel() }
 
     func scan() async {
+        synced = nil
         scanning = true
         problem = nil
         defer { scanning = false }
@@ -59,7 +62,10 @@ final class SyncModel {
         Task { await scan() }
     }
 
-    private func replan() { actions = FolderCompare.plan(diff, direction: direction) }
+    private func replan() {
+        synced = nil
+        actions = FolderCompare.plan(diff, direction: direction)
+    }
 
     func kind(of path: String) -> DiffKind? { diff.first { $0.path == path }?.kind }
 }
@@ -92,7 +98,7 @@ struct SyncView: View {
                     Picker("Show", selection: $filter) {
                         Text("All (\(model.actions.count))").tag(DiffKind?.none)
                         ForEach(kinds, id: \.self) { kind in
-                            Text("\(kind.title) (\(count(kind)))").tag(DiffKind?.some(kind))
+                            Text("\(kind.segmentTitle) (\(count(kind)))").tag(DiffKind?.some(kind))
                         }
                     }
                     .pickerStyle(.segmented)
@@ -145,7 +151,11 @@ struct SyncView: View {
                 }
                 .alternatingRowBackgrounds(.disabled)
                 .overlay {
-                    if model.actions.isEmpty && !model.diff.isEmpty {
+                    if model.actions.isEmpty, let synced = model.synced {
+                        EmptyState("Sync Complete", systemImage: "checkmark.circle",
+                                   description: Text(synced == 1 ? "1 item was changed. Undo it from the Edit menu."
+                                                                 : "\(synced) items were changed. Undo them from the Edit menu."))
+                    } else if model.actions.isEmpty && !model.diff.isEmpty {
                         EmptyState("Nothing to Do", systemImage: "checkmark.circle",
                                                description: Text("Nothing needs to change in this direction."))
                     } else if model.diff.isEmpty {

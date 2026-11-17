@@ -1,59 +1,90 @@
 import AppKit
+import SwiftUI
 
-/// The standard Spelling and Grammar, Substitutions, Transformations and Speech submenus, as
-/// plain AppKit items with the system's actions. AppKit then enables them only when a text
-/// field is being edited and shows each setting's checkmark, as in any Mac app.
-@MainActor
-enum TextMenus {
-    private static let tag = 0x4654_5458  // "FTTX"
-
-    /// Adds the submenus to the Edit menu if they aren't there (SwiftUI can rebuild it).
-    static func install() {
-        // SwiftUI names the menu bar item "Edit" but may leave its menu untitled.
-        guard let edit = NSApp.mainMenu?.items.first(where: { $0.title == "Edit" || $0.submenu?.title == "Edit" })?.submenu,
-              edit.item(withTag: tag) == nil else { return }
-        let separator = NSMenuItem.separator()
-        separator.tag = tag
-        edit.addItem(separator)
-        edit.addItem(submenu("Spelling and Grammar", [
-            item("Show Spelling and Grammar", #selector(NSText.showGuessPanel(_:)), ":"),
-            item("Check Document Now", #selector(NSText.checkSpelling(_:)), ";"),
-            .separator(),
-            item("Check Spelling While Typing", #selector(NSTextView.toggleContinuousSpellChecking(_:))),
-            item("Check Grammar With Spelling", #selector(NSTextView.toggleGrammarChecking(_:))),
-            item("Correct Spelling Automatically", #selector(NSTextView.toggleAutomaticSpellingCorrection(_:))),
-        ]))
-        edit.addItem(submenu("Substitutions", [
-            item("Show Substitutions", #selector(NSTextView.orderFrontSubstitutionsPanel(_:))),
-            .separator(),
-            item("Smart Copy/Paste", #selector(NSTextView.toggleSmartInsertDelete(_:))),
-            item("Smart Quotes", #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:))),
-            item("Smart Dashes", #selector(NSTextView.toggleAutomaticDashSubstitution(_:))),
-            item("Smart Links", #selector(NSTextView.toggleAutomaticLinkDetection(_:))),
-            item("Text Replacement", #selector(NSTextView.toggleAutomaticTextReplacement(_:))),
-        ]))
-        edit.addItem(submenu("Transformations", [
-            item("Make Uppercase", #selector(NSTextView.uppercaseWord(_:))),
-            item("Make Lowercase", #selector(NSTextView.lowercaseWord(_:))),
-            item("Capitalize", #selector(NSTextView.capitalizeWord(_:))),
-        ]))
-        edit.addItem(submenu("Speech", [
-            item("Start Speaking", #selector(NSTextView.startSpeaking(_:))),
-            item("Stop Speaking", #selector(NSTextView.stopSpeaking(_:))),
-        ]))
+/// The standard Spelling and Grammar, Substitutions, Transformations and Speech submenus.
+///
+/// SwiftUI rebuilds its Edit menu when it opens, so these are SwiftUI commands. To behave like
+/// the system's, they follow the text field being edited: enabled only while one is, with
+/// each setting's checkmark read from it.
+@MainActor @Observable
+final class TextEditingState {
+    struct Settings: Equatable {
+        var spelling = false, grammar = false, autocorrect = false
+        var smartCopyPaste = false, quotes = false, dashes = false, links = false, replacement = false
     }
 
-    private static func item(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
-        // No target: the action goes to the first responder, normally the field being edited.
-        NSMenuItem(title: title, action: action, keyEquivalent: key)
+    /// The settings of the field being edited, or nil when no text is being edited.
+    private(set) var settings: Settings?
+
+    /// Called as the app updates its windows; cheap when nothing changed.
+    func refresh() {
+        guard let view = NSApp.keyWindow?.firstResponder as? NSTextView, view.isEditable else {
+            if settings != nil { settings = nil }
+            return
+        }
+        let now = Settings(spelling: view.isContinuousSpellCheckingEnabled, grammar: view.isGrammarCheckingEnabled,
+                           autocorrect: view.isAutomaticSpellingCorrectionEnabled, smartCopyPaste: view.smartInsertDeleteEnabled,
+                           quotes: view.isAutomaticQuoteSubstitutionEnabled, dashes: view.isAutomaticDashSubstitutionEnabled,
+                           links: view.isAutomaticLinkDetectionEnabled, replacement: view.isAutomaticTextReplacementEnabled)
+        if settings != now { settings = now }
     }
 
-    private static func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
-        let menu = NSMenu(title: title)
-        items.forEach(menu.addItem)
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.submenu = menu
-        item.tag = tag + 1
-        return item
+    static func send(_ action: Selector) {
+        NSApp.sendAction(action, to: nil, from: nil)
+    }
+}
+
+struct TextMenus: View {
+    let state: TextEditingState
+
+    var body: some View {
+        let s = state.settings
+        let editing = s != nil
+        Menu("Spelling and Grammar") {
+            button("Show Spelling and Grammar", #selector(NSText.showGuessPanel(_:)), key: ":")
+            button("Check Document Now", #selector(NSText.checkSpelling(_:)), key: ";")
+            Divider()
+            toggle("Check Spelling While Typing", s?.spelling, #selector(NSTextView.toggleContinuousSpellChecking(_:)))
+            toggle("Check Grammar With Spelling", s?.grammar, #selector(NSTextView.toggleGrammarChecking(_:)))
+            toggle("Correct Spelling Automatically", s?.autocorrect, #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)))
+        }
+        .disabled(!editing)
+        Menu("Substitutions") {
+            button("Show Substitutions", #selector(NSTextView.orderFrontSubstitutionsPanel(_:)))
+            Divider()
+            toggle("Smart Copy/Paste", s?.smartCopyPaste, #selector(NSTextView.toggleSmartInsertDelete(_:)))
+            toggle("Smart Quotes", s?.quotes, #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:)))
+            toggle("Smart Dashes", s?.dashes, #selector(NSTextView.toggleAutomaticDashSubstitution(_:)))
+            toggle("Smart Links", s?.links, #selector(NSTextView.toggleAutomaticLinkDetection(_:)))
+            toggle("Text Replacement", s?.replacement, #selector(NSTextView.toggleAutomaticTextReplacement(_:)))
+        }
+        .disabled(!editing)
+        Menu("Transformations") {
+            button("Make Uppercase", #selector(NSTextView.uppercaseWord(_:)))
+            button("Make Lowercase", #selector(NSTextView.lowercaseWord(_:)))
+            button("Capitalize", #selector(NSTextView.capitalizeWord(_:)))
+        }
+        .disabled(!editing)
+        Menu("Speech") {
+            button("Start Speaking", #selector(NSTextView.startSpeaking(_:)))
+            button("Stop Speaking", #selector(NSTextView.stopSpeaking(_:)))
+        }
+        .disabled(!editing)
+    }
+
+    @ViewBuilder
+    private func button(_ title: String, _ action: Selector, key: Character? = nil) -> some View {
+        if let key {
+            Button(title) { TextEditingState.send(action) }.keyboardShortcut(KeyEquivalent(key))
+        } else {
+            Button(title) { TextEditingState.send(action) }
+        }
+    }
+
+    private func toggle(_ title: String, _ isOn: Bool?, _ action: Selector) -> some View {
+        Toggle(title, isOn: Binding(get: { isOn ?? false }, set: { _ in
+            TextEditingState.send(action)
+            state.refresh()
+        }))
     }
 }

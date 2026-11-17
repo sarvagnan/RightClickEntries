@@ -73,6 +73,7 @@ struct MenuBarCommands: Commands {
                 Button("Find Command…") { app.request(.focusSearch, in: .guide) }
                     .keyboardShortcut("f")
             }
+            TextMenus(state: app.textEditing)
         }
 
         // MARK: View

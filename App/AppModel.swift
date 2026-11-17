@@ -14,6 +14,8 @@ final class AppModel {
     let publisher = ConfigPublisher()
     let windows = WindowManager()
     let jobs: JobCenter
+    /// Whether a text field is being edited, and its settings, for Edit's text submenus.
+    let textEditing = TextEditingState()
     /// The Finder Menu editor’s model, shared by the main window and the menu bar commands.
     let menuEditor: MenuEditorModel
     @ObservationIgnored private(set) lazy var router = CommandRouter(app: self)

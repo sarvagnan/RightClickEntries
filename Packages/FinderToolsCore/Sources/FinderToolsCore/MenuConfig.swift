@@ -199,7 +199,7 @@ extension MenuConfig {
         nodes.append(.entry(MenuEntry("Open in \(terminal.name)", symbol: "terminal",
                                       action: .openInTerminal(appPath: terminal.path))))
         if !openWithApps.isEmpty {
-            nodes.append(.submenu(title: "Open With", symbolName: "arrow.up.forward.app", children: openWithApps.map {
+            nodes.append(.submenu(title: "Open in Editor", symbolName: "arrow.up.forward.app", children: openWithApps.map {
                 .entry(MenuEntry($0.name, action: .openWith(appPath: $0.path), menus: itemMenus, requires: .selection))
             }))
         }

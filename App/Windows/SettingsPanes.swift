@@ -72,7 +72,7 @@ struct TemplatesPane: View {
         }
         .onCopyCommand {
             guard renaming == nil, let selection else { return [] }
-            return [NSItemProvider(object: folder.appending(path: selection).path(percentEncoded: false) as NSString)]
+            return [.file(folder.appending(path: selection))]
         }
         .dropDestination(for: URL.self) { urls, _ in
             add(urls)
@@ -133,7 +133,7 @@ struct TemplatesPane: View {
         return VStack(spacing: 6) {
             FileIcon(url: url, size: 56)
             if renaming == name {
-                TextField("Name", text: $newName)
+                TextField("Name", text: $newName, prompt: .hint("Name"))
                     .multilineTextAlignment(.center)
                     .accessibilityLabel("Template name")
                     .onSubmit(commitRename)
@@ -168,13 +168,13 @@ struct TemplatesPane: View {
         .accessibilityLabel("\((name as NSString).deletingPathExtension), \(url.pathExtension.isEmpty ? "no extension" : url.pathExtension) template")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { selection = name }
-        .accessibilityAction(named: "Edit") { Editing.open(url) }
+        .accessibilityAction(named: "Open in \(Editing.editorName)") { Editing.open(url) }
         .accessibilityAction(named: "Rename") { startRename(name) }
         .accessibilityAction(named: "Duplicate") { duplicate(name) }
         .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         .accessibilityAction(named: "Move to Trash") { trash(name) }
         .contextMenu {
-            Button("Edit") { Editing.open(url) }
+            Button("Open in \(Editing.editorName)") { Editing.open(url) }
             Button("Rename…") { startRename(name) }
             Button("Duplicate") { duplicate(name) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -412,9 +412,12 @@ struct GeneralSettings: View {
                     Text("Edit scripts and templates with")
                     Text("Text files always open here, never in their default app, which for a shell script could run it.").foregroundStyle(Color.secondaryText)
                 }
-                LabeledContent("Open With menu") {
+                LabeledContent {
                     Text(ConfigPublisher.installedApps(ConfigPublisher.knownEditors).map(\.name).joined(separator: ", "))
                         .foregroundStyle(Color.secondaryText)
+                } label: {
+                    Text("Editors in Open in Editor")
+                    Text("Finder’s Open in Editor submenu lists the editors found on this Mac.").foregroundStyle(Color.secondaryText)
                 }
             }
             Section("Copying") {

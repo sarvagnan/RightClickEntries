@@ -125,7 +125,7 @@ struct ChecksumView: View {
                 Text("Expected checksum").font(.callout.weight(.medium))
                 HStack(spacing: 8) {
                     Image(systemName: matchSymbol).foregroundStyle(matchColor)
-                    TextField("Paste a checksum to check it", text: $model.pasted)
+                    TextField("Paste a checksum to check it", text: $model.pasted, prompt: .hint("Paste a checksum to check it"))
                         .labelsHidden()
                         .textFieldStyle(.plain)
                         .font(.body.monospaced())

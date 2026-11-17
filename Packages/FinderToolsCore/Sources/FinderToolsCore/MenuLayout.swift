@@ -129,7 +129,7 @@ public enum BuiltIn: String, Codable, CaseIterable, Sendable {
         case .newFile: "New File ▸"
         case .makeSymlink: "Make Symlink"
         case .openInTerminal: "Open in Terminal"
-        case .openWith: "Open With ▸"
+        case .openWith: "Open in Editor ▸"
         case .rename: "Batch Rename…"
         case .dates: "Change Dates…"
         case .permissions: "Permissions…"
@@ -322,7 +322,7 @@ extension MenuLayout {
         switch builtIn {
         case .copyPath: return submenu("Copy Path")
         case .newFile: return submenu("New File")
-        case .openWith: return submenu("Open With")
+        case .openWith: return submenu("Open in Editor")
         case .flags: return submenu("Toggle Flag")
         case .compress: return submenu("Compress")
         case .copyTo: return submenu("Copy To")

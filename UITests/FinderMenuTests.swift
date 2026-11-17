@@ -163,7 +163,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCUIElement.perform(withKeyModifiers: .command) { item(named: "ren-b.txt", in: window).click() }
         item(named: "ren-b.txt", in: window).rightClick()
         choose("Batch Rename…")
-        let rename = hostWindow("Rename 2 Items")
+        let rename = hostWindow("Batch Rename: 2 Items")
         rename.textFields["rule-find"].click()
         rename.textFields["rule-find"].typeText("ren-")
         rename.textFields["rule-replacement"].click()
@@ -262,7 +262,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         again.click()
         again.rightClick()
         choose("Copy To", "Dest")
-        let conflict = hostWindow("Copy to Dest")
+        let conflict = hostWindow("Copy To: Dest")
         screenshot(conflict, "Conflict sheet")
         conflict.buttons["transfer-start"].click()
         let destAgain = openFolder("\(Self.fixtures)/Dest")
@@ -292,7 +292,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         finder.typeKey("a", modifierFlags: .command)
         item(named: "SyncR", in: window).rightClick()
         choose("Compare Folders…")
-        let sync = hostWindow("Compare SyncL and SyncR")
+        let sync = hostWindow("Compare Folders: SyncL and SyncR")
         let apply = sync.buttons["sync-apply"]
         XCTAssertTrue(apply.waitForExistence(timeout: 10))
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: apply)

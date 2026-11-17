@@ -104,7 +104,7 @@ private struct DateRow: View {
                 Spacer()
                 // The label sits outside the field, so all ten digits fit.
                 Text("Unix").foregroundStyle(Color.secondaryText)
-                TextField("Unix time", value: unixSeconds, format: .number.grouping(.never))
+                TextField("Unix time", value: unixSeconds, format: .number.grouping(.never), prompt: .hint("Unix time"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 104)
@@ -205,7 +205,7 @@ struct PermissionsView: View {
                         if isMixed { Text("Items differ now").font(.callout).foregroundStyle(Color.warningText) }
                         Spacer()
                         Text("Octal").fixedSize()
-                        TextField("Octal", text: $octal)
+                        TextField("Octal", text: $octal, prompt: .hint("Octal"))
                             .labelsHidden()
                             .frame(width: 64)
                             .font(.body.monospaced())

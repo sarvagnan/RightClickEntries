@@ -134,8 +134,8 @@ struct SizeBrowserView: View {
                 }
                 .alternatingRowBackgrounds(.disabled)
                 .focused($listFocused)
-                // Edit ▸ Copy copies the selected item's path; Delete moves it to the Trash.
-                .onCopyCommand { selected.map { [NSItemProvider(object: $0.path as NSString)] } ?? [] }
+                // Edit ▸ Copy copies the selected item (and its path as text); Delete moves it to the Trash.
+                .onCopyCommand { selected.map { [.file(URL(filePath: $0.path))] } ?? [] }
                 .onDeleteCommand { selected.map(onTrash) }
                 .defaultFocus($listFocused, true)
                 // The table, not the footer's ? button, has focus when the window opens.

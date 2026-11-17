@@ -63,7 +63,7 @@ struct ScriptsPane: View {
                     .listRowBackground(script.url == app.scriptSelection
                                        ? Color.clear.selectionBackground(true).padding(.horizontal, 6) : nil)
                     .contextMenu {
-                        Button("Edit in \(Editing.editorName)") { Editing.open(script.url) }
+                        Button("Open in \(Editing.editorName)") { Editing.open(script.url) }
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
                         Divider()
                         Button("Move to Trash") { trash(script) }
@@ -71,7 +71,7 @@ struct ScriptsPane: View {
                 }
             }
             .onDeleteCommand(perform: trashSelected)
-            .onCopyCommand { selected.map { [NSItemProvider(object: $0.url.path(percentEncoded: false) as NSString)] } ?? [] }
+            .onCopyCommand { selected.map { [.file($0.url)] } ?? [] }
             .overlay {
                 if scripts.isEmpty {
                     EmptyState("No Scripts", systemImage: "chevron.left.forwardslash.chevron.right",
@@ -248,7 +248,7 @@ private struct ScriptEditor: View {
                         }
                     }
                     VStack(alignment: .trailing, spacing: 3) {
-                        TextField("File types", text: $extensions, prompt: Text("Any"))
+                        TextField("File types", text: $extensions, prompt: .hint("Any"))
                             .onSubmit(saveExtensions)
                             .onChange(of: extensions) { saveExtensions() }
                             .accessibilityIdentifier("script-extensions")
@@ -274,7 +274,7 @@ private struct ScriptEditor: View {
                 Section("When it runs") {
                     Picker("Output window", selection: Binding(get: { manifest.showOutput ?? false },
                                                                set: { manifest.showOutput = $0 ? true : nil })) {
-                        Text("Only if it fails").tag(false)
+                        Text("Only on Failure").tag(false)
                         Text("Always").tag(true)
                     }
                     .pickerStyle(.segmented)
@@ -322,7 +322,7 @@ private struct ScriptEditor: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Title in Finder’s menu").font(.caption).foregroundStyle(Color.secondaryText)
                 // Shows the title Finder uses; emptying it goes back to the file name.
-                TextField("Title in Finder’s menu", text: titleBinding)
+                TextField("Title in Finder’s menu", text: titleBinding, prompt: .hint("Title in Finder’s menu"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .font(.title3.weight(.semibold))
@@ -331,7 +331,7 @@ private struct ScriptEditor: View {
                     .font(.callout).foregroundStyle(Color.secondaryText)
             }
             Spacer()
-            Button("Edit in \(Editing.editorName)") { edit() }
+            Button("Open in \(Editing.editorName)") { edit() }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
         }
     }
@@ -445,7 +445,7 @@ private struct SymbolPicker: View {
                 }
             }
             HStack {
-                TextField("Other symbol name", text: $custom)
+                TextField("Other symbol name", text: $custom, prompt: .hint("Other symbol name"))
                     .onSubmit { if !custom.isEmpty { symbol = custom } }
                 Button("Default") { symbol = nil }
             }

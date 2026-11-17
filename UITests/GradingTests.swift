@@ -275,7 +275,7 @@ final class GradingTests: XCTestCase, FinderDriving {
             finder.typeKey("a", modifierFlags: .command)
             rightClick(item(named: "SyncR", in: pair).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Compare Folders…")
             choose("Compare Folders…")
-            return hostWindow("Compare SyncL and SyncR")
+            return hostWindow("Compare Folders: SyncL and SyncR")
         }
         sync.descendants(matching: .any)["sync-direction"].firstMatch.click()
         sleep(1)
@@ -310,7 +310,7 @@ final class GradingTests: XCTestCase, FinderDriving {
             copy.click()
             rightClick(copy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Copy To")
             choose("Copy To", "Dest")
-            return hostWindow("Copy to Dest")
+            return hostWindow("Copy To: Dest")
         }
         conflict.typeKey(.escape, modifierFlags: [])
 
@@ -333,7 +333,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         item(named: "ren-b.txt", in: window).rightClick()
         let started = Date()
         choose("Batch Rename…")
-        let rename = hostWindow("Rename 2 Items")
+        let rename = hostWindow("Batch Rename: 2 Items")
         flow.timing("open window", ms: Date().timeIntervalSince(started) * 1000)
         let core: [String: XCUIElement] = [
             "window": rename,
@@ -425,7 +425,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         item(named: "SyncR", in: pair).rightClick()
         let started = Date()
         choose("Compare Folders…")
-        let sync = hostWindow("Compare SyncL and SyncR")
+        let sync = hostWindow("Compare Folders: SyncL and SyncR")
         flow.timing("open window", ms: Date().timeIntervalSince(started) * 1000)
         let apply = sync.buttons["sync-apply"]
         let core: [String: XCUIElement] = ["window": sync, "direction": sync.descendants(matching: .any)["sync-direction"].firstMatch, "sync": apply]
@@ -545,7 +545,7 @@ final class GradingTests: XCTestCase, FinderDriving {
 
     /// The same in the Rename window, starting from where it puts focus when it opens.
     func testG31_keyboardWalkRename() throws {
-        let rename = openCommand(["alpha.txt"], "Batch Rename…", title: "Rename alpha.txt")
+        let rename = openCommand(["alpha.txt"], "Batch Rename…", title: "Batch Rename: alpha.txt")
         sleep(1)
         var walk = ["opened: \(focused(in: rename) ?? "nothing")"]
         for press in 1...10 {
@@ -648,7 +648,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         minimum("permissions", openCommand(["perms.txt"], "Permissions…", title: "Permissions: perms.txt"))
         minimum("access-control", openCommand(["acl.txt"], "Access Control…", title: "Access Control: acl.txt"))
         minimum("checksums", openCommand(["abc.txt", "alpha.txt"], "Checksums…", title: "Checksums: 2 files"))
-        minimum("rename", openCommand(["ren-a.txt", "ren-b.txt"], "Batch Rename…", title: "Rename 2 Items"))
+        minimum("rename", openCommand(["ren-a.txt", "ren-b.txt"], "Batch Rename…", title: "Batch Rename: 2 Items"))
     }
 
     func testG51_minimumSizesFolders() throws {
@@ -667,7 +667,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         finder.typeKey("a", modifierFlags: .command)
         rightClick(item(named: "SyncR", in: pair).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Compare Folders…")
         choose("Compare Folders…")
-        minimum("compare-folders", hostWindow("Compare SyncL and SyncR"))
+        minimum("compare-folders", hostWindow("Compare Folders: SyncL and SyncR"))
     }
 
     // MARK: Helpers
