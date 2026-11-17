@@ -63,8 +63,7 @@ final class FinderSync: FIFinderSync {
             action: entry.action,
             menuKind: kind,
             selection: selection(for: kind).map { $0.path(percentEncoded: false) },
-            folder: folder?.path(percentEncoded: false),
-            optionKey: NSEvent.modifierFlags.contains(.option)
+            folder: folder?.path(percentEncoded: false)
         )
         guard !envelope.items.isEmpty else {
             log.error("Nothing to act on for \(entry.title, privacy: .public)")

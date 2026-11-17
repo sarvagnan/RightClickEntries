@@ -13,8 +13,6 @@ public struct CommandInfo: Sendable, Equatable {
     public var needs: String
     /// When it asks for an administrator, if ever.
     public var administrator: String?
-    /// What holding Option does, if anything.
-    public var optionKey: String?
 }
 
 extension BuiltIn {
@@ -46,7 +44,6 @@ extension BuiltIn {
         case .copyTo: "doc.on.doc"
         case .moveTo: "folder"
         case .scripts: "applescript"
-        case .deletePermanently: "trash.slash"
         }
     }
 
@@ -55,7 +52,7 @@ extension BuiltIn {
         case change = "Change"
         case inspect = "Inspect & Compare"
         case archives = "Archives"
-        case transfer = "Copy, Move & Delete"
+        case transfer = "Copy & Move"
         case scripts = "Scripts"
     }
 
@@ -65,7 +62,7 @@ extension BuiltIn {
         case .rename, .dates, .permissions, .flags, .accessControl: .change
         case .checksums, .compareFiles, .compareFolders, .showSizes: .inspect
         case .compress, .expand: .archives
-        case .copyTo, .moveTo, .deletePermanently: .transfer
+        case .copyTo, .moveTo: .transfer
         case .scripts: .scripts
         }
     }
@@ -165,13 +162,6 @@ extension BuiltIn {
                 summary: "Runs one of your scripts on the selection.",
                 details: "Shell scripts run with /bin/bash, Python with python3, and AppleScript or JavaScript with osascript. The selected paths are the arguments, and FT_SELECTION, FT_TARGET_DIR and FT_MENU_KIND are set. Output shows in a window if the script asks for one, and always when it fails.",
                 undo: "Depends on the script.", needs: "Set per script.")
-        case .deletePermanently:
-            CommandInfo(
-                summary: "Deletes the selection right away, skipping the Trash.",
-                details: "Counts everything that will go, including the contents of folders, and asks you to confirm. Then each item is removed at once, like rm -r in Terminal, so the space is freed straight away. Nothing goes to the Trash.",
-                undo: "No. Only Time Machine or a snapshot can bring the items back.", needs: "A selection.",
-                administrator: "Items you don't have permission to delete are listed afterwards with a Delete as Administrator button, which runs /bin/rm -rf as root after the password prompt.",
-                optionKey: "Holding Option when you choose it skips the confirmation.")
         }
     }
 }

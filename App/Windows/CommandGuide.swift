@@ -75,7 +75,6 @@ private struct CommandPage: View {
                 fact("Undo", symbol: "arrow.uturn.backward", info.undo)
                 fact("Shows for", symbol: "cursorarrow.click", info.needs)
                 if let administrator = info.administrator { fact("Administrator", symbol: "lock", administrator) }
-                if let option = info.optionKey { fact("Option key", symbol: "option", option) }
             }
             Section {
                 HStack {

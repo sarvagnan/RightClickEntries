@@ -110,43 +110,6 @@ struct FlagTests {
     }
 }
 
-struct DeleteTests {
-    @Test func plansCountsAndSizesThenDeletes() throws {
-        let f = try Fixture()
-        let a = try f.file("a.txt", String(repeating: "x", count: 10_000))
-        let folder = try f.folder("Folder")
-        try f.file("Folder/inner.txt")
-        try f.file("Folder/Deep/deeper.txt")
-        let plan = Delete.plan([a, folder])
-        #expect(plan.items.count == 2)
-        #expect(plan.totalCount == 5)  // a, Folder, inner, Deep, deeper
-        #expect(plan.totalBytes >= 10_000)
-        #expect(Delete.apply(plan).isEmpty)
-        #expect(!f.exists("a.txt") && !f.exists("Folder"))
-    }
-
-    @Test func symlinkToAFolderDeletesOnlyTheLink() throws {
-        let f = try Fixture()
-        let target = try f.folder("Target")
-        try f.file("Target/keep.txt")
-        let link = try Symlink.create(for: [target])[0]
-        let plan = Delete.plan([link])
-        #expect(plan.totalCount == 1)
-        #expect(Delete.apply(plan).isEmpty)
-        #expect(f.exists("Target/keep.txt"))
-    }
-
-    @Test func reportsFailuresAndKeepsGoing() throws {
-        let f = try Fixture()
-        let locked = try f.file("locked.txt")
-        let other = try f.file("other.txt")
-        try Flags.set(.locked, to: true, on: locked)
-        let failures = Delete.apply(Delete.plan([locked, other]))
-        #expect(failures.map(\.url) == [locked])
-        #expect(f.exists("locked.txt") && !f.exists("other.txt"))
-    }
-}
-
 struct ChecksumTests {
     @Test func knownDigestsOfABC() throws {
         let f = try Fixture()

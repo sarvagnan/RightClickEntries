@@ -110,34 +110,6 @@ final class FinderMenuTests: XCTestCase {
         XCTAssertTrue(item(named: "alpha.txt symlink", in: window).exists)
     }
 
-    func test07_deletePermanentlyAsksFirst() throws {
-        let window = openFolder(Self.fixtures)
-        let file = item(named: "delete-me.txt", in: window)
-        file.click()
-        file.rightClick()
-        choose("Delete Permanently…")
-        let delete = host.dialogs.buttons["Delete"].firstMatch
-        if !delete.waitForExistence(timeout: 10) {
-            attach(host.debugDescription, named: "host tree")
-            XCTFail("No confirmation from the host app")
-        }
-        delete.click()
-        finder.activate()
-        XCTAssertTrue(waitForDisappearance(of: "delete-me.txt", in: window))
-        XCTAssertEqual(hostActivationPolicy, .accessory, "The host should hide its Dock icon once the alert closes")
-    }
-
-    func test08_deletePermanentlyWithOptionSkipsTheConfirmation() throws {
-        let window = openFolder(Self.fixtures)
-        let file = item(named: "delete-me-too.txt", in: window)
-        file.click()
-        file.rightClick()
-        let entry = menuItem("Delete Permanently…")
-        XCUIElement.perform(withKeyModifiers: .option) { entry.click() }
-        XCTAssertTrue(waitForDisappearance(of: "delete-me-too.txt", in: window))
-        XCTAssertFalse(host.dialogs.firstMatch.exists, "Option should skip the confirmation")
-    }
-
     func test09_checksumsWindowShowsDigests() throws {
         let window = openFolder(Self.fixtures)
         let file = item(named: "abc.txt", in: window)
@@ -456,8 +428,8 @@ final class FinderMenuTests: XCTestCase {
         // The Add Command picker: every command with what it does.
         let picker = settings.sheets.firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "No Add Command picker")
-        XCTAssertTrue(picker.staticTexts["Deletes the selection right away, skipping the Trash."].exists,
-                      "The picker doesn't explain Delete Permanently")
+        XCTAssertTrue(picker.staticTexts["Renames many items at once with steps you build, showing every new name first."].exists,
+                      "The picker doesn't explain Batch Rename")
         control("command-rename", orLabel: "Batch Rename…", in: picker).click()
         screenshot(picker, "Add Command")
         control("add-command", orLabel: "Add", in: picker).click()
@@ -511,10 +483,10 @@ final class FinderMenuTests: XCTestCase {
                 // Undo history lasts only as long as the app, so it may be empty here.
                 XCTAssertTrue(main.buttons["Undo"].exists || main.staticTexts["Nothing to Undo"].exists, "The Undo section is blank")
             case "guide":
-                control("guide-deletePermanently", orLabel: "Delete Permanently", in: main).click()
-                let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'rm -r' OR label CONTAINS 'rm -r'")).firstMatch
-                XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn't say how Delete Permanently works")
-                screenshot(main, "guide-delete")
+                control("guide-copyTo", orLabel: "Copy To", in: main).click()
+                let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'APFS clones' OR label CONTAINS 'APFS clones'")).firstMatch
+                XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn't say how Copy To works")
+                screenshot(main, "guide-copy")
             default:
                 break
             }

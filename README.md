@@ -31,7 +31,6 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Compress ▸ ZIP, TAR.GZ, TAR.BZ2, TAR.XZ, TAR (and 7z, 7z with password, if 7-Zip is installed) | a selection |
 | Expand | archives only |
 | Copy To / Move To ▸ recent folders, Choose Folder… (conflict choices, merge, optional SHA-256 verify) | a selection |
-| Delete Permanently… (hold Option to skip the confirmation) | a selection |
 
 ## The Finder Tools window
 
@@ -66,8 +65,7 @@ The preview on the right draws the menu Finder would show for a sample file (or 
 
 Some changes need an administrator:
 - changing an item's owner or group;
-- changing permissions or ACLs on items you don't own;
-- deleting items you can't delete.
+- changing permissions or ACLs on items you don't own.
 
 For these, Finder Tools asks with the standard macOS administrator prompt each time, then runs just those commands as root. They're written to a private temporary script, and no root process stays running.
 

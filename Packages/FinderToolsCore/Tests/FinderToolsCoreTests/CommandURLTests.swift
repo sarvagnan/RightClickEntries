@@ -8,8 +8,7 @@ struct CommandURLTests {
             action: .newFile(template: "Shell Script.sh"),
             menuKind: .items,
             selection: ["/tmp/with space", "/tmp/new\nline", "/tmp/café", "/tmp/%20literal", "/tmp/a+b=c&d?"],
-            folder: "/tmp/",
-            optionKey: true
+            folder: "/tmp/"
         )
         let url = try CommandURL.encode(envelope)
         #expect(url.scheme == "findertools")
@@ -17,7 +16,7 @@ struct CommandURLTests {
     }
 
     @Test(arguments: [MenuAction.copyPath(.hfs), .toggleFlag(.locked), .openWith(appPath: "/Applications/Ä.app"),
-                      .checksums, .deleteImmediately, .makeSymlink, .openInTerminal(appPath: "/x"),
+                      .checksums, .makeSymlink, .openInTerminal(appPath: "/x"),
                       .rename, .compress(.tarXz, withPassword: true), .expand, .copyTo(folder: nil), .moveTo(folder: "/V/x")])
     func everyActionRoundTrips(_ action: MenuAction) throws {
         let envelope = CommandEnvelope(action: action, menuKind: .toolbar, selection: [], folder: nil)
@@ -64,12 +63,10 @@ struct EnvelopeTargetTests {
     }
 
     @Test func onlyWindowedCommandsTakeFocus() {
-        func needs(_ action: MenuAction, option: Bool = false) -> Bool {
-            CommandEnvelope(action: action, menuKind: .items, selection: ["/a"], folder: nil, optionKey: option).needsActivation
+        func needs(_ action: MenuAction) -> Bool {
+            CommandEnvelope(action: action, menuKind: .items, selection: ["/a"], folder: nil).needsActivation
         }
         #expect(needs(.checksums))
-        #expect(needs(.deleteImmediately))
-        #expect(!needs(.deleteImmediately, option: true))
         #expect(!needs(.copyPath(.posix)) && !needs(.makeSymlink) && !needs(.openInTerminal(appPath: "/x")))
         #expect(needs(.rename) && needs(.copyTo(folder: nil)) && !needs(.copyTo(folder: "/x")))
         #expect(needs(.compress(.sevenZip, withPassword: true)) && !needs(.compress(.zip, withPassword: false)))

@@ -121,7 +121,7 @@ extension MenuKind {
 /// discovers (templates, editors, recent folders, scripts).
 public enum BuiltIn: String, Codable, CaseIterable, Sendable {
     case copyPath, newFile, makeSymlink, openInTerminal, openWith, rename, dates, permissions, flags, checksums,
-         accessControl, compareFiles, compareFolders, showSizes, compress, expand, copyTo, moveTo, scripts, deletePermanently
+         accessControl, compareFiles, compareFolders, showSizes, compress, expand, copyTo, moveTo, scripts
 
     public var title: String {
         switch self {
@@ -144,7 +144,6 @@ public enum BuiltIn: String, Codable, CaseIterable, Sendable {
         case .copyTo: "Copy To ▸"
         case .moveTo: "Move To ▸"
         case .scripts: "Scripts ▸"
-        case .deletePermanently: "Delete Permanently…"
         }
     }
 }
@@ -201,17 +200,45 @@ public struct MenuLayout: Codable, Hashable, Sendable {
         .builtIn(.accessControl), .builtIn(.compareFiles), .builtIn(.compareFolders), .builtIn(.showSizes),
         .separator,
         .builtIn(.compress), .builtIn(.expand), .builtIn(.copyTo), .builtIn(.moveTo), .builtIn(.scripts),
-        .separator,
-        .builtIn(.deletePermanently),
     ].map { LayoutEntry($0) })])
 
     public static var url: URL { MenuConfigStore.directory.appending(path: "MenuLayout.json") }
 
     public static func load(from url: URL = url) -> MenuLayout {
         guard let data = try? Data(contentsOf: url),
-              let layout = try? JSONDecoder().decode(MenuLayout.self, from: data),
+              let layout = try? JSONDecoder().decode(MenuLayout.self, from: removingRetiredBuiltIns(data)),
               layout.version == currentVersion else { return .standard }
         return layout
+    }
+
+    /// Built-ins that no longer exist. Saved layouts drop them, rather than failing to load and
+    /// falling back to the standard menu.
+    static let retiredBuiltIns: Set<String> = ["deletePermanently"]
+
+    /// Removes retired built-ins from saved layout JSON, plus any separators left at the end of a list.
+    static func removingRetiredBuiltIns(_ data: Data) -> Data {
+        func item(_ value: Any) -> [String: Any]? {
+            guard let object = value as? [String: Any] else { return nil }
+            return object["item"] as? [String: Any] ?? object
+        }
+        func isRetired(_ value: Any) -> Bool {
+            guard let builtIn = item(value)?["builtIn"] as? [String: Any], let name = builtIn["_0"] as? String else { return false }
+            return retiredBuiltIns.contains(name)
+        }
+        func prune(_ value: Any) -> Any {
+            if let array = value as? [Any] {
+                var kept = array.filter { !isRetired($0) }
+                if kept.count < array.count {
+                    while let last = kept.last, item(last)?["separator"] != nil { kept.removeLast() }
+                }
+                return kept.map(prune)
+            }
+            if let object = value as? [String: Any] { return object.mapValues(prune) }
+            return value
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data),
+              let cleaned = try? JSONSerialization.data(withJSONObject: prune(json)) else { return data }
+        return cleaned
     }
 
     public func save(to url: URL = MenuLayout.url) throws {
@@ -312,7 +339,6 @@ extension MenuLayout {
         case .compareFolders: return entry { $0 == .compareFolders }
         case .showSizes: return entry { $0 == .showSizes }
         case .expand: return entry { $0 == .expand }
-        case .deletePermanently: return entry { $0 == .deleteImmediately }
         }
     }
 }

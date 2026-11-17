@@ -115,7 +115,7 @@ extension BuiltIn {
         case .change: .orange
         case .inspect: .teal
         case .archives: .brown
-        case .transfer: self == .deletePermanently ? .red : .indigo
+        case .transfer: .indigo
         case .scripts: .green
         }
     }

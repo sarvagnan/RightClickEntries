@@ -54,8 +54,6 @@ mkdir -p "$fixtures/Folder"
 echo a > "$fixtures/alpha.txt"
 echo b > "$fixtures/café with space.txt"
 printf abc > "$fixtures/abc.txt"
-echo d > "$fixtures/delete-me.txt"
-echo d > "$fixtures/delete-me-too.txt"
 for name in ren-a ren-b dates perms zip-me copy-me; do echo "$name" > "$fixtures/$name.txt"; done
 chmod 644 "$fixtures/perms.txt"
 mkdir -p "$fixtures/Dest" "$fixtures/SyncPair/SyncL" "$fixtures/SyncPair/SyncR"

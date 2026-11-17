@@ -11,7 +11,6 @@ struct CommandInfoTests {
             #expect(!command.plainTitle.contains("▸") && !command.plainTitle.contains("…"), "\(command) title")
         }
         #expect(BuiltIn.compareFiles.plainTitle == "Compare in Compare App")
-        #expect(BuiltIn.deletePermanently.info.optionKey != nil)
     }
 
     @Test func everyGroupHasCommands() {

@@ -13,17 +13,14 @@ public struct CommandEnvelope: Codable, Equatable, Sendable {
     public var selection: [String]
     /// The folder Finder is showing, or the sidebar item that was clicked.
     public var folder: String?
-    /// Option was held when the item was chosen (for example, to skip a confirmation).
-    public var optionKey: Bool
 
     public init(action: MenuAction, menuKind: MenuKind, selection: [String], folder: String?,
-                optionKey: Bool = false, protocolVersion: Int = CommandEnvelope.currentProtocolVersion) {
+                protocolVersion: Int = CommandEnvelope.currentProtocolVersion) {
         self.protocolVersion = protocolVersion
         self.action = action
         self.menuKind = menuKind
         self.selection = selection
         self.folder = folder
-        self.optionKey = optionKey
     }
 
     /// What most actions work on: the selection, or the folder when nothing is selected.
@@ -38,7 +35,6 @@ public struct CommandEnvelope: Codable, Equatable, Sendable {
         switch action {
         case .checksums, .rename, .editDates, .editPermissions, .compareFolders, .showSizes, .editACL: true
         case let .runScript(_, showsOutput): showsOutput
-        case .deleteImmediately: !optionKey
         case let .compress(_, withPassword): withPassword
         case let .copyTo(folder), let .moveTo(folder): folder == nil
         default: false

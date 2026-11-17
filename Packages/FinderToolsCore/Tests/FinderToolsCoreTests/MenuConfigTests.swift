@@ -21,7 +21,7 @@ struct MenuConfigTests {
         #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Make Symlink", "Open in Terminal", "Open With ▸", "—",
                                  "Batch Rename…", "Change Dates…", "Permissions…", "Toggle Flag ▸", "Checksums…",
                                  "Access Control…", "Show Sizes…", "—",
-                                 "Compress ▸", "Copy To ▸", "Move To ▸", "—", "Delete Permanently…"])
+                                 "Compress ▸", "Copy To ▸", "Move To ▸"])
     }
 
     @Test func expandNeedsArchivesAndCompressOffers7zOnlyWithSevenZip() {

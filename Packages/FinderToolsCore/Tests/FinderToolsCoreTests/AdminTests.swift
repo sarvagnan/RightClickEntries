@@ -37,7 +37,6 @@ struct AdminTests {
         #expect(Admin.chown(owner: nil, group: "staff", recursive: false, paths: ["/a"]) == ["/usr/sbin/chown", "--", ":staff", "/a"])
         #expect(Admin.chown(owner: nil, group: nil, recursive: false, paths: ["/a"]) == nil)
         #expect(Admin.chmod(0o4755, path: "/a") == ["/bin/chmod", "4755", "/a"])
-        #expect(Admin.remove(["/a", "/b"]) == ["/bin/rm", "-rf", "--", "/a", "/b"])
     }
 
     @Test func aclReplacementSyntaxWorksWithChmod() throws {

@@ -7,7 +7,6 @@ public enum MenuAction: Codable, Hashable, Sendable {
     case makeSymlink
     case toggleFlag(FileFlag)
     case checksums
-    case deleteImmediately
     case openWith(appPath: String)
     case openInTerminal(appPath: String)
     case rename

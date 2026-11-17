@@ -252,9 +252,6 @@ extension MenuConfig {
                                         requires: manifest.requires ?? .none, extensions: manifest.extensions))
             }))
         }
-        nodes.append(.separator)
-        nodes.append(.entry(MenuEntry("Delete Permanently…", symbol: "trash.slash", action: .deleteImmediately,
-                                      menus: itemMenus, requires: .selection)))
         return MenuConfig(nodes: nodes)
     }
 }

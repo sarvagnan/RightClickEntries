@@ -103,6 +103,28 @@ struct LayoutTests {
         try Data("{broken".utf8).write(to: url)
         #expect(MenuLayout.load(from: url) == .standard)
     }
+
+    @Test func savedLayoutsDropRetiredCommands() throws {
+        let f = try Fixture()
+        let url = f.root.appending(path: "MenuLayout.json")
+        let json = """
+            {"version": 1, "rules": [{"id": "6F1C2D3E-0000-4000-8000-000000000001", "name": "Mine", "enabled": false,
+              "visibility": {"match": "all", "conditions": []},
+              "entries": [
+                {"id": "6F1C2D3E-0000-4000-8000-000000000002", "hideIcon": false, "item": {"builtIn": {"_0": "copyPath"}}},
+                {"id": "6F1C2D3E-0000-4000-8000-000000000003", "hideIcon": false, "item": {"separator": {}}},
+                {"id": "6F1C2D3E-0000-4000-8000-000000000004", "hideIcon": false, "item": {"builtIn": {"_0": "deletePermanently"}}},
+                {"id": "6F1C2D3E-0000-4000-8000-000000000005", "hideIcon": false, "item": {"submenu": {"title": "More",
+                  "items": [{"builtIn": {"_0": "deletePermanently"}}, {"builtIn": {"_0": "rename"}}]}}}
+              ]}]}
+            """
+        try Data(json.utf8).write(to: url)
+        let layout = MenuLayout.load(from: url)
+        #expect(layout != .standard, "A retired command shouldn't throw away the whole layout")
+        #expect(layout.rules.map(\.name) == ["Mine"] && layout.rules[0].enabled == false)
+        #expect(layout.rules[0].entries.map(\.item) == [.builtIn(.copyPath), .separator,
+                                                        .submenu(title: "More", items: [.builtIn(.rename)])])
+    }
 }
 
 struct EditorScenarioTests {

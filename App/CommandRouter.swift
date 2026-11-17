@@ -63,9 +63,6 @@ final class CommandRouter {
                     ChecksumView(model: ChecksumModel(files: files))
                 }
 
-            case .deleteImmediately:
-                try await deleteImmediately(items, confirm: !envelope.optionKey)
-
             case let .openWith(appPath):
                 try await open(items, with: appPath)
 
@@ -389,48 +386,6 @@ final class CommandRouter {
 
     // MARK: Actions
 
-    private func deleteImmediately(_ items: [URL], confirm: Bool) async throws {
-        let plan = await Task.detached { Delete.plan(items) }.value
-        if confirm {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Permanently delete \(plan.summary)?"
-            let how = "They skip the Trash, so they can't be put back, and Undo can't restore them. "
-                + "Each item and everything inside it is removed straight away, like rm -r in Terminal. "
-                + "Hold Option when you choose Delete Permanently to skip this question."
-            alert.informativeText = items.count <= 5
-                ? items.map { PathFormat.posixPath($0) }.joined(separator: "\n") + "\n\n" + how
-                : how
-            alert.addButton(withTitle: "Delete")
-            alert.addButton(withTitle: "Cancel")
-            alert.buttons[0].hasDestructiveAction = true
-            let help = GuideHelp(command: .deletePermanently)
-            alert.showsHelp = true
-            alert.delegate = help
-            let response = await app.windows.runModal(alert)
-            withExtendedLifetime(help) {}
-            guard response == .alertFirstButtonReturn else { return }
-        }
-        let failures = await Task.detached { Delete.apply(plan) }.value
-        if failures.isEmpty { return }
-        let names = failures.map { "\($0.url.lastPathComponent): \($0.message)" }.joined(separator: "\n")
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Couldn't delete \(count(failures.map(\.url), "item"))"
-        alert.informativeText = names + "\n\nDelete as an administrator instead? macOS asks for your password, then /bin/rm -rf removes only these items. This can't be undone."
-        alert.addButton(withTitle: "Delete as Administrator…")
-        alert.addButton(withTitle: "Cancel")
-        alert.buttons[0].hasDestructiveAction = true
-        guard await app.windows.runModal(alert) == .alertFirstButtonReturn else {
-            throw Failure("Couldn't delete \(count(failures.map(\.url), "item")):\n\(names)")
-        }
-        let paths = failures.map { PathFormat.posixPath($0.url) }
-        await app.jobs.run("Delete as administrator") { _, _ in
-            try Admin.run([Admin.remove(paths)], reason: "Finder Tools needs to permanently delete \(paths.count) item\(paths.count == 1 ? "" : "s").")
-            return nil
-        }
-    }
-
     private func open(_ urls: [URL], with appPath: String) async throws {
         let appURL = URL(filePath: appPath, directoryHint: .isDirectory)
         guard FileManager.default.fileExists(atPath: appPath) else { throw Failure("\(appURL.lastPathComponent) isn't installed.") }
@@ -456,18 +411,5 @@ final class CommandRouter {
 
     private func checksumTitle(_ files: [URL]) -> String {
         files.count == 1 ? "Checksums: \(files[0].lastPathComponent)" : "Checksums: \(files.count) files"
-    }
-}
-
-/// The ? button on an alert: opens the Command Guide at the command.
-final class GuideHelp: NSObject, NSAlertDelegate {
-    let command: BuiltIn
-
-    init(command: BuiltIn) { self.command = command }
-
-    func alertShowHelp(_ alert: NSAlert) -> Bool {
-        let command = command
-        MainActor.assumeIsolated { AppModel.current?.showGuide(command) }
-        return true
     }
 }

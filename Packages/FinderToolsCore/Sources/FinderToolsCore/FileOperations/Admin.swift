@@ -22,10 +22,6 @@ public enum Admin {
         ["/bin/chmod", String(format: "%04o", mode & 0o7777), path]
     }
 
-    public static func remove(_ paths: [String]) -> Command {
-        ["/bin/rm", "-rf", "--"] + paths
-    }
-
     /// Replaces an item's ACL: clear it, then add each entry at its position.
     public static func replaceACL(_ entries: [ACLEntry], path: String) -> [Command] {
         [["/bin/chmod", "-N", path]] + entries.enumerated().map { index, entry in
