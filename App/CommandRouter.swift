@@ -322,7 +322,7 @@ final class CommandRouter {
                 model.finish(status)
                 if status != 0 {
                     if !showOutput { showWindow() }
-                    fail("\(script.title) exited with status \(status)")
+                    fail("\(script.title) exited with status \(status). Its output window shows what it printed; to change the script, choose Edit in Finder Tools ▸ Scripts.")
                 }
             case .failure(is CancellationError):
                 model.finish(nil, cancelled: true)

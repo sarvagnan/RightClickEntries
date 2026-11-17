@@ -102,8 +102,12 @@ private struct DateRow: View {
                     .labelsHidden()
                 Button("Now") { field.date = Date() }
                 Spacer()
+                // The label sits outside the field, so all ten digits fit.
+                Text("Unix").foregroundStyle(Color.secondaryText)
                 TextField("Unix time", value: unixSeconds, format: .number.grouping(.never))
-                    .frame(width: 124)
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 104)
                     .accessibilityLabel("\(field.kind.title) as Unix time")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(Color.secondaryText)

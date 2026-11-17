@@ -122,7 +122,7 @@ struct CompressIntent: AppIntent {
 struct FinderToolsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: CopyPathIntent(), phrases: ["Copy path with \(.applicationName)"],
-                    shortTitle: "Copy Path", systemImageName: "doc.on.doc")
+                    shortTitle: "Copy Path", systemImageName: "doc.plaintext")
         AppShortcut(intent: ChecksumIntent(), phrases: ["Get a checksum with \(.applicationName)"],
                     shortTitle: "Get Checksum", systemImageName: "number")
         AppShortcut(intent: CompressIntent(), phrases: ["Compress files with \(.applicationName)"],

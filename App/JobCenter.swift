@@ -62,7 +62,7 @@ final class JobCenter {
                     fail("\(title) failed: \(partial.message)" + (partial.entry.steps.isEmpty ? "" : " Undo reverses what was done."))
                 }
             } else if !(error is CancellationError || (error as? Admin.Failure)?.cancelled == true) {
-                fail("\(title) failed: \(describe(error))")
+                fail("\(title) failed: \(describe(error)) \(Problem(error).advice)")
             }
             return false
         }
@@ -88,7 +88,7 @@ final class JobCenter {
             } catch let failure as Admin.Failure where failure.cancelled {
                 // Dismissed the password prompt: leave it undoable.
             } catch {
-                fail("Couldn’t undo \(entry.title): \(describe(error))")
+                fail("Couldn’t undo \(entry.title): \(describe(error)) \(Problem(error).advice)")
             }
             return
         }
@@ -97,7 +97,7 @@ final class JobCenter {
         if let redo { redoStack.append(redo) }
         if !failures.isEmpty {
             fail("Couldn’t fully undo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
-                .joined(separator: "; "))
+                .joined(separator: "; ") + ". The rest was undone; the items listed may have been moved or changed since.")
         }
     }
 

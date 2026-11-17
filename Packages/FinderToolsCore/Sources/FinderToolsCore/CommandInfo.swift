@@ -24,7 +24,7 @@ extension BuiltIn {
     /// The SF Symbol Finder’s menu shows for it.
     public var symbol: String {
         switch self {
-        case .copyPath: "doc.on.doc"
+        case .copyPath: "doc.plaintext"
         case .newFile: "doc.badge.plus"
         case .makeSymlink: "link"
         case .openInTerminal: "terminal"
@@ -36,7 +36,7 @@ extension BuiltIn {
         case .checksums: "number"
         case .accessControl: "person.2.badge.key"
         case .compareFiles: "rectangle.split.2x1"
-        case .compareFolders: "folder.badge.gearshape"
+        case .compareFolders: "arrow.left.arrow.right.square"
         case .showSizes: "chart.pie"
         case .compress: "archivebox"
         case .expand: "tray.and.arrow.up"

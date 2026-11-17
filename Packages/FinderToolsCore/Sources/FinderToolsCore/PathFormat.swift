@@ -48,7 +48,7 @@ public enum PathFormat {
 
         public var description: String {
             switch self {
-            case let .notOnNetworkVolume(path): "\(path) isn't on a network volume."
+            case let .notOnNetworkVolume(path): "\(path) isn’t on a network volume."
             }
         }
     }

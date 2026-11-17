@@ -11,7 +11,7 @@ struct ShortcutsReference: View {
     private let groups: [Group] = [
         Group(title: "Anywhere in Finder Tools", rows: [
             ("Settings", "⌘,"), ("New Rule", "⌘N"), ("Add Template Files", "⌥⌘N"),
-            ("Undo or Redo the latest change", "⌘Z  ⇧⌘Z"), ("Undo or Redo a file operation", "⌥⌘Z  ⇧⌥⌘Z"),
+            ("Undo or Redo the latest change", "⌘Z  ⇧⌘Z"), ("Undo or Redo a file operation", "⌥⌘Z  ⌥⇧⌘Z"),
             ("Find Command in the Guide", "⌘F"), ("Show the sections", "⌘1 … ⌘6"), ("Show or Hide Sidebar", "⌃⌘S"),
             ("Show or Hide Menu Preview", "⌥⌘P"), ("Make Text Bigger, Smaller, Actual Size", "⌘+  ⌘−  ⌘0"),
             ("Check Setup Again", "⌘R"), ("Close Window", "⌘W"),

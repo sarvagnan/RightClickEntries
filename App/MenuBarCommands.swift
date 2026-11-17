@@ -179,6 +179,15 @@ private struct RuleCommands: View {
             .disabled(item == nil || item?.item == .separator)
         Button("Remove Item") { editor.removeSelectedItem() }
             .disabled(item == nil)
+        Button("Edit Submenu…") { ask(.editSubmenu) }
+            .disabled({ if case .submenu? = item?.item { false } else { true } }())
+        Menu("Remove Condition") {
+            let conditions = editor.selectedRule?.visibility.conditions ?? []
+            ForEach(Array(conditions.enumerated()), id: \.offset) { index, condition in
+                Button(condition.title) { editor.removeCondition(at: index) }
+            }
+        }
+        .disabled(!editing || (editor.selectedRule?.visibility.conditions.isEmpty ?? true))
         Divider()
         Button("Move Rule Up") { editor.moveSelectedRule(by: -1) }
             .disabled(!editing || !editor.canMoveSelectedRule(by: -1))

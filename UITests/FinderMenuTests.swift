@@ -453,8 +453,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
 
         let again = openMain("menu")
         control("menu-more", orLabel: "More", in: again).click()
-        again.menuItems["Reset to Standard Menu…"].click()
-        host.buttons["Reset Menu"].click()
+        again.menuItems["Reset Finder Menu to Standard…"].click()
+        host.buttons["Reset Finder Menu"].click()
         again.typeKey("w", modifierFlags: .command)
     }
 
@@ -482,7 +482,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCTAssertTrue(main.staticTexts["Separator"].waitForNonExistence(timeout: 5), "Edit ▸ Undo didn’t remove it")
         bar.menuBarItems["Rule"].click()
         host.menuItems["Reset Finder Menu to Standard…"].click()
-        let confirm = host.buttons["Reset Menu"]
+        let confirm = host.buttons["Reset Finder Menu"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset didn’t ask first")
         confirm.click()
         XCTAssertTrue(main.staticTexts["New Rule"].waitForNonExistence(timeout: 5), "Reset didn’t remove the new rule")

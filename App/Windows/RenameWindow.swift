@@ -97,6 +97,24 @@ final class RenameModel {
     let inputs: [RenameInput]
     let caseSensitive: Bool
     var rules: [EditableRule] = [EditableRule(kind: .replace)] { didSet { updatePlan() } }
+    /// The step last clicked or typed in, for the Rename menu's step commands; the last step
+    /// when none has been.
+    var selectedStep: UUID?
+
+    var currentStepIndex: Int? {
+        rules.firstIndex { $0.id == selectedStep } ?? (rules.isEmpty ? nil : rules.count - 1)
+    }
+
+    func moveCurrentStep(by offset: Int) {
+        guard let index = currentStepIndex, rules.indices.contains(index + offset) else { return }
+        rules.swapAt(index, index + offset)
+    }
+
+    func removeCurrentStep() {
+        guard let index = currentStepIndex else { return }
+        rules.remove(at: index)
+        selectedStep = nil
+    }
     private(set) var plan = RenamePlan(items: [])
     var presets: [RenamePreset] = [] { didSet { savePresets() } }
     var isRenaming = false
@@ -154,6 +172,7 @@ struct RenameView: View {
                 VStack(spacing: 8) {
                     ForEach(Array($model.rules.enumerated()), id: \.element.id) { index, $rule in
                         StepRow(number: index + 1, rule: $rule, focusOnAppear: index == 0,
+                                select: { model.selectedStep = rule.id },
                                 canMoveUp: index > 0,
                                 canMoveDown: index < model.rules.count - 1,
                                 move: { offset in move(rule.id, by: offset) },
@@ -207,10 +226,17 @@ struct RenameView: View {
             .menu("Add Step", EditableRule.Kind.allCases.map { kind in
                 .button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
             }),
-            .button("Remove Last Step", enabled: !model.rules.isEmpty) { model.rules.removeLast() },
+            .button("Move Step Up", key: .upArrow, modifiers: [.command, .option],
+                    enabled: (model.currentStepIndex ?? 0) > 0) { model.moveCurrentStep(by: -1) },
+            .button("Move Step Down", key: .downArrow, modifiers: [.command, .option],
+                    enabled: model.currentStepIndex.map { $0 < model.rules.count - 1 } ?? false) { model.moveCurrentStep(by: 1) },
+            .button("Remove Step", enabled: !model.rules.isEmpty) { model.removeCurrentStep() },
             .divider("steps"),
             .menu("Presets", model.presets.map { preset in .button(preset.name) { model.apply(preset: preset) } }
-                + [.divider("presets"), .button("Save Steps as Preset…") { showingSavePreset = true }]),
+                + [.divider("presets"), .button("Save Steps as Preset…") { showingSavePreset = true },
+                   .menu("Delete Preset", enabled: !model.presets.isEmpty, model.presets.map { preset in
+                       .button(preset.name) { model.presets.removeAll { $0.id == preset.id } }
+                   })]),
             .divider("go"),
             .button("Rename", key: .return, enabled: model.plan.canApply && !model.isRenaming) { onRename(model.plan) },
         ])
@@ -291,6 +317,8 @@ private struct StepRow: View {
     @Binding var rule: EditableRule
     /// The first step’s text field takes focus when the window opens, ready to type.
     let focusOnAppear: Bool
+    /// Makes this the step the Rename menu acts on.
+    let select: () -> Void
     @FocusState private var textFocused: Bool
     let canMoveUp: Bool
     let canMoveDown: Bool
@@ -308,6 +336,7 @@ private struct StepRow: View {
                 .labelsHidden()
                 .fixedSize()
                 fields
+                    .onChange(of: textFocused) { if textFocused { select() } }
                     .onAppear {
                         guard focusOnAppear else { return }
                         DispatchQueue.main.async { textFocused = true }

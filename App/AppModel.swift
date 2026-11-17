@@ -112,7 +112,7 @@ final class AppModel {
         let alert = NSAlert()
         alert.messageText = "Reset Finder’s menu to the standard one?"
         alert.informativeText = "Your rules are replaced with the single standard rule. This can’t be undone."
-        alert.addButton(withTitle: "Reset Menu")
+        alert.addButton(withTitle: "Reset Finder Menu")
         alert.addButton(withTitle: "Cancel")
         alert.buttons[0].hasDestructiveAction = true
         Task {
@@ -184,9 +184,18 @@ final class AppModel {
 enum Notifier {
     /// Failures notify; successes stay quiet.
     static func post(_ message: String) {
-        Task {
+        Task { @MainActor in
             let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+            guard (try? await center.requestAuthorization(options: [.alert])) == true else {
+                // Notifications are off for Finder Tools: say it in an alert instead, so a
+                // failure is never silent.
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Finder Tools couldn’t finish"
+                alert.informativeText = message
+                _ = await AppModel.current?.windows.runModal(alert)
+                return
+            }
             let content = UNMutableNotificationContent()
             content.title = "Finder Tools"
             content.body = message

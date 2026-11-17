@@ -32,10 +32,13 @@ final class MenuEditorModel {
 
     /// A sheet or prompt the Rule menu asked the editor to show.
     enum Request: Equatable {
-        case addCommand, addApp, addSubmenu
+        case addCommand, addApp, addSubmenu, editSubmenu
     }
 
     var request: Request?
+
+    /// Set by New Rule so the new rule's name field takes focus, ready to type.
+    var pendingNameFocus = false
 
     init(publisher: ConfigPublisher) {
         self.publisher = publisher
@@ -132,6 +135,11 @@ final class MenuEditorModel {
         perform(offset < 0 ? "Move Rule Up" : "Move Rule Down") { layout.rules.swapAt(index, index + offset) }
     }
 
+    func removeCondition(at index: Int) {
+        guard let rule = selectedIndex, layout.rules[rule].visibility.conditions.indices.contains(index) else { return }
+        perform("Remove Condition") { layout.rules[rule].visibility.conditions.remove(at: index) }
+    }
+
     func toggleSelectedRule() {
         guard let rule = selectedIndex else { return }
         let on = layout.rules[rule].enabled
@@ -154,6 +162,7 @@ final class MenuEditorModel {
         let rule = MenuRule(name: "New Rule", visibility: .init(conditions: [.fileExtension(["txt"])]), entries: [])
         perform("New Rule") { layout.rules.append(rule) }
         selection = rule.id
+        pendingNameFocus = true
     }
 
     func duplicate(_ id: MenuRule.ID) {
@@ -224,7 +233,7 @@ struct MenuEditorView: View {
                     Button("Duplicate Rule") { model.selection.map(model.duplicate) }.disabled(model.selection == nil)
                     Button("Delete Rule") { model.selection.map(model.remove) }.disabled(model.selection == nil)
                     Divider()
-                    Button("Reset to Standard Menu…") { onReset() }
+                    Button("Reset Finder Menu to Standard…") { onReset() }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
@@ -301,6 +310,7 @@ private struct RuleEditor: View {
     @Binding var rule: MenuRule
     let scripts: [Script]
     @Bindable var model: MenuEditorModel
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         Form {
@@ -309,6 +319,7 @@ private struct RuleEditor: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Rule name").font(.caption).foregroundStyle(Color.secondaryText)
                         TextField("Rule name", text: $rule.name)
+                            .focused($nameFocused)
                             .labelsHidden()
                             .textFieldStyle(.plain)
                             .font(.title2.weight(.semibold))
@@ -363,6 +374,12 @@ private struct RuleEditor: View {
             }
         }
         .formStyle(.grouped)
+        .task(id: rule.id) {
+            guard model.pendingNameFocus else { return }
+            model.pendingNameFocus = false
+            try? await Task.sleep(for: .milliseconds(150))
+            nameFocused = true
+        }
     }
 }
 
@@ -371,10 +388,10 @@ private struct RuleEditor: View {
 /// What a condition tests, for the first pop-up in its sentence.
 enum ConditionField: String, CaseIterable {
     case fileExtension = "Extension"
-    case fileType = "File type"
+    case fileType = "File Type"
     case kind = "Kind"
     case name = "Name"
-    case count = "Number selected"
+    case count = "Number Selected"
     case menu = "Menu"
 
     init(_ condition: Condition) {
@@ -537,7 +554,7 @@ private struct AddItemMenu: View {
             case .addCommand: pickingCommand = true
             case .addApp: chooseApp()
             case .addSubmenu: askingSubmenuTitle = true
-            case nil: return
+            case .editSubmenu, nil: return
             }
             request = nil
         }
@@ -673,6 +690,12 @@ private struct ItemList: View {
                 }
         }
         .onChange(of: focused) { if let focused { selection = focused } }
+        // Rule ▸ Edit Submenu… opens the selected submenu's sheet.
+        .onChange(of: model?.request) {
+            guard model?.request == .editSubmenu, let selection else { return }
+            model?.request = nil
+            if case .submenu = entries.first(where: { $0.id == selection })?.item { editingSubmenu = selection }
+        }
         .sheet(item: Binding(get: { editingSubmenu.map(SubmenuID.init) }, set: { editingSubmenu = $0?.id })) { submenu in
             if let index = entries.firstIndex(where: { $0.id == submenu.id }), case let .submenu(title, items) = entries[index].item {
                 SubmenuEditor(title: title, items: items, scripts: scripts, cancel: { editingSubmenu = nil }) { newTitle, newItems in

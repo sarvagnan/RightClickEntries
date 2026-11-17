@@ -80,7 +80,8 @@ struct SyncView: View {
             }
             .padding(16)
 
-            if !kinds.isEmpty {
+            // Kept after a sync too, so the table doesn't jump up when nothing is left to do.
+            if !model.scanning, model.problem == nil {
                 HStack(spacing: 6) {
                     Picker("Show", selection: $filter) {
                         Text("All (\(model.actions.count))").tag(DiffKind?.none)

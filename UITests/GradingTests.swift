@@ -508,13 +508,13 @@ final class GradingTests: XCTestCase, FinderDriving {
         flow.step("added Checksums", caused: true, core, focus: focused(in: host), value: nil)
         capture(main, "flow-editor-03-added")
         // Leave the menu as it was.
-        let reset = host.menuItems["Reset to Standard Menu…"]
+        let reset = host.menuItems["Reset Finder Menu to Standard…"]
         for _ in 1...3 where !reset.exists {
             control("menu-more", orLabel: "More", in: main).click()
             _ = reset.waitForExistence(timeout: 3)
         }
         if reset.exists { reset.click() }
-        let confirm = host.buttons["Reset Menu"]
+        let confirm = host.buttons["Reset Finder Menu"]
         if confirm.waitForExistence(timeout: 5) {
             capture(XCUIScreen.main, "flow-editor-reset-confirmation")
             confirm.click()

@@ -9,7 +9,8 @@ enum TextMenus {
 
     /// Adds the submenus to the Edit menu if they aren't there (SwiftUI can rebuild it).
     static func install() {
-        guard let edit = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Edit" })?.submenu,
+        // SwiftUI names the menu bar item "Edit" but may leave its menu untitled.
+        guard let edit = NSApp.mainMenu?.items.first(where: { $0.title == "Edit" || $0.submenu?.title == "Edit" })?.submenu,
               edit.item(withTag: tag) == nil else { return }
         let separator = NSMenuItem.separator()
         separator.tag = tag

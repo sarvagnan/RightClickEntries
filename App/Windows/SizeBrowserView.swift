@@ -137,7 +137,12 @@ struct SizeBrowserView: View {
                 // Edit ▸ Copy copies the selected item's path; Delete moves it to the Trash.
                 .onCopyCommand { selected.map { [NSItemProvider(object: $0.path as NSString)] } ?? [] }
                 .onDeleteCommand { selected.map(onTrash) }
-                .onAppear { DispatchQueue.main.async { listFocused = true } }
+                .defaultFocus($listFocused, true)
+                // The table, not the footer's ? button, has focus when the window opens.
+                .task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    listFocused = true
+                }
                 // Return opens the selected folder, like double-click; ⌘↑ goes back up.
                 .onKeyPress(.return) {
                     guard let node = selected, node.isDirectory else { return .ignored }
