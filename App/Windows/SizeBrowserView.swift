@@ -120,12 +120,14 @@ struct SizeBrowserView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     .width(min: 70, ideal: 84)
+                    .alignment(.numeric)
                     TableColumn("Percent") { node in
                         Text(Self.percent(node.size, of: max(current.size, 1)))
                             .font(.content()).monospacedDigit().rowSecondaryText()
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     .width(min: 54, ideal: 64)
+                    .alignment(.numeric)
                 }
                 .contextMenu(forSelectionType: SizeNode.ID.self) { ids in
                     if let id = ids.first, let node = current.children.first(where: { $0.id == id }) { menu(for: node) }

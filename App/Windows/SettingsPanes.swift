@@ -316,7 +316,9 @@ struct ShortcutsPane: View {
                                 }
                             }
                         } icon: {
+                            // A fixed width, so every title starts at the same x whatever the symbol's width.
                             Image(systemName: command.builtIn?.symbol ?? "macwindow").foregroundStyle(Color.secondaryText)
+                                .frame(width: 20)
                         }
                     }
                 }

@@ -327,8 +327,10 @@ private struct ScriptEditor: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.title3.weight(.semibold))
                     .accessibilityIdentifier("script-title")
+                // One line: in a narrow window the file name shortens rather than the line breaking at "·".
                 Text("\(script.url.lastPathComponent) · \(script.kind.title)")
                     .font(.callout).foregroundStyle(Color.secondaryText)
+                    .lineLimit(1).truncationMode(.middle)
             }
             Spacer()
             Button("Open in \(Editing.editorName)") { edit() }
