@@ -20,13 +20,13 @@ struct TransferConflictView: View {
                 TableColumn("Item") { item in
                     HStack(spacing: 6) {
                         FileIcon(url: item.source, size: 16)
-                        Text(item.source.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                        Text(item.source.lastPathComponent).font(.content()).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                TableColumn("Compared with the one there") { item in
-                    Text(Self.comparison(item)).foregroundStyle(.secondary).lineLimit(1)
+                TableColumn("Comparison") { item in
+                    Text(Self.comparison(item)).foregroundStyle(Color.secondaryText).lineLimit(1)
                 }
-                TableColumn("Do") { item in
+                TableColumn("Action") { item in
                     Picker("Action for \(item.source.lastPathComponent)", selection: choiceBinding(item.id)) {
                         ForEach(choices(for: item), id: \.self) { Text($0.title).tag($0) }
                     }
@@ -46,7 +46,7 @@ struct TransferConflictView: View {
                 }
                 Toggle(isOn: $plan.verify) {
                     Text("Verify copies")
-                    Text("Compare SHA-256 checksums of each copy with its original.")
+                    Text("Compare SHA-256 checksums of each copy with its original.").foregroundStyle(Color.secondaryText)
                 }
             }
             .formStyle(.grouped)
@@ -103,7 +103,7 @@ struct TransferConflictView: View {
                 })
     }
 
-    /// Shows a choice when every conflict has it; setting it applies it everywhere it's allowed.
+    /// Shows a choice when every conflict has it; setting it applies it everywhere it’s allowed.
     private var applyAllBinding: Binding<ConflictChoice?> {
         Binding(get: {
             let choices = Set(conflicts.map(\.choice))

@@ -11,7 +11,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     static let hostID = "local.findertools.FinderTools"
     static let fixtures = "/Users/Shared/FinderToolsFixtures"
     static let externalVolume = "/Volumes/FTExternal"
-    /// A folder with only a couple of items, so there's empty space to right-click.
+    /// A folder with only a couple of items, so there’s empty space to right-click.
     static let roomy = "/Users/Shared/FinderToolsFixtures/Roomy"
 
     let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
@@ -49,7 +49,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         choose("Copy Path", "POSIX Path")
         try expectPasteboard("\(Self.fixtures)/alpha.txt\n\(Self.fixtures)/café with space.txt")
         XCTAssertTrue(hostIsRunning, "The click should have launched the host app")
-        // A launch from Finder shouldn't open the Setup window, so the host stays menu-bar-only.
+        // A launch from Finder shouldn’t open the Setup window, so the host stays menu-bar-only.
         XCTAssertEqual(hostActivationPolicy, .accessory)
     }
 
@@ -93,7 +93,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         try expectPasteboard("café with space.txt")
     }
 
-    /// Needs the host's config (templates), so this also proves the extension can read it.
+    /// Needs the host’s config (templates), so this also proves the extension can read it.
     func test05_newFileFromTemplate() throws {
         let window = openFolder(Self.roomy)
         emptySpace(in: window).rightClick()
@@ -120,7 +120,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let digest = host.windows["Checksums: abc.txt"].staticTexts[sha256]
         if !digest.waitForExistence(timeout: 15) {
             attach(host.debugDescription, named: "host tree")
-            XCTFail("The Checksums window didn't show the SHA-256")
+            XCTFail("The Checksums window didn’t show the SHA-256")
         }
         host.windows["Checksums: abc.txt"].typeKey("w", modifierFlags: .command)
     }
@@ -130,7 +130,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         emptySpace(in: window).rightClick()
         choose("Open in Terminal")
         let terminal = XCUIApplication(bundleIdentifier: "com.apple.Terminal")
-        XCTAssertTrue(terminal.wait(for: .runningForeground, timeout: 15), "Terminal didn't open")
+        XCTAssertTrue(terminal.wait(for: .runningForeground, timeout: 15), "Terminal didn’t open")
         terminal.terminate()
     }
 
@@ -140,7 +140,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     func test11_systemSetupReportsHealthyInstall() throws {
         let window = openMain("setup")
         let titles = ["Finder extension enabled", "Extension loaded from this copy", "App and extension from the same build",
-                      "Menu config", "Full Disk Access", "Monitored volumes"]
+                      "Finder menu saved", "Full Disk Access", "Monitored volumes"]
         for title in titles {
             let row = window.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 15), "No \(title) check")
@@ -190,7 +190,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         dates.buttons["dates-apply"].click()
 
         // Read it back through a fresh Dates window. The file is still selected, and
-        // clicking it again would start Finder's inline rename, so only right-click.
+        // clicking it again would start Finder’s inline rename, so only right-click.
         finder.activate()
         file.rightClick()
         choose("Change Dates…")
@@ -273,7 +273,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let statusItem = host.statusItems.firstMatch
         XCTAssertTrue(statusItem.waitForExistence(timeout: 5), "No menu bar item")
         statusItem.click()
-        // Search only the status item's menu: the app menu bar has its own Edit ▸ Undo.
+        // Search only the status item’s menu: the app menu bar has its own Edit ▸ Undo.
         let undo = statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Undo '")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "No Undo item")
         XCTAssertEqual(undo.title, "Undo Copy copy-me.txt")
@@ -311,7 +311,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         choose("Scripts", "Count Lines")
         let output = hostWindow("Count Lines")
         let finished = output.staticTexts["Finished"]
-        XCTAssertTrue(finished.waitForExistence(timeout: 15), "The script didn't finish")
+        XCTAssertTrue(finished.waitForExistence(timeout: 15), "The script didn’t finish")
         let text = output.descendants(matching: .staticText).matching(NSPredicate(format: "value CONTAINS 'abc.txt'")).firstMatch
         XCTAssertTrue(text.exists, "No output mentioning abc.txt")
         screenshot(output, "Script output")
@@ -324,7 +324,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         choose("Show Sizes…")
         let sizes = hostWindow("Sizes: Roomy")
         let list = sizes.descendants(matching: .any)["size-list"]
-        XCTAssertTrue(list.waitForExistence(timeout: 20), "The scan didn't finish")
+        XCTAssertTrue(list.waitForExistence(timeout: 20), "The scan didn’t finish")
         // Rows combine their children for VoiceOver, so the name can be in the label or the value.
         let row = sizes.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'big.bin' OR value CONTAINS 'big.bin'"))
         XCTAssertTrue(row.firstMatch.waitForExistence(timeout: 5), "No big.bin row")
@@ -342,7 +342,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         acl.buttons["Add entry"].click()
         acl.buttons["acl-apply"].click()
         let undo = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: acl.buttons["acl-apply"])
-        XCTAssertEqual(XCTWaiter.wait(for: [undo], timeout: 10), .completed, "Apply didn't save")
+        XCTAssertEqual(XCTWaiter.wait(for: [undo], timeout: 10), .completed, "Apply didn’t save")
         acl.radioButtons["Who Can Do What"].firstMatch.click()
         let allowed = acl.images.matching(NSPredicate(format: "label == 'Allowed'")).firstMatch
         XCTAssertTrue(allowed.waitForExistence(timeout: 5))
@@ -356,20 +356,20 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCUIElement.perform(withKeyModifiers: .command) { item(named: "abc.txt", in: window).click() }
         item(named: "abc.txt", in: window).rightClick()
         choose("Compare in FileMerge")
-        // XCUITest can't resolve FileMerge inside the VM's shared Xcode, so look for the process.
+        // XCUITest can’t resolve FileMerge inside the VM’s shared Xcode, so look for the process.
         let deadline = Date().addingTimeInterval(30)
         var running: [NSRunningApplication] = []
         while running.isEmpty, Date() < deadline {
             running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.FileMerge")
             if running.isEmpty { Thread.sleep(forTimeInterval: 0.5) }
         }
-        XCTAssertFalse(running.isEmpty, "FileMerge didn't open")
+        XCTAssertFalse(running.isEmpty, "FileMerge didn’t open")
         running.forEach { $0.terminate() }
     }
 
     // MARK: Phase 4
 
-    /// A root-owned file: Apply goes through the administrator prompt (the VM's admin/admin).
+    /// A root-owned file: Apply goes through the administrator prompt (the VM’s admin/admin).
     func test85_permissionsAsAdministrator() throws {
         let window = openFolder(Self.fixtures)
         let file = item(named: "root-owned.txt", in: window)
@@ -415,7 +415,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         pasteboard.clearContents()
         pasteboard.writeObjects([URL(filePath: "\(Self.fixtures)/abc.txt") as NSURL])
         clearPasteboard()
-        XCTAssertTrue(NSPerformService("Finder Tools: Copy POSIX Path", pasteboard), "The service isn't registered")
+        XCTAssertTrue(NSPerformService("Finder Tools: Copy POSIX Path", pasteboard), "The service isn’t registered")
         try expectPasteboard("\(Self.fixtures)/abc.txt")
     }
 
@@ -429,7 +429,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let picker = settings.sheets.firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "No Add Command picker")
         XCTAssertTrue(picker.staticTexts["Renames many items at once with steps you build, showing every new name first."].exists,
-                      "The picker doesn't explain Batch Rename")
+                      "The picker doesn’t explain Batch Rename")
         control("command-rename", orLabel: "Batch Rename…", in: picker).click()
         screenshot(picker, "Add Command")
         control("add-command", orLabel: "Add", in: picker).click()
@@ -443,12 +443,12 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         text.click()
         text.rightClick()
         XCTAssertTrue(menuItem("Batch Rename…").exists)
-        XCTAssertFalse(hasMenuItem("Copy Path"), "Everything is off, so Copy Path shouldn't show")
+        XCTAssertFalse(hasMenuItem("Copy Path"), "Everything is off, so Copy Path shouldn’t show")
         finder.typeKey(.escape, modifierFlags: [])
         let folder = item(named: "Folder", in: window)
         folder.click()
         folder.rightClick()
-        XCTAssertFalse(hasMenuItem("Batch Rename…"), "The .txt rule shouldn't match a folder")
+        XCTAssertFalse(hasMenuItem("Batch Rename…"), "The .txt rule shouldn’t match a folder")
         finder.typeKey(.escape, modifierFlags: [])
 
         let again = openMain("menu")
@@ -458,7 +458,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         again.typeKey("w", modifierFlags: .command)
     }
 
-    /// The app's own commands are in its menu bar while the main window is open.
+    /// The app’s own commands are in its menu bar while the main window is open.
     func test92_menuBarCommands() throws {
         let main = openMain("setup")
         let bar = host.menuBars.firstMatch
@@ -467,40 +467,40 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         }
         bar.menuBarItems["File"].click()
         host.menuItems["New Rule"].click()
-        XCTAssertTrue(main.staticTexts["New Rule"].waitForExistence(timeout: 5), "File ▸ New Rule didn't add a rule")
+        XCTAssertTrue(main.staticTexts["New Rule"].waitForExistence(timeout: 5), "File ▸ New Rule didn’t add a rule")
         main.typeKey("2", modifierFlags: .command)
-        XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "⌘2 didn't show Scripts")
+        XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "⌘2 didn’t show Scripts")
         bar.menuBarItems["Help"].click()
         host.menuItems["Finder Tools Help"].click()
-        XCTAssertTrue(main.descendants(matching: .any)["guide-copyPath"].waitForExistence(timeout: 5), "Help didn't open the Command Guide")
+        XCTAssertTrue(main.descendants(matching: .any)["guide-copyPath"].waitForExistence(timeout: 5), "Help didn’t open the Command Guide")
         // The Rule menu acts on the editor: add an item to the new rule, then undo it.
         main.typeKey("1", modifierFlags: .command)
         bar.menuBarItems["Rule"].click()
         host.menuItems["Add Separator"].click()
-        XCTAssertTrue(main.staticTexts["Separator"].waitForExistence(timeout: 5), "Rule ▸ Add Separator didn't add one")
+        XCTAssertTrue(main.staticTexts["Separator"].waitForExistence(timeout: 5), "Rule ▸ Add Separator didn’t add one")
         main.typeKey("z", modifierFlags: .command)
-        XCTAssertTrue(main.staticTexts["Separator"].waitForNonExistence(timeout: 5), "Edit ▸ Undo didn't remove it")
+        XCTAssertTrue(main.staticTexts["Separator"].waitForNonExistence(timeout: 5), "Edit ▸ Undo didn’t remove it")
         bar.menuBarItems["Rule"].click()
         host.menuItems["Reset Finder Menu to Standard…"].click()
         let confirm = host.buttons["Reset Menu"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset didn't ask first")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset didn’t ask first")
         confirm.click()
-        XCTAssertTrue(main.staticTexts["New Rule"].waitForNonExistence(timeout: 5), "Reset didn't remove the new rule")
+        XCTAssertTrue(main.staticTexts["New Rule"].waitForNonExistence(timeout: 5), "Reset didn’t remove the new rule")
         // Settings is its own window, with General and Shortcuts tabs.
         main.typeKey(",", modifierFlags: .command)
         let settings = hostWindow("General")
-        XCTAssertTrue(settings.staticTexts["Open at login"].waitForExistence(timeout: 5), "Settings didn't open at General")
+        XCTAssertTrue(settings.staticTexts["Open at login"].waitForExistence(timeout: 5), "Settings didn’t open at General")
         settings.toolbars.buttons["Shortcuts"].click()
         XCTAssertTrue(host.windows["Shortcuts"].waitForExistence(timeout: 5), "No Shortcuts tab")
         host.windows["Shortcuts"].typeKey("w", modifierFlags: .command)
         main.typeKey("w", modifierFlags: .command)
     }
 
-    /// The main window: every section opens, a script set up there appears in Finder's
+    /// The main window: every section opens, a script set up there appears in Finder’s
     /// menu for the right files, and opening the app again brings the window back.
     func test91_mainWindowSetsUpAScript() throws {
         let main = openMain("scripts")
-        XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "The example script isn't listed")
+        XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "The example script isn’t listed")
         control("new-script", orLabel: "New Script", in: main).click()
         main.menuItems["Shell Script"].click()
         let title = main.textFields["script-title"]
@@ -517,14 +517,14 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
             screenshot(main, section)
             switch section {
             case "templates":
-                XCTAssertTrue(main.staticTexts["Text File"].exists, "The Text File template isn't listed")
+                XCTAssertTrue(main.staticTexts["Text File"].exists, "The Text File template isn’t listed")
             case "undo":
                 // Undo history lasts only as long as the app, so it may be empty here.
                 XCTAssertTrue(main.buttons["Undo"].exists || main.staticTexts["Nothing to Undo"].exists, "The Undo section is blank")
             case "guide":
                 control("guide-copyTo", orLabel: "Copy To", in: main).click()
                 let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'APFS clones' OR label CONTAINS 'APFS clones'")).firstMatch
-                XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn't say how Copy To works")
+                XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn’t say how Copy To works")
                 screenshot(main, "guide-copy")
             default:
                 break
@@ -551,7 +551,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         selectSection("scripts", in: reopened)
         reopened.staticTexts["Hello From Test"].click()
         control("trash-script", orLabel: "Move to Trash", in: reopened).click()
-        XCTAssertTrue(reopened.staticTexts["Hello From Test"].waitForNonExistence(timeout: 5), "The script wasn't removed")
+        XCTAssertTrue(reopened.staticTexts["Hello From Test"].waitForNonExistence(timeout: 5), "The script wasn’t removed")
         reopened.typeKey("w", modifierFlags: .command)
     }
 }

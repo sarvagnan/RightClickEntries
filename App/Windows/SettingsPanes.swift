@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 // MARK: Templates
 
-/// The New File templates, as a grid of file icons: each file is one item in Finder's
+/// The New File templates, as a grid of file icons: each file is one item in Finder’s
 /// New File menu, named after the file.
 struct TemplatesPane: View {
     let app: AppModel
@@ -39,9 +39,9 @@ struct TemplatesPane: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 columns = max(1, Int((width - 40 + 14) / (116 + 14)))
             }
-            Text(error ?? "Choosing a template under New File in Finder puts a copy of it in that folder. The file's name is the menu title.")
+            Text(error ?? "Choosing a template under New File in Finder puts a copy of it in that folder. The file’s name is the menu title.")
                 .font(.callout)
-                .foregroundStyle(error == nil ? Color.secondary : .red)
+                .foregroundStyle(error == nil ? Color.secondaryText : Color.dangerText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
         }
@@ -130,7 +130,7 @@ struct TemplatesPane: View {
                     .foregroundStyle(selected ? .white : .primary)
             }
             Text(url.pathExtension.isEmpty ? "no extension" : ".\(url.pathExtension)")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Color.secondaryText)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
@@ -160,7 +160,7 @@ struct TemplatesPane: View {
                 Image(systemName: "plus").font(.title2)
                 Text("Drop files here\nor click to add").font(.caption).multilineTextAlignment(.center)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.secondaryText)
             .frame(maxWidth: .infinity, minHeight: 104)
             .background(RoundedRectangle(cornerRadius: 10).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                 .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.5)))
@@ -184,7 +184,7 @@ struct TemplatesPane: View {
             error = nil
             reload()
         } catch {
-            self.error = "Couldn't add the template: \(error.localizedDescription)"
+            self.error = "Couldn’t add the template: \(error.localizedDescription)"
         }
     }
 
@@ -205,7 +205,7 @@ struct TemplatesPane: View {
         guard target != old else { return }
         do {
             guard !FileManager.default.fileExists(atPath: folder.appending(path: target).path(percentEncoded: false)) else {
-                error = "There's already a template called \(target)."
+                error = "There’s already a template called \(target)."
                 return
             }
             try FileManager.default.moveItem(at: folder.appending(path: old), to: folder.appending(path: target))
@@ -213,7 +213,7 @@ struct TemplatesPane: View {
             error = nil
             reload()
         } catch {
-            self.error = "Couldn't rename \(old): \(error.localizedDescription)"
+            self.error = "Couldn’t rename \(old): \(error.localizedDescription)"
         }
     }
 
@@ -225,7 +225,7 @@ struct TemplatesPane: View {
             error = nil
             reload()
         } catch {
-            self.error = "Couldn't duplicate \(name): \(error.localizedDescription)"
+            self.error = "Couldn’t duplicate \(name): \(error.localizedDescription)"
         }
     }
 
@@ -235,7 +235,7 @@ struct TemplatesPane: View {
             error = nil
             reload()
         } catch {
-            self.error = "Couldn't move \(name) to the Trash: \(error.localizedDescription)"
+            self.error = "Couldn’t move \(name) to the Trash: \(error.localizedDescription)"
         }
     }
 }
@@ -259,18 +259,18 @@ struct ShortcutsPane: View {
                                 Text(command.title)
                                 if app.hotKeys.unavailable.contains(command) {
                                     Text("Another app already uses this shortcut. Pick a different one.")
-                                        .font(.caption).foregroundStyle(.orange)
+                                        .font(.caption).foregroundStyle(Color.warningText)
                                 }
                             }
                         } icon: {
-                            Image(systemName: command.builtIn?.symbol ?? "macwindow").foregroundStyle(.secondary)
+                            Image(systemName: command.builtIn?.symbol ?? "macwindow").foregroundStyle(Color.secondaryText)
                         }
                     }
                 }
             } header: {
-                Text("Work in any app. All but Open Finder Tools act on Finder's selection.")
+                Text("Work in any app. All but Open Finder Tools act on Finder’s selection.")
             } footer: {
-                Text("The first use asks for permission to control Finder.").foregroundStyle(.secondary)
+                Text("The first use asks for permission to control Finder.").foregroundStyle(Color.secondaryText)
             }
             Section("Services") {
                 LabeledContent("Finder Tools' five Services can have shortcuts too") {
@@ -319,12 +319,12 @@ struct GeneralSettings: View {
             Section {
                 Toggle(isOn: $opensAtLogin) {
                     Text("Open at login")
-                    Text(loginNote ?? "Keeps shortcuts, Services and the menu bar item ready. Otherwise Finder Tools starts the first time you use its Finder menu.")
+                    Text(loginNote ?? "Keeps shortcuts, Services and the menu bar item ready. Otherwise Finder Tools starts the first time you use its Finder menu.").foregroundStyle(Color.secondaryText)
                 }
                 .onChange(of: opensAtLogin) { setOpensAtLogin(opensAtLogin) }
                 Toggle(isOn: $showsMenuBarItem) {
                     Text("Show in menu bar")
-                    Text("Undo, progress and the Command Guide are one click away there. Without it, open Finder Tools from Applications, Spotlight or its shortcut; long operations still show their progress in a window.")
+                    Text("Undo, progress and the Command Guide are one click away there. Without it, open Finder Tools from Applications, Spotlight or its shortcut; long operations still show their progress in a window.").foregroundStyle(Color.secondaryText)
                 }
             }
             Section("Apps") {
@@ -336,7 +336,7 @@ struct GeneralSettings: View {
                 .onChange(of: terminalPath) { app.publisher.publish() }
                 if CompareTool.installed.isEmpty {
                     LabeledContent("Compare files with") {
-                        Text("Install FileMerge (Xcode), Kaleidoscope, BBEdit, VS Code or Beyond Compare").foregroundStyle(.secondary)
+                        Text("Install FileMerge (Xcode), Kaleidoscope, BBEdit, VS Code or Beyond Compare").foregroundStyle(Color.secondaryText)
                     }
                 } else {
                     Picker("Compare files with", selection: $compareTool) {
@@ -351,26 +351,26 @@ struct GeneralSettings: View {
                     }
                 } label: {
                     Text("Edit scripts and templates with")
-                    Text("Text files always open here, never in their default app, which for a shell script could run it.")
+                    Text("Text files always open here, never in their default app, which for a shell script could run it.").foregroundStyle(Color.secondaryText)
                 }
                 LabeledContent("Open With menu") {
                     Text(ConfigPublisher.installedApps(ConfigPublisher.knownEditors).map(\.name).joined(separator: ", "))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondaryText)
                 }
             }
             Section("Copying") {
                 Toggle(isOn: $verifyCopies) {
                     Text("Verify copies")
-                    Text("Compare SHA-256 checksums after Copy To and Move To. Slower for big files.")
+                    Text("Compare SHA-256 checksums after Copy To and Move To. Slower for big files.").foregroundStyle(Color.secondaryText)
                 }
             }
             Section("Optional tools") {
                 LabeledContent {
                     if let path = Archiver.sevenZipPath() {
-                        Text(path).foregroundStyle(.secondary)
+                        Text(path).foregroundStyle(Color.secondaryText)
                     } else {
                         HStack {
-                            Text("Not installed").foregroundStyle(.secondary)
+                            Text("Not installed").foregroundStyle(Color.secondaryText)
                             Button(copied ? "Copied" : "Copy Install Command") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString("brew install sevenzip", forType: .string)
@@ -380,7 +380,7 @@ struct GeneralSettings: View {
                     }
                 } label: {
                     Text("7-Zip")
-                    Text("Adds 7z and password-protected archives to Compress.")
+                    Text("Adds 7z and password-protected archives to Compress.").foregroundStyle(Color.secondaryText)
                 }
             }
         }
@@ -402,7 +402,7 @@ struct GeneralSettings: View {
             loginNote = service.status == .requiresApproval
                 ? "Allow Finder Tools in System Settings ▸ General ▸ Login Items to finish." : nil
         } catch {
-            loginNote = "Couldn't change the login item: \(error.localizedDescription)"
+            loginNote = "Couldn’t change the login item: \(error.localizedDescription)"
             opensAtLogin = service.status == .enabled
         }
     }

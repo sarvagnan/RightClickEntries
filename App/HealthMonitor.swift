@@ -94,7 +94,7 @@ final class HealthMonitor {
         let appPath = PathFormat.posixPath(Bundle.main.bundleURL)
         if normalized.isEmpty {
             return Check(id: "copy", title: title, status: .failure,
-                         detail: "macOS hasn't registered the Finder extension in this copy of Finder Tools. Register it, then turn it on if Finder still doesn't show the menu.",
+                         detail: "macOS hasn’t registered the Finder extension in this copy of Finder Tools. Register it, then turn it on if Finder still doesn’t show the menu.",
                          fix: .registerExtension)
         }
         if !normalized.contains(expected) {
@@ -127,9 +127,9 @@ final class HealthMonitor {
     }
 
     private func menuConfig() -> Check {
-        let title = "Menu config"
+        let title = "Finder menu saved"
         if let error = publisher.lastError {
-            return Check(id: "config", title: title, status: .failure, detail: "Couldn't write it: \(error)", fix: .republishConfig)
+            return Check(id: "config", title: title, status: .failure, detail: "Couldn’t write it: \(error)", fix: .republishConfig)
         }
         guard let saved = try? MenuConfigStore.load() else {
             return Check(id: "config", title: title, status: .failure,
@@ -143,7 +143,7 @@ final class HealthMonitor {
     private func fullDiskAccess() -> Check {
         let granted = FileManager.default.isReadableFile(atPath: "/Library/Application Support/com.apple.TCC/TCC.db")
         return granted
-            ? Check(id: "fda", title: "Full Disk Access", status: .ok, detail: "Granted, so macOS doesn't ask before Finder Tools works in protected folders.")
+            ? Check(id: "fda", title: "Full Disk Access", status: .ok, detail: "Granted, so macOS doesn’t ask before Finder Tools works in protected folders.")
             : Check(id: "fda", title: "Full Disk Access", status: .warning,
                     detail: "Optional. Without it, macOS asks the first time a command touches Desktop, Documents, Downloads, iCloud Drive or each external or network drive, and other apps' private data (Mail, Messages, Safari) stays unreadable, so Show Sizes undercounts there. With ad-hoc signing, grants reset on every rebuild.",
                     fix: .openFullDiskAccess)
@@ -165,7 +165,7 @@ final class HealthMonitor {
         return "\(short) (\(build))"
     }
 
-    /// Runs pluginkit, for registering and enabling this copy's extension.
+    /// Runs pluginkit, for registering and enabling this copy’s extension.
     nonisolated static func pluginkit(_ arguments: [String]) {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/pluginkit")

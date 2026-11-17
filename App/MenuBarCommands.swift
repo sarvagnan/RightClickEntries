@@ -1,9 +1,9 @@
 import FinderToolsCore
 import SwiftUI
 
-/// The app's commands in the menu bar, which shows while one of its windows is open. Every
-/// action in the windows is here too, dimmed where it doesn't apply, so each has a fixed
-/// place, a shortcut where it's common, and a name that Help's search can find.
+/// The app’s commands in the menu bar, which shows while one of its windows is open. Every
+/// action in the windows is here too, dimmed where it doesn’t apply, so each has a fixed
+/// place, a shortcut where it’s common, and a name that Help’s search can find.
 struct MenuBarCommands: Commands {
     let app: AppModel
 
@@ -89,6 +89,19 @@ struct MenuBarCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
             }
             Divider()
+            Button(app.showsMenuPreview ? "Hide Menu Preview" : "Show Menu Preview") { app.showsMenuPreview.toggle() }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+            Divider()
+            Button("Make Text Bigger") { app.textScaleStep += 1 }
+                .keyboardShortcut("+")
+                .disabled(app.textScaleStep >= TextScale.steps.count - 1)
+            Button("Make Text Smaller") { app.textScaleStep -= 1 }
+                .keyboardShortcut("-")
+                .disabled(app.textScaleStep <= 0)
+            Button("Actual Size") { app.textScaleStep = 0 }
+                .keyboardShortcut("0")
+                .disabled(app.textScaleStep == 0)
+            Divider()
             Button("Check Setup Again") {
                 app.showSetup()
             }
@@ -118,7 +131,7 @@ struct MenuBarCommands: Commands {
     }
 }
 
-/// The Finder Menu editor's commands, for the selected rule and the selected item in it.
+/// The Finder Menu editor’s commands, for the selected rule and the selected item in it.
 private struct RuleCommands: View {
     let app: AppModel
     let editor: MenuEditorModel
@@ -153,7 +166,7 @@ private struct RuleCommands: View {
         Button("Move Item Down") { editor.moveSelectedItem(by: 1) }
             .keyboardShortcut(.downArrow, modifiers: [.command, .option])
             .disabled(!editor.canMoveSelectedItem(by: 1) || !editing)
-        Button(item?.hideIcon == true ? "Show Item's Icon" : "Hide Item's Icon") { editor.toggleSelectedIcon() }
+        Button(item?.hideIcon == true ? "Show Item’s Icon" : "Hide Item’s Icon") { editor.toggleSelectedIcon() }
             .disabled(item == nil || item?.item == .separator)
         Button("Remove Item") { editor.removeSelectedItem() }
             .disabled(item == nil)

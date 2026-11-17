@@ -12,7 +12,7 @@ public struct MenuConfig: Codable, Hashable, Sendable {
         self.nodes = nodes
     }
 
-    /// Every entry in depth-first order. A menu item's tag holds its index here.
+    /// Every entry in depth-first order. A menu item’s tag holds its index here.
     public var entries: [MenuEntry] {
         var result: [MenuEntry] = []
         func walk(_ nodes: [MenuNode]) {
@@ -55,7 +55,7 @@ public struct MenuConfig: Codable, Hashable, Sendable {
             for node in nodes {
                 switch node {
                 case let .group(_, visibility, children):
-                    // A rule's items appear inline when it matches; indices still advance when it doesn't.
+                    // A rule’s items appear inline when it matches; indices still advance when it doesn’t.
                     if visibility.matches(kind: kind, selection: selection) {
                         result.append(.separator)
                         result.append(contentsOf: build(children))
@@ -220,7 +220,7 @@ extension MenuConfig {
             nodes.append(.entry(MenuEntry("Compare in \(compareTool.name)", symbol: "rectangle.split.2x1",
                                           action: .compareFiles(tool: compareTool.path), menus: itemMenus, requires: .exactlyTwoFiles)))
         }
-        nodes.append(.entry(MenuEntry("Compare Folders…", symbol: "rectangle.split.2x1.fill", action: .compareFolders,
+        nodes.append(.entry(MenuEntry("Compare Folders…", symbol: "folder.badge.questionmark", action: .compareFolders,
                                       menus: itemMenus, requires: .exactlyTwoFolders)))
         nodes.append(.entry(MenuEntry("Show Sizes…", symbol: "chart.pie", action: .showSizes)))
         nodes.append(.separator)
@@ -233,7 +233,7 @@ extension MenuConfig {
                                              menus: itemMenus, requires: .selection)))
         }
         nodes.append(.submenu(title: "Compress", symbolName: "archivebox", children: compress))
-        nodes.append(.entry(MenuEntry("Expand", symbol: "archivebox.fill", action: .expand, menus: itemMenus, requires: .archives)))
+        nodes.append(.entry(MenuEntry("Expand", symbol: "tray.and.arrow.up", action: .expand, menus: itemMenus, requires: .archives)))
         for (title, symbol, make) in [("Copy To", "doc.on.doc", { MenuAction.copyTo(folder: $0) }),
                                       ("Move To", "folder", { MenuAction.moveTo(folder: $0) })] as [(String, String, (String?) -> MenuAction)] {
             var children: [MenuNode] = recentFolders.map {

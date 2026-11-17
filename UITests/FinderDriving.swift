@@ -27,7 +27,7 @@ extension FinderDriving {
         return window
     }
 
-    /// A control found by its identifier, or by its label where SwiftUI didn't pass the
+    /// A control found by its identifier, or by its label where SwiftUI didn’t pass the
     /// identifier on (toolbar items).
     func control(_ identifier: String, orLabel label: String, in root: XCUIElement) -> XCUIElement {
         let byID = root.descendants(matching: .any)[identifier].firstMatch
@@ -85,7 +85,7 @@ extension FinderDriving {
         let field = finder.sheets.firstMatch.textFields.firstMatch.exists
             ? finder.sheets.firstMatch.textFields.firstMatch
             : finder.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "Go to Folder didn't open")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Go to Folder didn’t open")
         field.typeKey("a", modifierFlags: .command)
         field.typeText(path)
         field.typeKey(.return, modifierFlags: [])
@@ -121,20 +121,20 @@ extension FinderDriving {
     }
 
     /// An item our extension added. Finder gives every extension item the identifier
-    /// `executePlugInCommand:`, which tells them apart from Finder's own items and from the
+    /// `executePlugInCommand:`, which tells them apart from Finder’s own items and from the
     /// menu bar (File ▸ Compress, Window ▸ <window title>…) with the same titles.
     func menuItem(_ title: String) -> XCUIElement {
         let predicate = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", title)
         let item = finder.menuItems.matching(predicate).firstMatch
         if !item.waitForExistence(timeout: 5) {
             attach(finder.debugDescription, named: "context menu")
-            XCTFail("\(title) isn't in the context menu")
+            XCTFail("\(title) isn’t in the context menu")
         }
         return item
     }
 
     /// Clicks a context menu item, opening submenus along the way. Submenu items exist in
-    /// the accessibility tree before the submenu opens, so wait until they're hittable.
+    /// the accessibility tree before the submenu opens, so wait until they’re hittable.
     func choose(_ titles: String...) { choose(path: titles) }
 
     func choose(path titles: [String]) {
@@ -145,7 +145,7 @@ extension FinderDriving {
                 parent.click()
                 if !waitUntilHittable(item) {
                     attach(finder.menus.firstMatch.debugDescription, named: "context menu")
-                    XCTFail("The submenu with \(title) didn't open")
+                    XCTFail("The submenu with \(title) didn’t open")
                 }
             }
             if title == titles.last {

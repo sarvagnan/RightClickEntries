@@ -74,11 +74,14 @@ struct SyncView: View {
 
             if !kinds.isEmpty {
                 HStack(spacing: 6) {
-                    Chip(title: "All \(model.actions.count)", isOn: Binding(get: { filter == nil }, set: { if $0 { filter = nil } }))
-                    ForEach(kinds, id: \.self) { kind in
-                        Chip(title: "\(kind.title) \(count(kind))",
-                             isOn: Binding(get: { filter == kind }, set: { filter = $0 ? kind : nil }))
+                    Picker("Show", selection: $filter) {
+                        Text("All (\(model.actions.count))").tag(DiffKind?.none)
+                        ForEach(kinds, id: \.self) { kind in
+                            Text("\(kind.title) (\(count(kind)))").tag(DiffKind?.some(kind))
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
                     Spacer()
                 }
                 .padding(.horizontal, 16)
@@ -88,7 +91,7 @@ struct SyncView: View {
             if model.scanning {
                 ProgressView("Comparing…").frame(maxHeight: .infinity)
             } else if let problem = model.problem {
-                ProblemView(title: "Couldn't Compare the Folders", problem: problem, retryTitle: "Compare Again") {
+                ProblemView(title: "Couldn’t Compare the Folders", problem: problem, retryTitle: "Compare Again") {
                     Task { await model.scan() }
                 }
             } else {
@@ -98,16 +101,16 @@ struct SyncView: View {
                     }
                     .width(24)
                     TableColumn("Item") { action in
-                        Text(action.path).lineLimit(1).truncationMode(.middle)
+                        Text(action.path).font(.content()).lineLimit(1).truncationMode(.middle)
                             // Drag the item out to Finder or another app (the copy that exists).
                             .draggable(model.existingURL(action.path))
                     }
                     TableColumn("Difference") { action in
-                        Text(model.kind(of: action.path)?.title ?? "").foregroundStyle(.secondary)
+                        Text(model.kind(of: action.path)?.title ?? "").foregroundStyle(Color.secondaryText)
                     }
                     TableColumn("Action") { action in
                         Text(action.operation.title)
-                            .foregroundStyle(action.operation == .removeFromLeft || action.operation == .removeFromRight ? .red : .primary)
+                            .foregroundStyle(action.operation == .removeFromLeft || action.operation == .removeFromRight ? Color.dangerText : Color.primary)
                     }
                 }
                 .alternatingRowBackgrounds(.disabled)
@@ -127,7 +130,7 @@ struct SyncView: View {
                     Text("\(actions) change\(actions == 1 ? "" : "s"), \(model.sameCount) item\(model.sameCount == 1 ? "" : "s") already the same. Replaced items go to the Trash.")
                     if !model.undecided.isEmpty {
                         Text("\(model.undecided.count) changed on both sides with the same date are left alone.")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.warningText)
                     }
                 }
             } buttons: {
@@ -146,7 +149,7 @@ struct SyncView: View {
                     .popover(isPresented: $showingOptions, arrowEdge: .bottom) { options }
                 Button { Task { await model.scan() } } label: { Label("Compare Again", systemImage: "arrow.clockwise") }
                     .disabled(model.scanning)
-                    .help("Compare Again")
+                    .help("Compare the folders again")
             }
         }
         .task { await model.scan() }
@@ -158,7 +161,7 @@ struct SyncView: View {
                 .help("Comma-separated shell patterns, such as *.tmp, node_modules")
             Toggle(isOn: $model.compareContents) {
                 Text("Compare contents")
-                Text("Checksum files of the same size instead of trusting their dates. Slower.")
+                Text("Checksum files of the same size instead of trusting their dates. Slower.").foregroundStyle(Color.secondaryText)
             }
             Button("Compare Again") { showingOptions = false; Task { await model.scan() } }
         }
@@ -220,7 +223,7 @@ struct SyncView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(url.lastPathComponent).font(.headline)
                 Text(PathFormat.posixPath(url.deletingLastPathComponent()))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                    .font(.caption).foregroundStyle(Color.secondaryText).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 0)
         }

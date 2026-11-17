@@ -77,13 +77,14 @@ private struct CommandPage: View {
                     SymbolTile(symbol: command.symbol, color: command.tint, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(command.title.replacingOccurrences(of: " ▸", with: "")).font(.title2.weight(.semibold))
-                        Text(info.summary).foregroundStyle(.secondary)
+                        Text(info.summary).font(.content()).foregroundStyle(Color.secondaryText)
                     }
                 }
                 .padding(.vertical, 4)
             }
             Section("How it works") {
                 Text(info.details)
+                    .font(.content())
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .padding(.vertical, 2)
@@ -104,13 +105,14 @@ private struct CommandPage: View {
             }
         }
         .formStyle(.grouped)
-        .readableWidth(680)
+        // About 75 characters a line at the default text size.
+        .readableWidth(560)
     }
 
     private func fact(_ title: String, symbol: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Label(title, systemImage: symbol).fontWeight(.medium)
-            Text(text).foregroundStyle(.secondary)
+            Text(text).foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }

@@ -26,7 +26,7 @@ public enum Flags {
         try url.setResourceValues(values)
     }
 
-    /// Sets the flag on every item to the opposite of the first item's current value, so a
+    /// Sets the flag on every item to the opposite of the first item’s current value, so a
     /// mixed selection ends up consistent. Returns the value that was set.
     @discardableResult
     public static func toggle(_ flag: FileFlag, on urls: [URL]) throws -> Bool {
@@ -37,7 +37,7 @@ public enum Flags {
     }
 }
 
-/// Time Machine's "sticky" exclusion: the extended attribute `tmutil addexclusion` writes.
+/// Time Machine’s "sticky" exclusion: the extended attribute `tmutil addexclusion` writes.
 ///
 /// Used instead of `URLResourceValues.isExcludedFromBackup`, which sometimes leaves the
 /// attribute in place when asked to clear it (about 1 in 100 toggles in testing).

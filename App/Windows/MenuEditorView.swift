@@ -19,12 +19,12 @@ final class MenuEditorModel {
             UserDefaults.standard.set(selection?.uuidString, forKey: "selectedRule")
         }
     }
-    /// The item selected in the rule's item list, for the Rule menu's item commands.
+    /// The item selected in the rule’s item list, for the Rule menu’s item commands.
     var selectedItem: LayoutEntry.ID?
     private(set) var error: String?
     @ObservationIgnored private let publisher: ConfigPublisher
 
-    /// The main window's undo manager, so Edit ▸ Undo reverses editor changes.
+    /// The main window’s undo manager, so Edit ▸ Undo reverses editor changes.
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored private var actionName: String?
 
@@ -168,27 +168,34 @@ final class MenuEditorModel {
 /// menu Finder would show on the right.
 struct MenuEditorView: View {
     @Bindable var model: MenuEditorModel
+    /// View ▸ Show/Hide Menu Preview.
+    var showsPreview = true
+    @State private var width: CGFloat = 0
     /// Asks before resetting.
     let onReset: () -> Void
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         HStack(spacing: 0) {
-            rulesList.frame(width: 230)
+            rulesList.frame(width: 210)
             Divider()
             Group {
                 if let index = model.selectedIndex {
                     RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts, model: model)
                 } else {
                     ContentUnavailableView("No Rule Selected", systemImage: "filemenu.and.selection",
-                                           description: Text("Rules choose which Finder Tools items show in Finder's menu, and for which files."))
+                                           description: Text("Rules choose which Finder Tools items show in Finder’s menu, and for which files."))
                 }
             }
-            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            MenuPreview(layout: model.layout, context: model.context)
-                .frame(width: 260)
+            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            // The preview needs room beside the editor; in a narrow window it steps aside.
+            if showsPreview, width >= 880 {
+                Divider()
+                MenuPreview(layout: model.layout, context: model.context)
+                    .frame(width: 260)
+            }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear { model.undoManager = undoManager }
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .toolbar {
@@ -206,7 +213,7 @@ struct MenuEditorView: View {
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
-                .help("More")
+                .help("More commands for rules")
                 .accessibilityIdentifier("menu-more")
             }
         }
@@ -222,8 +229,8 @@ struct MenuEditorView: View {
                         .controlSize(.mini)
                         .accessibilityIdentifier("rule-enabled-\(index)")
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(rule.name).foregroundStyle(rule.enabled ? .primary : .secondary)
-                        Text(Self.summary(rule)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(rule.name).font(.content()).foregroundStyle(rule.enabled ? Color.primary : Color.secondaryText)
+                        Text(Self.summary(rule)).font(.caption).foregroundStyle(Color.secondaryText).lineLimit(2)
                     }
                 }
                 .padding(.vertical, 3)
@@ -239,10 +246,10 @@ struct MenuEditorView: View {
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 if let error = model.error {
-                    Text("Couldn't save the menu: \(error) Your changes are still here.").foregroundStyle(.red)
+                    Text("Couldn’t save the menu: \(error) Your changes are still here.").foregroundStyle(Color.dangerText)
                     Button("Try Saving Again") { model.saveAgain() }
                 }
-                Text("Drag rules to change their order in Finder's menu.").foregroundStyle(.secondary)
+                Text("Drag rules to change their order in Finder’s menu.").foregroundStyle(Color.secondaryText)
             }
             .font(.caption)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -269,11 +276,14 @@ private struct RuleEditor: View {
         Form {
             Section {
                 HStack {
-                    TextField("Name", text: $rule.name)
-                        .labelsHidden()
-                        .textFieldStyle(.plain)
-                        .font(.title2.weight(.semibold))
-                        .accessibilityIdentifier("rule-name")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Rule name").font(.caption).foregroundStyle(Color.secondaryText)
+                        TextField("Rule name", text: $rule.name)
+                            .labelsHidden()
+                            .textFieldStyle(.plain)
+                            .font(.title2.weight(.semibold))
+                            .accessibilityIdentifier("rule-name")
+                    }
                     Spacer()
                     Toggle("On", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
                         .help(rule.enabled ? "This rule is on" : "This rule is off")
@@ -309,7 +319,7 @@ private struct RuleEditor: View {
                 Text("Show these items when")
             } footer: {
                 if rule.visibility.conditions.isEmpty {
-                    Text("No conditions: these items always show.").foregroundStyle(.secondary)
+                    Text("No conditions: these items always show.").foregroundStyle(Color.secondaryText)
                 }
             }
             Section {
@@ -401,7 +411,7 @@ private struct ConditionRow: View {
             Spacer(minLength: 4)
             Button(action: remove) { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondaryText)
                 .help("Remove this condition")
                 .accessibilityLabel("Remove condition")
         }
@@ -545,7 +555,7 @@ private struct CommandPicker: View {
                         SymbolTile(symbol: command.symbol, color: command.tint, size: 26)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(command.title)
-                            Text(command.info.summary).font(.caption).foregroundStyle(.secondary)
+                            Text(command.info.summary).font(.caption).foregroundStyle(Color.secondaryText)
                         }
                     }
                     .padding(.vertical, 2)
@@ -558,7 +568,7 @@ private struct CommandPicker: View {
             }
             Divider()
             HStack {
-                Text("Double-click to add").font(.callout).foregroundStyle(.secondary)
+                Text("Double-click to add").font(.callout).foregroundStyle(Color.secondaryText)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add") { selection.map(add) }
@@ -595,7 +605,7 @@ private struct ItemList: View {
 
     var body: some View {
         if entries.isEmpty {
-            Text("No items yet. Use Add to put commands, apps or scripts here.").foregroundStyle(.secondary)
+            Text("No items yet. Use Add to put commands, apps or scripts here.").foregroundStyle(Color.secondaryText)
         }
         ForEach($entries) { $entry in
             ItemRow(entry: $entry,
@@ -642,7 +652,7 @@ private struct ItemList: View {
         focused = id
     }
 
-    /// Named for Edit ▸ Undo when this is the rule's own list.
+    /// Named for Edit ▸ Undo when this is the rule’s own list.
     private func change(_ name: String, _ body: () -> Void) {
         if let model { model.perform(name, body) } else { body() }
     }
@@ -689,23 +699,23 @@ private struct ItemRow: View {
             Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).accessibilityHidden(true)
             if entry.item == .separator {
                 VStack { Divider() }
-                Text("Separator").font(.caption).foregroundStyle(.secondary)
+                Text("Separator").font(.caption).foregroundStyle(Color.secondaryText)
             } else {
                 Image(systemName: symbol)
                     .frame(width: 18)
                     .foregroundStyle(entry.hideIcon ? .tertiary : .secondary)
-                Text(title(of: entry.item))
+                Text(title(of: entry.item)).font(.content())
                 if entry.hideIcon {
                     Image(systemName: "eye.slash")
-                        .foregroundStyle(.secondary)
-                        .help("The icon is hidden in Finder's menu")
+                        .foregroundStyle(Color.secondaryText)
+                        .help("The icon is hidden in Finder’s menu")
                         .accessibilityLabel("Icon hidden")
                 }
                 if case .submenu = entry.item {
                     Button("Edit…", action: editSubmenu).buttonStyle(.borderless)
                 }
                 Spacer()
-                Text(kind).font(.caption).foregroundStyle(.secondary)
+                Text(kind).font(.caption).foregroundStyle(Color.secondaryText)
                 if case let .builtIn(command) = entry.item {
                     Button { explaining = true } label: { Image(systemName: "info.circle") }
                         .buttonStyle(.borderless)
@@ -716,7 +726,7 @@ private struct ItemRow: View {
             }
             Button(action: remove) { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondaryText)
                 .help("Remove from the menu")
                 .accessibilityLabel("Remove \(title(of: entry.item))")
         }
@@ -730,7 +740,7 @@ private struct ItemRow: View {
             Button("Move Up") { move(-1) }
             Button("Move Down") { move(1) }
             if entry.item != .separator {
-                Button(entry.hideIcon ? "Show Icon in Finder's Menu" : "Hide Icon in Finder's Menu", action: toggleIcon)
+                Button(entry.hideIcon ? "Show Icon in Finder’s Menu" : "Hide Icon in Finder’s Menu", action: toggleIcon)
             }
             Divider()
             Button("Remove", action: remove)
@@ -758,7 +768,7 @@ private struct ItemRow: View {
     }
 }
 
-/// A command's one-line description, with a way into the full Guide page.
+/// A command’s one-line description, with a way into the full Guide page.
 struct CommandInfoPopover: View {
     let command: BuiltIn
 
@@ -766,7 +776,7 @@ struct CommandInfoPopover: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(command.plainTitle).font(.headline)
             Text(command.info.summary)
-            Text("Undo: \(command.info.undo)").font(.callout).foregroundStyle(.secondary)
+            Text("Undo: \(command.info.undo)").font(.callout).foregroundStyle(Color.secondaryText)
             Button("How It Works…") { AppModel.current?.showGuide(command) }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -775,7 +785,7 @@ struct CommandInfoPopover: View {
     }
 }
 
-/// Edits one submenu's items (one level; nested submenus are edited in turn).
+/// Edits one submenu’s items (one level; nested submenus are edited in turn).
 private struct SubmenuEditor: View {
     @State var title: String
     @State var entries: [LayoutEntry]
@@ -870,7 +880,7 @@ private struct MenuPreview: View {
             .accessibilityIdentifier("menu-preview")
             Text(matching.isEmpty ? "No rule matches this." : "Matching rules: \(matching.joined(separator: ", "))")
                 .font(.caption)
-            Text("Drop files here to preview them.").font(.caption).foregroundStyle(.secondary)
+            Text("Drop files here to preview them.").font(.caption).foregroundStyle(Color.secondaryText)
         }
         .padding(14)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -887,16 +897,16 @@ private struct MenuPreview: View {
     private var menu: some View {
         VStack(alignment: .leading, spacing: 0) {
             if lines.isEmpty {
-                Text("Nothing from Finder Tools").foregroundStyle(.secondary).padding(8)
+                Text("Nothing from Finder Tools").foregroundStyle(Color.secondaryText).padding(8)
             }
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 switch line {
                 case let .item(title, symbol, submenu):
                     HStack(spacing: 7) {
-                        Image(systemName: symbol ?? "circle").opacity(symbol == nil ? 0 : 1).frame(width: 16).foregroundStyle(.secondary)
+                        Image(systemName: symbol ?? "circle").opacity(symbol == nil ? 0 : 1).frame(width: 16).foregroundStyle(Color.secondaryText)
                         Text(title).lineLimit(1)
                         Spacer()
-                        if submenu { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary) }
+                        if submenu { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.secondaryText) }
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 22)

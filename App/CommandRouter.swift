@@ -26,7 +26,7 @@ final class CommandRouter {
         Task { await run(envelope) }
     }
 
-    /// Runs a command that didn't come through the URL scheme (Services, hotkeys).
+    /// Runs a command that didn’t come through the URL scheme (Services, hotkeys).
     func perform(_ envelope: CommandEnvelope) {
         log.info("\(String(describing: envelope.action), privacy: .public) from Services or a shortcut with \(envelope.selection.count) selected")
         if envelope.needsActivation { NSApp.activate() }
@@ -40,7 +40,7 @@ final class CommandRouter {
             case let .copyPath(style):
                 let text = try PathFormat.format(items, as: style, context: .live())
                 NSPasteboard.general.clearContents()
-                guard NSPasteboard.general.setString(text, forType: .string) else { throw Failure("Couldn't write to the clipboard.") }
+                guard NSPasteboard.general.setString(text, forType: .string) else { throw Failure("Couldn’t write to the clipboard.") }
 
             case let .newFile(template):
                 guard let folder = envelope.workingFolder else { throw Failure("No folder to create the file in.") }
@@ -330,7 +330,7 @@ final class CommandRouter {
                 model.finish(nil)
                 model.append(error.localizedDescription)
                 if !showOutput { showWindow() }
-                fail("Couldn't run \(script.title): \(error.localizedDescription)")
+                fail("Couldn’t run \(script.title): \(error.localizedDescription)")
             }
         }
     }
@@ -390,7 +390,7 @@ final class CommandRouter {
 
     private func open(_ urls: [URL], with appPath: String) async throws {
         let appURL = URL(filePath: appPath, directoryHint: .isDirectory)
-        guard FileManager.default.fileExists(atPath: appPath) else { throw Failure("\(appURL.lastPathComponent) isn't installed.") }
+        guard FileManager.default.fileExists(atPath: appPath) else { throw Failure("\(appURL.lastPathComponent) isn’t installed.") }
         _ = try await NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
@@ -401,7 +401,7 @@ final class CommandRouter {
         init(_ message: String) { self.message = message }
     }
 
-    /// Failures show as a notification; successes stay quiet, as Finder's own commands do.
+    /// Failures show as a notification; successes stay quiet, as Finder’s own commands do.
     private func fail(_ message: String) {
         log.error("\(message, privacy: .private)")
         Notifier.post(message)

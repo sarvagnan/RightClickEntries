@@ -49,7 +49,7 @@ final class ConfigPublisher {
         return installed.first { $0.path == chosen } ?? installed.first ?? .terminal
     }
 
-    /// What's on this Mac right now, for expanding the layout's built-ins.
+    /// What’s on this Mac right now, for expanding the layout’s built-ins.
     func makeContext() -> MenuContext {
         let recents = (UserDefaults.standard.stringArray(forKey: AppModel.recentFoldersKey) ?? [])
             .filter { FileManager.default.fileExists(atPath: $0) }
@@ -80,7 +80,7 @@ final class ConfigPublisher {
             lastError = nil
         } catch {
             lastError = error.localizedDescription
-            log.error("Couldn't publish the menu config: \(error.localizedDescription, privacy: .public)")
+            log.error("Couldn’t publish the menu config: \(error.localizedDescription, privacy: .public)")
         }
         revision += 1
         watch(MenuConfigStore.templatesURL)

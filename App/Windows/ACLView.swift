@@ -77,9 +77,9 @@ struct ACLView: View {
             .frame(maxHeight: .infinity)
             WindowFooter(command: .accessControl) {
                 if let error = model.error {
-                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dangerText)
                 } else {
-                    Text("Earlier entries win. Apply asks for an administrator if the item isn't yours.")
+                    Text("Earlier entries win. Apply asks for an administrator if the item isn’t yours.")
                 }
             } buttons: {
                 Button("Close", role: .cancel) { onClose() }.keyboardShortcut(.cancelAction)
@@ -110,15 +110,19 @@ struct ACLView: View {
                 List(selection: $model.selection) {
                     ForEach(model.entries) { entry in
                         HStack(spacing: 8) {
-                            Text(entry.allow ? "Allow" : "Deny")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background((entry.allow ? Color.green : .red).opacity(0.18), in: Capsule())
-                                .foregroundStyle(entry.allow ? .green : .red)
+                            // The word carries the meaning; the symbol’s colour only repeats it, so
+                            // it reads on a selected row too.
+                            Label {
+                                Text(entry.allow ? "Allow" : "Deny").font(.caption.weight(.semibold))
+                            } icon: {
+                                Image(systemName: entry.allow ? "checkmark.circle.fill" : "minus.circle.fill")
+                                    .foregroundStyle(entry.allow ? .green : .red)
+                            }
+                            .frame(width: 64, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(entry.principal.displayName)
                                 Text(entry.inherited ? "Inherited" : summary(entry))
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    .font(.caption).foregroundStyle(Color.secondaryText).lineLimit(1)
                             }
                         }
                         .opacity(entry.inherited ? 0.6 : 1)
@@ -133,14 +137,14 @@ struct ACLView: View {
                     }
                 }
                 HStack {
-                    Button { model.add() } label: { Image(systemName: "plus") }.help("Add Entry").accessibilityLabel("Add entry")
+                    Button { model.add() } label: { Image(systemName: "plus") }.help("Add an entry").accessibilityLabel("Add entry")
                     Button { model.removeSelected() } label: { Image(systemName: "minus") }
-                        .disabled(model.selection == nil).help("Remove Entry").accessibilityLabel("Remove entry")
+                        .disabled(model.selection == nil).help("Remove this entry").accessibilityLabel("Remove entry")
                     Spacer()
                     Button { model.move(by: -1) } label: { Image(systemName: "chevron.up") }
-                        .disabled(model.selection == nil).help("Move Up (earlier entries win)").accessibilityLabel("Move up")
+                        .disabled(model.selection == nil).help("Move this entry up; earlier entries win").accessibilityLabel("Move up")
                     Button { model.move(by: 1) } label: { Image(systemName: "chevron.down") }
-                        .disabled(model.selection == nil).help("Move Down").accessibilityLabel("Move down")
+                        .disabled(model.selection == nil).help("Move this entry down").accessibilityLabel("Move down")
                 }
                 .buttonStyle(.borderless)
                 .padding(10)
@@ -174,16 +178,16 @@ struct ACLView: View {
                 Spacer()
             }
             Text("Combines the saved entries, the Unix permissions and the enclosing folder. Apply changes first to see their effect.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.secondaryText)
             Table(model.access) {
                 TableColumn("Permission") { Text($0.permission.title(forFolder: model.isFolder)) }
-                TableColumn("") { access in
+                TableColumn("Allowed") { access in
                     Image(systemName: access.allowed ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .foregroundStyle(access.allowed ? .green : .red)
                         .accessibilityLabel(access.allowed ? "Allowed" : "Denied")
                 }
-                .width(30)
-                TableColumn("Why") { Text($0.reason).foregroundStyle(.secondary) }
+                .width(64)
+                TableColumn("Reason") { Text($0.reason).foregroundStyle(Color.secondaryText) }
             }
             .alternatingRowBackgrounds(.disabled)
         }

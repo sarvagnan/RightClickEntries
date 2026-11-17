@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Opens SwiftUI views in plain AppKit windows. A menu bar app has no window scene that's
+/// Opens SwiftUI views in plain AppKit windows. A menu bar app has no window scene that’s
 /// always alive to call `openWindow` from, so commands open windows this way.
 ///
 /// While any window or alert is up, the app becomes a regular app (Dock icon, ⌘-Tab), and
@@ -55,13 +55,18 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.title = title
         window.identifier = NSUserInterfaceItemIdentifier(id)
         let controller = NSHostingController(rootView: content())
-        // The window's minimum comes from the view's .frame(minWidth:minHeight:).
+        // The window’s minimum comes from the view’s .frame(minWidth:minHeight:).
         controller.sizingOptions = [.minSize]
-        // SwiftUI .toolbar items become the window's toolbar.
+        // SwiftUI .toolbar items become the window’s toolbar.
         controller.sceneBridgingOptions = [.toolbars]
         window.contentViewController = controller
         window.toolbarStyle = .unified
-        if hidesTitle { window.titleVisibility = .hidden }
+        if hidesTitle {
+            // The main window: its sidebar runs the full height, under the traffic lights, as
+            // in the system’s own apps.
+            window.titleVisibility = .hidden
+            window.styleMask.insert(.fullSizeContentView)
+        }
         window.setContentSize(size)
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -77,7 +82,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
     }
 
-    /// The Settings window: toolbar tabs, a fixed size per tab, no zoom, and the tab's name as
+    /// The Settings window: toolbar tabs, a fixed size per tab, no zoom, and the tab’s name as
     /// its title, like other Mac apps' settings.
     func showSettings(selecting index: Int, tabs: [(title: String, symbol: String, view: AnyView, size: CGSize)]) {
         defer { updateActivationPolicy() }
@@ -133,7 +138,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
         keepOnScreen(window)
         // SwiftUI can still grow the window to its minimum during the first layout pass,
-        // downwards from the top edge, so check again once that's done.
+        // downwards from the top edge, so check again once that’s done.
         DispatchQueue.main.async { [weak self] in self?.keepOnScreen(window) }
     }
 
@@ -204,7 +209,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
             if password.isEmpty { continue }
             if confirm, password != again.stringValue {
                 let mismatch = NSAlert()
-                mismatch.messageText = "The passwords don't match."
+                mismatch.messageText = "The passwords don’t match."
                 _ = await runModal(mismatch)
                 continue
             }

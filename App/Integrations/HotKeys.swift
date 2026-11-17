@@ -4,7 +4,7 @@ import FinderToolsCore
 import Observation
 import SwiftUI
 
-/// A key plus modifiers, stored in Carbon's terms because that's what RegisterEventHotKey takes.
+/// A key plus modifiers, stored in Carbon’s terms because that’s what RegisterEventHotKey takes.
 struct KeyCombo: Codable, Equatable, Sendable {
     var keyCode: UInt32
     var modifiers: UInt32
@@ -42,7 +42,7 @@ struct KeyCombo: Codable, Equatable, Sendable {
 }
 
 /// Commands that can have a global keyboard shortcut. All but Open Finder Tools act on
-/// Finder's selection.
+/// Finder’s selection.
 enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
     case copyPath, batchRename, checksums, showSizes, compressZIP, openInTerminal, openWindow
 
@@ -60,7 +60,7 @@ enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
 
     var id: UInt32 { UInt32(Self.allCases.firstIndex(of: self)! + 1) }
 
-    /// What it does to Finder's selection; nil for Open Finder Tools.
+    /// What it does to Finder’s selection; nil for Open Finder Tools.
     func action(terminal: AppRef) -> MenuAction? {
         switch self {
         case .openWindow: nil
@@ -74,7 +74,7 @@ enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// Registers the shortcuts with Carbon and runs commands on Finder's selection.
+/// Registers the shortcuts with Carbon and runs commands on Finder’s selection.
 @MainActor @Observable
 final class HotKeyCenter {
     static let defaultsKey = "hotKeys"
@@ -157,7 +157,7 @@ final class HotKeyCenter {
         let errorDescription: String?
     }
 
-    /// Finder's selected items, and the folder of its front window. Asks Finder over Apple
+    /// Finder’s selected items, and the folder of its front window. Asks Finder over Apple
     /// Events, which macOS gates behind Automation permission (System Settings ▸ Privacy).
     static func finderSelection() throws -> (selection: [String], folder: String?) {
         let source = """
@@ -172,8 +172,8 @@ final class HotKeyCenter {
         """
         var error: NSDictionary?
         guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue else {
-            let message = error?[NSAppleScript.errorMessage] as? String ?? "Finder didn't answer."
-            throw FinderError(errorDescription: "Couldn't get Finder's selection: \(message) Allow Finder Tools under System Settings ▸ Privacy & Security ▸ Automation.")
+            let message = error?[NSAppleScript.errorMessage] as? String ?? "Finder didn’t answer."
+            throw FinderError(errorDescription: "Couldn’t get Finder’s selection: \(message) Allow Finder Tools under System Settings ▸ Privacy & Security ▸ Automation.")
         }
         let parts = result.components(separatedBy: "@@")
         let selection = parts[0].split(separator: "\n").map(String.init)

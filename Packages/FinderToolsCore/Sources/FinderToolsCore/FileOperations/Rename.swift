@@ -49,7 +49,7 @@ public enum DateSource: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// One step of a batch rename. Rules run in order, each on the previous one's result.
+/// One step of a batch rename. Rules run in order, each on the previous one’s result.
 public enum RenameRule: Codable, Hashable, Sendable {
     case replace(find: String, with: String, caseSensitive: Bool, occurrence: Occurrence, target: RenameTarget)
     /// `template` can use `$1`, `$2`… for capture groups.
@@ -127,7 +127,7 @@ public enum RenameIssue: Equatable, Sendable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .empty: "The new name is empty."
-        case .slash: "Names can't contain a slash."
+        case .slash: "Names can’t contain a slash."
         case .tooLong: "The new name is longer than 255 bytes."
         case .duplicate: "Another item would get the same name."
         case .exists: "An item with this name already exists."

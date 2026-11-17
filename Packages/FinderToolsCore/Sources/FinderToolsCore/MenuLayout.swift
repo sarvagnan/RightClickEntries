@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 // MARK: Visibility rules
 
-/// When a rule's items appear. Evaluated by the extension while Finder waits, so every
+/// When a rule’s items appear. Evaluated by the extension while Finder waits, so every
 /// condition looks only at the URLs (names, extensions, a trailing slash for folders).
 public struct VisibilityRule: Codable, Hashable, Sendable {
     public enum Match: String, Codable, CaseIterable, Sendable {
@@ -42,7 +42,7 @@ public enum Condition: Codable, Hashable, Sendable {
     case nameMatches(regex: String)
     /// Every selected item has one of these extensions (no leading dot, any case).
     case fileExtension([String])
-    /// Every selected item's type conforms to this UTI, e.g. `public.image`.
+    /// Every selected item’s type conforms to this UTI, e.g. `public.image`.
     case conformsTo(String)
     case count(min: Int, max: Int?)
     case menu(Set<MenuKind>)
@@ -136,7 +136,7 @@ public enum BuiltIn: String, Codable, CaseIterable, Sendable {
         case .flags: "Toggle Flag ▸"
         case .checksums: "Checksums…"
         case .accessControl: "Access Control…"
-        case .compareFiles: "Compare in <tool>"
+        case .compareFiles: "Compare Files"
         case .compareFolders: "Compare Folders…"
         case .showSizes: "Show Sizes…"
         case .compress: "Compress ▸"
@@ -183,7 +183,7 @@ public struct MenuRule: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// The user's menu, as edited in Settings. Rules show in order; every matching rule adds its
+/// The user’s menu, as edited in Settings. Rules show in order; every matching rule adds its
 /// items. The host compiles it, with what it discovers, into the `MenuConfig` the extension reads.
 public struct MenuLayout: Codable, Hashable, Sendable {
     public static let currentVersion = 1

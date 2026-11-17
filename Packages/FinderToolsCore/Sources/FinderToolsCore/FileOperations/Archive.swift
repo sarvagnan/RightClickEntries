@@ -113,7 +113,7 @@ public enum Archiver {
             }
             guard paths.count == 1 else { throw ArchiveError("Several items need a staging folder.") }
             // --keepParent puts a folder inside the zip as itself; for a file it would add the
-            // file's parent folder too, so files go in without it.
+            // file’s parent folder too, so files go in without it.
             let isDirectory = (try? URL(filePath: paths[0]).resourceValues(forKeys: [.isDirectoryKey]).isDirectory)
                 ?? items[0].hasDirectoryPath
             return ArchiveCommand(executable: "/usr/bin/ditto",
@@ -172,7 +172,7 @@ public enum Archiver {
         process.standardOutput = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         try process.run()
-        // Drain stderr while it runs, so a chatty tool can't fill the pipe and stall.
+        // Drain stderr while it runs, so a chatty tool can’t fill the pipe and stall.
         let collected = ErrorCollector(errors.fileHandleForReading)
         while process.isRunning {
             if isCancelled() {

@@ -10,7 +10,7 @@ struct CommandInfoTests {
             #expect(!info.undo.isEmpty && !info.needs.isEmpty, "\(command) facts")
             #expect(!command.plainTitle.contains("▸") && !command.plainTitle.contains("…"), "\(command) title")
         }
-        #expect(BuiltIn.compareFiles.plainTitle == "Compare in Compare App")
+        #expect(BuiltIn.compareFiles.plainTitle == "Compare Files")
     }
 
     @Test func everyGroupHasCommands() {

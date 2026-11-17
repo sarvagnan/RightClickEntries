@@ -3,7 +3,7 @@ import AppKit
 import FinderToolsCore
 import UniformTypeIdentifiers
 
-// Actions for Shortcuts (and therefore Finder's Quick Actions, via a shortcut that takes files).
+// Actions for Shortcuts (and therefore Finder’s Quick Actions, via a shortcut that takes files).
 
 enum PathFormatOption: String, AppEnum {
     case posix, shellEscaped, quoted, tilde, fileURL, hfs, windows, name, smbURL
@@ -76,7 +76,7 @@ struct CopyPathIntent: AppIntent {
 
 struct ChecksumIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Checksum"
-    static let description = IntentDescription("Returns a file's checksum as lowercase hex.")
+    static let description = IntentDescription("Returns a file’s checksum as lowercase hex.")
 
     @Parameter(title: "File", supportedContentTypes: [.data])
     var file: IntentFile

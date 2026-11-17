@@ -34,7 +34,7 @@ struct ScriptOutputView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     Text(model.text.isEmpty ? (model.status == nil ? "Running…" : "(no output)") : model.text)
-                        .font(.body.monospaced())
+                        .font(.content(monospaced: true))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
@@ -69,10 +69,14 @@ struct ScriptOutputView: View {
         case nil:
             HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Running") }
         case 0?:
-            Label("Finished", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            Label {
+                Text("Finished").foregroundStyle(Color.successText)
+            } icon: {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            }
         case let code?:
             Label(model.cancelled ? "Stopped" : "Exited with status \(code)", systemImage: "xmark.circle.fill")
-                .foregroundStyle(model.cancelled ? Color.secondary : Color.red)
+                .foregroundStyle(model.cancelled ? Color.secondaryText : Color.dangerText)
         }
     }
 }

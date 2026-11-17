@@ -237,7 +237,7 @@ struct RenamePlanTests {
         let a = try f.file("a.txt", "A")
         let b = try f.file("b.txt", "B")
         let readme = try f.file("readme.md", "R")
-        // Swap a and b through a regex, and uppercase readme's name.
+        // Swap a and b through a regex, and uppercase readme’s name.
         let rules: [RenameRule] = [
             .regex(pattern: "^a$", template: "TMP", caseSensitive: true, target: .name),
             .regex(pattern: "^b$", template: "a", caseSensitive: true, target: .name),
@@ -498,7 +498,7 @@ struct TransferTests {
         let firstDone = Seen()
         let plan = try Transfer.plan([a, b], into: try f.folder("Dest"), mode: .copy)
         do {
-            // Cancel as soon as the first file reports it's finished.
+            // Cancel as soon as the first file reports it’s finished.
             _ = try Transfer.apply(plan, progress: { _ in firstDone.last = 1 }, isCancelled: { firstDone.last == 1 })
             Issue.record("Expected cancellation")
         } catch let failure as PartialFailure {

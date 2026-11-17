@@ -36,13 +36,13 @@ final class GradingTests: XCTestCase, FinderDriving {
     // MARK: Appearance
 
     /// A dark run switches the whole system to Dark Mode first, the way a person does: in
-    /// System Settings ▸ Appearance. (Setting the preference from a script doesn't switch the
+    /// System Settings ▸ Appearance. (Setting the preference from a script doesn’t switch the
     /// running system.)
     func testG00_appearance() throws {
         guard ProcessInfo.processInfo.environment["FT_APPEARANCE"] == "dark" else { return }
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Appearance-Settings.extension")!)
         let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
-        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30), "System Settings didn't open")
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 30), "System Settings didn’t open")
         let dark = settings.descendants(matching: .any)
             .matching(NSPredicate(format: "label == 'Dark' OR title == 'Dark'")).firstMatch
         XCTAssertTrue(dark.waitForExistence(timeout: 30), "No Dark choice in Appearance")
@@ -50,7 +50,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         sleep(3)
         capture(XCUIScreen.main, "appearance-switched")
         settings.terminate()
-        XCTAssertEqual(appearance, "dark", "The system didn't switch to Dark Mode")
+        XCTAssertEqual(appearance, "dark", "The system didn’t switch to Dark Mode")
     }
 
     // MARK: Main window
@@ -69,7 +69,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         }
         capture(XCUIScreen.main, "main-window-on-screen")
 
-        // Content scrolled under the toolbar, where the bar's legibility shows (APPEAR-08).
+        // Content scrolled under the toolbar, where the bar’s legibility shows (APPEAR-08).
         for section in ["menu", "guide"] {
             selectSection(section, in: main)
             sleep(1)
@@ -79,7 +79,7 @@ final class GradingTests: XCTestCase, FinderDriving {
             capture(main, "main-\(section)-scrolled")
         }
 
-        // A quarter of this 1920 × 1200 pt screen is smaller than the window's minimum, so the
+        // A quarter of this 1920 × 1200 pt screen is smaller than the window’s minimum, so the
         // Top Left tile leaves it at its minimum size.
         tile(main, "Top Left")
         note("main window after Top Left tile (its minimum): \(describe(main.frame))")
@@ -97,7 +97,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
-    /// The Settings window's two tabs.
+    /// The Settings window’s two tabs.
     func testG08_settingsWindow() throws {
         let main = openMain("menu")
         sleep(1)
@@ -115,8 +115,8 @@ final class GradingTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
-    /// The Finder Menu editor's states: a selected rule, the Add menu, the command picker, a
-    /// submenu row, the More menu, and an item's ⓘ popover.
+    /// The Finder Menu editor’s states: a selected rule, the Add menu, the command picker, a
+    /// submenu row, the More menu, and an item’s ⓘ popover.
     func testG02_menuEditorStates() throws {
         let main = openMain("menu")
         sleep(1)
@@ -144,7 +144,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
-    /// The app's menu bar, each menu open, and the menu bar extra.
+    /// The app’s menu bar, each menu open, and the menu bar extra.
     func testG03_menus() throws {
         let main = openMain("setup")
         sleep(1)
@@ -170,7 +170,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         }
     }
 
-    /// Finder's context menu for a file, a folder and empty space, and two submenus.
+    /// Finder’s context menu for a file, a folder and empty space, and two submenus.
     func testG04_finderContextMenus() throws {
         let window = openFolder(Self.fixtures)
         let file = item(named: "alpha.txt", in: window)
@@ -380,8 +380,8 @@ final class GradingTests: XCTestCase, FinderDriving {
         flow.save(into: self)
     }
 
-    /// Checksums of a large file: the digests arrive late. While they're pending, type into
-    /// the paste field, then check the field kept what was typed and didn't move (FLOW-01, -03).
+    /// Checksums of a large file: the digests arrive late. While they’re pending, type into
+    /// the paste field, then check the field kept what was typed and didn’t move (FLOW-01, -03).
     func testG11_flowChecksumsLateResult() throws {
         let flow = FlowRecorder(task: "checksums", appearance: appearance)
         let window = openFolder("\(Self.fixtures)/Big")
@@ -584,8 +584,8 @@ final class GradingTests: XCTestCase, FinderDriving {
     private func toggleDisplaySetting(_ label: String) -> Bool {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Display")!)
         let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
-        guard settings.wait(for: .runningForeground, timeout: 30) else { note("System Settings didn't open"); return false }
-        // The switches don't carry their row's text as a label, so find the text, then the
+        guard settings.wait(for: .runningForeground, timeout: 30) else { note("System Settings didn’t open"); return false }
+        // The switches don’t carry their row’s text as a label, so find the text, then the
         // switch level with it.
         let text = settings.staticTexts[label]
         guard text.waitForExistence(timeout: 20) else {
@@ -610,7 +610,7 @@ final class GradingTests: XCTestCase, FinderDriving {
     // MARK: Minimum sizes
 
     /// Relaunches the app with a tiny saved frame for every kind of command window, passed as
-    /// launch arguments (the sandboxed test runner can't write the app's preferences). Each
+    /// launch arguments (the sandboxed test runner can’t write the app’s preferences). Each
     /// window the app opens is then enlarged to its own minimum (App/WindowManager.swift).
     private func relaunchWithTinyFrames() {
         host.terminate()
@@ -619,8 +619,8 @@ final class GradingTests: XCTestCase, FinderDriving {
             + kinds.flatMap { ["-NSWindow Frame FinderTools \($0)", "400 400 120 120 0 0 1920 1200 "] }
         host.launch()
         sleep(3)
-        // Finder's first context menu after the relaunch can come up before the extension
-        // answers; open and dismiss one so the captures don't start on it.
+        // Finder’s first context menu after the relaunch can come up before the extension
+        // answers; open and dismiss one so the captures don’t start on it.
         let window = openFolder(Self.fixtures)
         rightClick(item(named: "alpha.txt", in: window).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Copy Path")
         finder.typeKey(.escape, modifierFlags: [])
@@ -682,8 +682,8 @@ final class GradingTests: XCTestCase, FinderDriving {
     private func describe(_ size: CGSize) -> String { "\(Int(size.width))×\(Int(size.height))" }
 
     /// Asks the window, through the Accessibility API (as window managers do), to take `size`;
-    /// AppKit keeps it within the window's own minimum size. Dragging an edge with XCUITest
-    /// doesn't resize windows in the VM.
+    /// AppKit keeps it within the window’s own minimum size. Dragging an edge with XCUITest
+    /// doesn’t resize windows in the VM.
     private func resize(_ window: XCUIElement, to size: CGSize) {
         let before = window.frame
         guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: FinderMenuTests.hostID).first?.processIdentifier
@@ -702,7 +702,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         }
         sleep(1)
         if window.frame.size == before.size, before.size != size {
-            note("resize of \(window.title) towards \(describe(size)) didn't change its \(describe(before.size)) frame")
+            note("resize of \(window.title) towards \(describe(size)) didn’t change its \(describe(before.size)) frame")
         }
     }
 
@@ -732,7 +732,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         return true
     }
 
-    /// Right-clicks, and once more if Finder's menu came up without our items (it sometimes
+    /// Right-clicks, and once more if Finder’s menu came up without our items (it sometimes
     /// builds the menu before the extension answers).
     private func rightClick(_ point: XCUICoordinate, until title: String) {
         for attempt in 1...3 {
@@ -746,7 +746,7 @@ final class GradingTests: XCTestCase, FinderDriving {
     }
 
     private func dismissSaveQuestion() {
-        let discard = host.buttons.matching(NSPredicate(format: "title == \"Don't Apply\" OR title == 'Discard' OR title == \"Don't Save\"")).firstMatch
+        let discard = host.buttons.matching(NSPredicate(format: "title == \"Don’t Apply\" OR title == 'Discard' OR title == \"Don’t Save\"")).firstMatch
         if discard.waitForExistence(timeout: 2) { discard.click() }
     }
 
@@ -763,7 +763,7 @@ extension XCUIElement {
     var stringValue: String? { value as? String }
 }
 
-/// One flow's measurements: each core element's frame at every step, with its change from the
+/// One flow’s measurements: each core element’s frame at every step, with its change from the
 /// previous step, whether the person caused the step, what had focus and the typed value.
 @MainActor
 final class FlowRecorder {

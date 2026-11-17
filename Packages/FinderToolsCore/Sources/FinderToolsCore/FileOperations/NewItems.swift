@@ -37,7 +37,7 @@ public enum Templates {
         ("Python Script.py", "#!/usr/bin/env python3\n\n", true),
     ]
 
-    /// Creates the templates folder with the defaults if it doesn't exist yet.
+    /// Creates the templates folder with the defaults if it doesn’t exist yet.
     public static func seedIfNeeded(at folder: URL, fileManager: FileManager = .default) throws {
         guard !fileManager.fileExists(atPath: folder.path(percentEncoded: false)) else { return }
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)

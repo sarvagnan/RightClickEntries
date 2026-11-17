@@ -3,11 +3,11 @@ import FinderSync
 import FinderToolsCore
 import os
 
-/// Builds Finder's menus from the host's config and forwards clicks to the host app.
+/// Builds Finder’s menus from the host’s config and forwards clicks to the host app.
 /// Reads nothing from disk except the cached config.
 ///
-/// Finder may run an item's action on a different instance from the one that built the
-/// menu, so everything the action needs is packed into the item's tag.
+/// Finder may run an item’s action on a different instance from the one that built the
+/// menu, so everything the action needs is packed into the item’s tag.
 final class FinderSync: FIFinderSync {
     private static let log = Logger(subsystem: "local.findertools.FinderTools.Extension", category: "FinderSync")
     private var log: Logger { Self.log }
@@ -24,7 +24,7 @@ final class FinderSync: FIFinderSync {
         }
     }
 
-    /// The menu only appears inside monitored directories, and "/" doesn't cover other volumes.
+    /// The menu only appears inside monitored directories, and "/" doesn’t cover other volumes.
     private static func updateMonitoredDirectories() {
         let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil,
                                                             options: [.skipHiddenVolumes]) ?? []
@@ -72,7 +72,7 @@ final class FinderSync: FIFinderSync {
         Forwarder.send(envelope)
     }
 
-    /// Finder keeps the window's selection while you right-click empty space or the sidebar,
+    /// Finder keeps the window’s selection while you right-click empty space or the sidebar,
     /// so those menus act on the folder instead.
     private func selection(for kind: MenuKind) -> [URL] {
         switch kind {

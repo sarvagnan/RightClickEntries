@@ -97,7 +97,7 @@ final class ChecksumModel {
             }
         }
         let done = rows.allSatisfy { !$0.digests.isEmpty || $0.error != nil }
-        return (false, done ? "Doesn't match any checksum" : "No match yet…")
+        return (false, done ? "Doesn’t match any checksum" : "No match yet…")
     }
 }
 
@@ -116,25 +116,33 @@ struct ChecksumView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: matchSymbol).foregroundStyle(matchColor)
-                TextField("Paste a checksum to check it", text: $model.pasted)
-                    .textFieldStyle(.plain)
-                    .accessibilityIdentifier("checksum-paste")
-                    .font(.body.monospaced())
-                if let match = model.matchDescription {
-                    Text(match.text).font(.callout).foregroundStyle(matchColor)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Expected checksum").font(.callout.weight(.medium))
+                HStack(spacing: 8) {
+                    Image(systemName: matchSymbol).foregroundStyle(matchColor)
+                    TextField("Paste a checksum to check it", text: $model.pasted)
+                        .labelsHidden()
+                        .textFieldStyle(.plain)
+                        .font(.body.monospaced())
+                        .accessibilityLabel("Expected checksum")
+                        .accessibilityIdentifier("checksum-paste")
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(matchColor.opacity(model.matchDescription == nil ? 0.3 : 0.8)))
+                // The result has a line of its own, kept even when empty, so the field never
+                // changes size when a result arrives.
+                Text(model.matchDescription?.text ?? " ")
+                    .font(.callout)
+                    .foregroundStyle(matchColor)
+                    .accessibilityHidden(model.matchDescription == nil)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).strokeBorder(matchColor.opacity(model.matchDescription == nil ? 0.3 : 0.8)))
             .padding([.horizontal, .top], 16)
             Form {
                 ForEach(model.rows) { row in
                     Section {
                         if let error = row.error {
-                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dangerText)
                         } else if row.digests.isEmpty {
                             ProgressView(value: Double(row.bytesRead), total: Double(max(row.size, 1))) {
                                 Text("Reading \(ByteCountFormatter.string(fromByteCount: row.bytesRead, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))")
@@ -150,14 +158,14 @@ struct ChecksumView: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(row.url.lastPathComponent)
                             Text(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))
-                                .font(.callout).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(Color.secondaryText)
                         }
                     }
                 }
             }
             .formStyle(.grouped)
             WindowFooter(command: .checksums) {
-                Text("MD5 and SHA-1 catch corruption; use SHA-256 to check a file hasn't been tampered with.")
+                Text("MD5 and SHA-1 catch corruption; use SHA-256 to check a file hasn’t been tampered with.")
             } buttons: {
                 if model.isHashing {
                     Button("Stop") { model.cancel() }
@@ -186,8 +194,8 @@ struct ChecksumView: View {
     }
 
     private var matchColor: Color {
-        guard let match = model.matchDescription else { return .secondary }
-        return match.matched ? .green : .red
+        guard let match = model.matchDescription else { return .secondaryText }
+        return match.matched ? .successText : .dangerText
     }
 
     private var matchSymbol: String {
@@ -204,9 +212,9 @@ private struct DigestRow: View {
         HStack {
             Text(algorithm.title)
                 .frame(width: 70, alignment: .leading)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondaryText)
             Text(digest)
-                .font(.body.monospaced())
+                .font(.content(monospaced: true))
                 .textSelection(.enabled)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -218,7 +226,7 @@ private struct DigestRow: View {
                 Image(systemName: "doc.on.doc")
             }
             .buttonStyle(.borderless)
-            .help("Copy \(algorithm.title)")
+            .help("Copy the \(algorithm.title) checksum")
             .accessibilityLabel("Copy \(algorithm.title)")
         }
     }

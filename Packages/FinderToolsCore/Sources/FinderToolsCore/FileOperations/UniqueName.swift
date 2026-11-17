@@ -1,7 +1,7 @@
 import Foundation
 
 public enum UniqueName {
-    /// `name` if it's free, otherwise the first free "base 2.ext", "base 3.ext", …
+    /// `name` if it’s free, otherwise the first free "base 2.ext", "base 3.ext", …
     /// With `keepExtension: false` the number goes at the very end ("a.txt symlink 2").
     public static func make(_ name: String, keepExtension: Bool = true, exists: (String) -> Bool) -> String {
         if !exists(name) { return name }

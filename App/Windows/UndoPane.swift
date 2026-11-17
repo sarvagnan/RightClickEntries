@@ -16,11 +16,11 @@ struct UndoPane: View {
                     Section {
                         ForEach(Array(jobs.undoable.reversed().enumerated()), id: \.element.id) { index, entry in
                             HStack(alignment: .center, spacing: 10) {
-                                Image(systemName: symbol(entry)).foregroundStyle(.secondary).frame(width: 18)
+                                Image(systemName: symbol(entry)).foregroundStyle(Color.secondaryText).frame(width: 18)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.title)
+                                    Text(entry.title).font(.content())
                                     Text("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summary(entry))")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(Color.secondaryText)
                                 }
                                 Spacer()
                                 if index == 0 {
@@ -37,7 +37,7 @@ struct UndoPane: View {
                         }
                     } footer: {
                         Text("Undo goes newest first. Created items go to the Trash; replaced items come back from it. This list is cleared when Finder Tools quits.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondaryText)
                     }
                 }
                 .formStyle(.grouped)

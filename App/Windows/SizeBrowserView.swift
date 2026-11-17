@@ -68,14 +68,14 @@ struct SizeBrowserView: View {
                             Button(node.name) { model.path = Array(model.path.prefix(index + 1)) }
                                 .buttonStyle(.borderless)
                                 .fontWeight(index == model.path.count - 1 ? .semibold : .regular)
-                                .foregroundStyle(index == model.path.count - 1 ? .primary : .secondary)
+                                .foregroundStyle(index == model.path.count - 1 ? Color.primary : Color.secondaryText)
                         }
                     }
                 }
                 Spacer()
                 if let current = model.current {
                     Text("\(ByteCountFormatter.string(fromByteCount: current.size, countStyle: .file)) · \(current.itemCount.formatted()) items")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondaryText)
                 }
             }
             .padding(.horizontal, 16)
@@ -86,12 +86,12 @@ struct SizeBrowserView: View {
                 VStack(spacing: 8) {
                     ProgressView()
                     Text("Scanned \(model.scanned.items.formatted()) items, \(ByteCountFormatter.string(fromByteCount: model.scanned.bytes, countStyle: .file))")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondaryText)
                     Button("Stop") { model.cancel.cancel() }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let problem = model.problem {
-                ProblemView(title: problem.recovery == .stopped ? "Scan Stopped" : "Couldn't Measure \(model.root.lastPathComponent)",
+                ProblemView(title: problem.recovery == .stopped ? "Scan Stopped" : "Couldn’t Measure \(model.root.lastPathComponent)",
                             problem: problem, retryTitle: "Scan Again") { Task { await model.scan() } }
             } else if let current = model.current {
                 let _ = model.revision
@@ -129,12 +129,12 @@ struct SizeBrowserView: View {
                 Button { if model.path.count > 1 { model.path.removeLast() } } label: { Label("Back", systemImage: "chevron.left") }
                     .keyboardShortcut(.upArrow, modifiers: .command)
                     .disabled(model.path.count <= 1)
-                    .help("Back")
+                    .help("Go back to the enclosing folder")
             }
             ToolbarItem {
                 Button { Task { await model.scan() } } label: { Label("Scan Again", systemImage: "arrow.clockwise") }
                     .disabled(model.scanning)
-                    .help("Scan Again")
+                    .help("Measure the folder again")
                     .accessibilityLabel("Scan again")
             }
         }
@@ -162,7 +162,7 @@ private struct SizeRow: View {
     var body: some View {
         HStack(spacing: 10) {
             FileIcon(url: node.url, size: 18)
-            Text(node.name).lineLimit(1).truncationMode(.middle)
+            Text(node.name).font(.content()).lineLimit(1).truncationMode(.middle)
                 .frame(width: 190, alignment: .leading)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
@@ -175,7 +175,7 @@ private struct SizeRow: View {
             Text(ByteCountFormatter.string(fromByteCount: node.size, countStyle: .file))
                 .monospacedDigit()
                 .frame(width: 76, alignment: .trailing)
-            Text(percent).monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+            Text(percent).monospacedDigit().foregroundStyle(Color.secondaryText).frame(width: 46, alignment: .trailing)
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 .opacity(node.isDirectory && !node.children.isEmpty ? 1 : 0)
         }

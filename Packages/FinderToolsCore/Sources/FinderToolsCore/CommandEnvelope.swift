@@ -65,9 +65,9 @@ public enum CommandURL {
         public var description: String {
             switch self {
             case .notACommandURL:
-                "The URL isn't a Finder Tools command."
+                "The URL isn’t a Finder Tools command."
             case .badPayload:
-                "The command payload couldn't be read."
+                "The command payload couldn’t be read."
             case let .versionMismatch(received, expected):
                 "The Finder extension speaks protocol \(received) but the app expects \(expected). "
                     + "Reinstall so both come from the same build."
@@ -94,7 +94,7 @@ public enum CommandURL {
             throw .badPayload
         }
         // Read the version on its own first, so a newer envelope with fields this build
-        // doesn't know still yields a version error rather than a generic decode failure.
+        // doesn’t know still yields a version error rather than a generic decode failure.
         struct VersionOnly: Decodable { var protocolVersion: Int }
         guard let version = try? JSONDecoder().decode(VersionOnly.self, from: data) else {
             throw .badPayload

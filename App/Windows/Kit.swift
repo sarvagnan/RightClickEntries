@@ -32,16 +32,14 @@ struct CommandHelpButton: View {
 }
 
 /// A toggle drawn as a pill that fills in when on.
+/// One of several independent choices: a checkbox, as Mac apps use for multiple selection.
 struct Chip: View {
     let title: String
     @Binding var isOn: Bool
 
     var body: some View {
         Toggle(title, isOn: $isOn)
-            .toggleStyle(.button)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .tint(.accentColor)
+            .toggleStyle(.checkbox)
     }
 }
 
@@ -56,7 +54,7 @@ struct WindowFooter<Note: View, Buttons: View>: View {
             Divider()
             HStack(spacing: 10) {
                 CommandHelpButton(command: command)
-                note.font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                note.font(.callout).foregroundStyle(Color.secondaryText).lineLimit(2)
                 Spacer(minLength: 8)
                 buttons
             }
@@ -73,7 +71,7 @@ extension View {
     }
 }
 
-/// A file's Finder icon.
+/// A file’s Finder icon.
 struct FileIcon: View {
     let url: URL
     var size: CGFloat = 16
@@ -123,14 +121,14 @@ extension BuiltIn {
 
 // MARK: Problems
 
-/// An error said plainly, with what to do about it. Used where a window can't show its result.
+/// An error said plainly, with what to do about it. Used where a window can’t show its result.
 struct Problem: Equatable {
     enum Recovery: Equatable {
         /// Something transient: trying again may work.
         case retry
         /// macOS kept Finder Tools out: Full Disk Access fixes it.
         case permission
-        /// The item isn't where it was.
+        /// The item isn’t where it was.
         case missing
         /// The person stopped it.
         case stopped
@@ -159,14 +157,14 @@ struct Problem: Equatable {
     var advice: String {
         switch recovery {
         case .retry: "Try again. If it keeps happening, check that the disk is still connected."
-        case .permission: "macOS didn't let Finder Tools read it. Turn on Full Disk Access for Finder Tools in System Settings ▸ Privacy & Security, then try again."
+        case .permission: "macOS didn’t let Finder Tools read it. Turn on Full Disk Access for Finder Tools in System Settings ▸ Privacy & Security, then try again."
         case .missing: "It may have been moved, renamed or deleted. Choose it again in Finder."
         case .stopped: "Nothing was changed."
         }
     }
 }
 
-/// A problem in place of a window's result, with buttons for the next step.
+/// A problem in place of a window’s result, with buttons for the next step.
 struct ProblemView: View {
     let title: String
     let problem: Problem
@@ -207,7 +205,7 @@ struct ProgressWindow: View {
                         Text(job.title).lineLimit(1).truncationMode(.middle)
                         if let fraction = job.fraction {
                             ProgressView(value: fraction)
-                            Text("\(Int(fraction * 100))% done").font(.caption).foregroundStyle(.secondary)
+                            Text("\(Int(fraction * 100))% done").font(.caption).foregroundStyle(Color.secondaryText)
                         } else {
                             ProgressView().progressViewStyle(.linear)
                         }
@@ -223,5 +221,48 @@ struct ProgressWindow: View {
         .padding(18)
         .frame(minWidth: 400, alignment: .topLeading)
         .onChange(of: jobs.jobs.isEmpty) { if jobs.jobs.isEmpty { close() } }
+    }
+}
+
+// MARK: Readable colours and scalable content text
+
+extension Color {
+    /// Secondary text that stays at 4.5:1 or better on window, form and list backgrounds in
+    /// both appearances (the system’s secondary label is about 4:1 on white).
+    static let secondaryText = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.66) : NSColor(white: 0, alpha: 0.6)
+    })
+    /// Green for success text, readable on white (the system green is about 2.2:1).
+    static let successText = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.19, green: 0.82, blue: 0.35, alpha: 1) : NSColor(srgbRed: 0.10, green: 0.47, blue: 0.20, alpha: 1)
+    })
+    /// Orange for caution text, readable on white (the system orange is about 2.2:1).
+    static let warningText = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 1, green: 0.70, blue: 0.25, alpha: 1) : NSColor(srgbRed: 0.62, green: 0.33, blue: 0.0, alpha: 1)
+    })
+    /// Red for problem text, readable on white (the system red is about 3.6:1).
+    static let dangerText = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 1, green: 0.42, blue: 0.40, alpha: 1) : NSColor(srgbRed: 0.75, green: 0.11, blue: 0.11, alpha: 1)
+    })
+}
+
+/// View ▸ Make Text Bigger / Smaller: how much the content text in every window is enlarged.
+enum TextScale {
+    static let steps: [CGFloat] = [1, 1.15, 1.3, 1.5, 1.75, 2]
+    static let key = "textScaleStep"
+}
+
+extension Font {
+    /// A text style for content people read (the Guide, previews, tables, output), enlarged by
+    /// View ▸ Make Text Bigger. Interface labels keep the system size.
+    @MainActor static func content(_ style: NSFont.TextStyle = .body, weight: Font.Weight = .regular,
+                                   monospaced: Bool = false) -> Font {
+        let scale = AppModel.current?.textScale ?? 1
+        let size = NSFont.preferredFont(forTextStyle: style).pointSize * scale
+        return .system(size: size, weight: weight, design: monospaced ? .monospaced : .default)
     }
 }

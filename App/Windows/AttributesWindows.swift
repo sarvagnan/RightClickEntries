@@ -57,14 +57,14 @@ struct DatesView: View {
                         DateRow(field: $field)
                     }
                 } footer: {
-                    Text(files.count == 1 ? "Tick a date to change it." : "\(files.count) items. Ticked dates are set on all of them.")
-                        .foregroundStyle(.secondary)
+                    Text(files.count == 1 ? "Select a date to change it." : "\(files.count) items. Selected dates are set on all of them.")
+                        .foregroundStyle(Color.secondaryText)
                 }
             }
             .formStyle(.grouped)
             WindowFooter(command: .dates) {
-                Button("Touch") { onApply(.touch()) }
-                    .help("Set Modified and Last Opened to now, like the touch command")
+                Button("Set to Now") { onApply(.touch()) }
+                    .help("Set Modified and Last Opened to now, like the touch command in Terminal")
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
@@ -101,12 +101,12 @@ private struct DateRow: View {
                 TextField("Unix time", value: unixSeconds, format: .number.grouping(.never))
                     .frame(width: 96)
                     .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondaryText)
                     .accessibilityIdentifier("unix-\(field.kind.rawValue)")
                     .help("The same date as seconds since 1 January 1970")
             } else {
                 Text(field.isMixed ? "Mixed" : field.current?.formatted(date: .abbreviated, time: .standard) ?? "—")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondaryText)
                     .accessibilityIdentifier("current-\(field.kind.rawValue)")
             }
             Spacer()
@@ -155,7 +155,7 @@ struct PermissionsView: View {
     private var currentGroup: String { Set(infos.map(\.group)).count == 1 ? infos[0].group : "Mixed" }
     private var hasFolders: Bool { infos.contains(where: \.isDirectory) }
     private var isMixed: Bool { Set(infos.map(\.permissions)).count > 1 }
-    /// The octal field holds something that isn't a mode; Apply waits until it's fixed.
+    /// The octal field holds something that isn’t a mode; Apply waits until it’s fixed.
     private var octalInvalid: Bool { FileAttributes.parseOctal(octal) == nil }
 
     var body: some View {
@@ -166,9 +166,9 @@ struct PermissionsView: View {
                         GridRow {
                             Text("")
                             Text("")
-                            Text("Read").font(.caption).foregroundStyle(.secondary).gridColumnAlignment(.center)
-                            Text("Write").font(.caption).foregroundStyle(.secondary).gridColumnAlignment(.center)
-                            Text("Run").font(.caption).foregroundStyle(.secondary).gridColumnAlignment(.center)
+                            Text("Read").font(.caption).foregroundStyle(Color.secondaryText).gridColumnAlignment(.center)
+                            Text("Write").font(.caption).foregroundStyle(Color.secondaryText).gridColumnAlignment(.center)
+                            Text("Run").font(.caption).foregroundStyle(Color.secondaryText).gridColumnAlignment(.center)
                         }
                         row("Owner", shift: 6) {
                             Picker("Owner", selection: $owner) {
@@ -184,17 +184,19 @@ struct PermissionsView: View {
                             }
                             .labelsHidden().fixedSize()
                         }
-                        row("Everyone", shift: 0) { Text("everyone else").foregroundStyle(.secondary) }
+                        row("Everyone", shift: 0) { Text("everyone else").foregroundStyle(Color.secondaryText) }
                     }
                     .padding(.vertical, 4)
                 }
                 Section {
                     HStack {
-                        Text(FileAttributes.symbolic(mode)).font(.body.monospaced()).foregroundStyle(.secondary)
+                        Text(FileAttributes.symbolic(mode)).font(.body.monospaced()).foregroundStyle(Color.secondaryText)
                             .accessibilityIdentifier("symbolic")
-                        if isMixed { Text("Items differ now").font(.callout).foregroundStyle(.orange) }
+                        if isMixed { Text("Items differ now").font(.callout).foregroundStyle(Color.warningText) }
                         Spacer()
+                        Text("Octal").fixedSize()
                         TextField("Octal", text: $octal)
+                            .labelsHidden()
                             .frame(width: 64)
                             .font(.body.monospaced())
                             .multilineTextAlignment(.trailing)
@@ -205,13 +207,13 @@ struct PermissionsView: View {
                     }
                     if octalInvalid {
                         Label("Use three or four digits from 0 to 7, such as 644 or 0755.", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.dangerText)
                             .font(.callout)
                     }
                     if hasFolders {
                         Toggle(isOn: $recursive) {
                             Text("Also change items inside")
-                            Text("Files inside only get Run permission if they already had it.")
+                            Text("Files inside only get Run permission if they already had it.").foregroundStyle(Color.secondaryText)
                         }
                     }
                     DisclosureGroup("Special bits") {
@@ -231,7 +233,7 @@ struct PermissionsView: View {
             WindowFooter(command: .permissions) {
                 if needsAdmin {
                     Label(notOwned.isEmpty ? "Changing the owner or group asks for an administrator."
-                          : "You don't own \(notOwned.map { $0.url.lastPathComponent }.joined(separator: ", ")), so applying asks for an administrator.",
+                          : "You don’t own \(notOwned.map { $0.url.lastPathComponent }.joined(separator: ", ")), so applying asks for an administrator.",
                           systemImage: "lock")
                 } else {
                     Text(files.count == 1 ? "" : "\(files.count) items get the same permissions.")

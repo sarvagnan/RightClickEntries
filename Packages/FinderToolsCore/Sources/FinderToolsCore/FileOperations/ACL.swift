@@ -116,7 +116,7 @@ public enum ACL {
         let path = PathFormat.posixPath(url)
         guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else {
             if errno == ENOENT { return [] }  // no ACL at all
-            throw ACLError.posix("Couldn't read the ACL")
+            throw ACLError.posix("Couldn’t read the ACL")
         }
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         var entries: [ACLEntry] = []
@@ -145,7 +145,7 @@ public enum ACL {
         return entries
     }
 
-    /// The ACL as `acl_to_text` writes it, for undo; nil when there's none.
+    /// The ACL as `acl_to_text` writes it, for undo; nil when there’s none.
     public static func text(_ url: URL) -> String? {
         guard let acl = acl_get_link_np(PathFormat.posixPath(url), ACL_TYPE_EXTENDED) else { return nil }
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
@@ -156,20 +156,20 @@ public enum ACL {
 
     // MARK: Writing
 
-    /// Replaces the item's ACL with `entries` (in order) and returns how to undo it.
+    /// Replaces the item’s ACL with `entries` (in order) and returns how to undo it.
     @discardableResult
     public static func write(_ entries: [ACLEntry], to url: URL) throws -> JournalEntry {
         let path = PathFormat.posixPath(url)
         let previous = text(url)
-        guard let acl = acl_init(Int32(entries.count)) else { throw ACLError.posix("Couldn't create an ACL") }
+        guard let acl = acl_init(Int32(entries.count)) else { throw ACLError.posix("Couldn’t create an ACL") }
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         var working: acl_t? = acl
         for item in entries {
             var entry: acl_entry_t?
-            guard acl_create_entry(&working, &entry) == 0, let entry else { throw ACLError.posix("Couldn't add an entry") }
+            guard acl_create_entry(&working, &entry) == 0, let entry else { throw ACLError.posix("Couldn’t add an entry") }
             acl_set_tag_type(entry, item.allow ? ACL_EXTENDED_ALLOW : ACL_EXTENDED_DENY)
             guard var uuid = uuid(of: item.principal) else { throw ACLError("Unknown user or group \(item.principal.name)") }
-            guard acl_set_qualifier(entry, &uuid) == 0 else { throw ACLError.posix("Couldn't set \(item.principal.name)") }
+            guard acl_set_qualifier(entry, &uuid) == 0 else { throw ACLError.posix("Couldn’t set \(item.principal.name)") }
             var permset: acl_permset_t?
             acl_get_permset(entry, &permset)
             acl_clear_perms(permset)
@@ -183,7 +183,7 @@ public enum ACL {
             acl_set_flagset_np(UnsafeMutableRawPointer(entry), flagset)
         }
         guard acl_set_link_np(path, ACL_TYPE_EXTENDED, working) == 0 else {
-            throw ACLError.posix("Couldn't change the ACL of \(url.lastPathComponent)")
+            throw ACLError.posix("Couldn’t change the ACL of \(url.lastPathComponent)")
         }
         return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [.acl(path: path, text: previous)])
     }
@@ -192,9 +192,9 @@ public enum ACL {
     public static func restore(text: String?, on url: URL) throws {
         let path = PathFormat.posixPath(url)
         let acl: acl_t? = text.flatMap { acl_from_text($0) } ?? acl_init(0)
-        guard let acl else { throw ACLError.posix("Couldn't parse the saved ACL") }
+        guard let acl else { throw ACLError.posix("Couldn’t parse the saved ACL") }
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
-        guard acl_set_link_np(path, ACL_TYPE_EXTENDED, acl) == 0 else { throw ACLError.posix("Couldn't restore the ACL") }
+        guard acl_set_link_np(path, ACL_TYPE_EXTENDED, acl) == 0 else { throw ACLError.posix("Couldn’t restore the ACL") }
     }
 
     // MARK: Principals
@@ -268,7 +268,7 @@ public enum ACL {
     }
 
     /// What `user` can do with the item, worked out the way the kernel does: the first ACL
-    /// entry that names the user (or a group they're in) and covers the permission decides;
+    /// entry that names the user (or a group they’re in) and covers the permission decides;
     /// otherwise the POSIX bits for owner, group or everyone apply. Deleting also depends on
     /// the parent folder. Root can do everything.
     public static func effectiveAccess(for user: ACLPrincipal, on url: URL) throws -> [Access] {
@@ -277,7 +277,7 @@ public enum ACL {
 
     /// `includeDelete: false` skips the parent-folder check, which would otherwise recurse to /.
     static func effectiveAccess(for user: ACLPrincipal, on url: URL, includeDelete: Bool) throws -> [Access] {
-        guard !user.isGroup, let account = getpwnam(user.name) else { throw ACLError("\(user.name) isn't a user.") }
+        guard !user.isGroup, let account = getpwnam(user.name) else { throw ACLError("\(user.name) isn’t a user.") }
         let uid = account.pointee.pw_uid
         let entries = try read(url)
         let info = try FileAttributes.read(url)
@@ -328,7 +328,7 @@ public enum ACL {
         let canDeleteChild = parentAccess.first { $0.permission == .deleteChild }
         let canSearch = parentAccess.first { $0.permission == .execute }?.allowed ?? false
         guard let canDeleteChild, canDeleteChild.allowed, canSearch else {
-            return (false, "The folder \(parent.lastPathComponent) doesn't allow it")
+            return (false, "The folder \(parent.lastPathComponent) doesn’t allow it")
         }
         let parentInfo = try FileAttributes.read(parent)
         if parentInfo.permissions & 0o1000 != 0 {

@@ -66,7 +66,7 @@ public enum Transfer {
             let sourcePath = source.path(percentEncoded: false)
             let sourceIsDirectory = isDirectory(source)
             if sourceIsDirectory, folderPath.hasPrefix(sourcePath.hasSuffix("/") ? sourcePath : sourcePath + "/") {
-                throw TransferError("Can't \(mode.verb.lowercased()) \(source.lastPathComponent) into itself.")
+                throw TransferError("Can’t \(mode.verb.lowercased()) \(source.lastPathComponent) into itself.")
             }
             let destination = folder.appending(path: source.lastPathComponent)
             var existing: Bool?
@@ -129,7 +129,7 @@ public enum Transfer {
     }
 }
 
-/// One transfer's running state: steps for the journal, bytes done, the copy engine.
+/// One transfer’s running state: steps for the journal, bytes done, the copy engine.
 private final class Worker {
     let plan: TransferPlan
     let fileManager: FileManager
@@ -185,11 +185,11 @@ private final class Worker {
         try place(source, at: destination)
     }
 
-    /// Moves what's in the way to the Trash, recording it so undo can put it back.
+    /// Moves what’s in the way to the Trash, recording it so undo can put it back.
     func trash(_ url: URL) throws {
         var trashed: NSURL?
         try fileManager.trashItem(at: url, resultingItemURL: &trashed)
-        guard let trashed = trashed as URL? else { throw TransferError("Couldn't move \(url.lastPathComponent) to the Trash.") }
+        guard let trashed = trashed as URL? else { throw TransferError("Couldn’t move \(url.lastPathComponent) to the Trash.") }
         steps.append(.trashed(original: url.path(percentEncoded: false), trashedAt: trashed.path(percentEncoded: false)))
     }
 
@@ -291,12 +291,12 @@ private final class Worker {
             if isCancelled() { throw CancellationError() }
             let first = try Checksum.compute(a, algorithms: [.sha256])
             let second = try Checksum.compute(b, algorithms: [.sha256])
-            guard first == second else { throw TransferError("\(b.lastPathComponent) doesn't match its source after copying.") }
+            guard first == second else { throw TransferError("\(b.lastPathComponent) doesn’t match its source after copying.") }
         }
     }
 }
 
-/// Shared with copyfile's C callback through an opaque pointer.
+/// Shared with copyfile’s C callback through an opaque pointer.
 private final class CopyContext {
     let base: Int64
     var done: Int64

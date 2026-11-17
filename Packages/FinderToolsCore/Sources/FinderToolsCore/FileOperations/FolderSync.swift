@@ -39,7 +39,7 @@ public enum SyncDirection: String, CaseIterable, Sendable {
     case mirrorLeftToRight
     case mirrorRightToLeft
     /// Copy new items both ways; the newer copy wins. Nothing is deleted, because without a
-    /// record of the last sync a missing file can't be told apart from a deleted one.
+    /// record of the last sync a missing file can’t be told apart from a deleted one.
     case twoWay
 
     public var title: String {
@@ -150,7 +150,7 @@ public enum FolderCompare {
                 items.append(DiffItem(path: path, kind: .rightOnly, left: nil, right: r))
                 if r.isDirectory { skippedPrefixes.append(path) }
             case let (l?, r?):
-                if l.isDirectory, r.isDirectory { continue }  // folders themselves aren't compared
+                if l.isDirectory, r.isDirectory { continue }  // folders themselves aren’t compared
                 if l.isDirectory != r.isDirectory {
                     items.append(DiffItem(path: path, kind: .different, left: l, right: r))
                     skippedPrefixes.append(path)
@@ -241,7 +241,7 @@ public enum FolderCompare {
     }
 }
 
-/// External file-compare tools, found by where they're installed.
+/// External file-compare tools, found by where they’re installed.
 public enum CompareTool: String, CaseIterable, Codable, Sendable {
     case fileMerge, kaleidoscope, bbedit, vscode, beyondCompare
 
@@ -267,7 +267,7 @@ public enum CompareTool: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    /// FileMerge's `opendiff` is a stub until Xcode is installed, so check for Xcode too.
+    /// FileMerge’s `opendiff` is a stub until Xcode is installed, so check for Xcode too.
     public var executable: String? {
         if self == .fileMerge, !FileManager.default.fileExists(atPath: "/Applications/Xcode.app")
             && (try? FileManager.default.contentsOfDirectory(atPath: "/Applications"))?.contains(where: { $0.hasPrefix("Xcode") }) != true {

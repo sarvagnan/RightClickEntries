@@ -17,7 +17,7 @@ public enum MenuAction: Codable, Hashable, Sendable {
     /// `folder` nil asks where.
     case copyTo(folder: String?)
     case moveTo(folder: String?)
-    /// `tool` is the compare tool's executable.
+    /// `tool` is the compare tool’s executable.
     case compareFiles(tool: String)
     case compareFolders
     case runScript(path: String, showsOutput: Bool)

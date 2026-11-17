@@ -24,7 +24,7 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Toggle Flag ▸ Hidden, Extension Hidden, Locked, Excluded from Time Machine | a selection |
 | Checksums… | files only |
 | Access Control… (ACL entries, inheritance, effective access for a user) | a selection |
-| Compare in <tool> (FileMerge, Kaleidoscope, BBEdit, VS Code or Beyond Compare; pick in General) | exactly two files |
+| Compare in <tool>, named after the compare app (FileMerge, Kaleidoscope, BBEdit, VS Code or Beyond Compare; pick in General) | exactly two files |
 | Compare Folders… (differences, then update either way, mirror, or two-way) | exactly two folders |
 | Show Sizes… (largest first, drill down, reveal, Move to Trash) | everything |
 | Scripts ▸ one entry per script in the Scripts folder | per script |
@@ -46,7 +46,7 @@ Open Finder Tools from /Applications or Spotlight, with its own global shortcut,
 While a Finder Tools window is open, the app's menu bar has every command the windows have:
 - **File:** New Rule ⌘N, New Script, Add Template Files… ⌥⌘N; for the selected script or template, Open in <editor> ⌘O, Show in Finder ⇧⌘R, Rename, Duplicate and Move to Trash; and the Scripts and Templates folders.
 - **Edit:** Undo and Redo for text and for changes in Finder Menu; Undo <operation> in Finder ⌥⌘Z and Redo ⇧⌥⌘Z for file operations, Undo History… and Clear Undo History; Find Command… ⌘F (the Command Guide's search); Spelling and Grammar, Substitutions, Transformations and Speech for text fields.
-- **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘6, and Check Setup Again ⌘R.
+- **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘6, Show/Hide Menu Preview ⌥⌘P, Make Text Bigger ⌘+ / Smaller ⌘− / Actual Size ⌘0 (enlarges what you read in every window: the Guide, previews, tables and output), and Check Setup Again ⌘R.
 - **Rule** (the Finder Menu editor): Add Command… ⇧⌘K, Add App…, Add Script, Add Submenu…, Add Separator, Add Condition; Move Item Up/Down ⌥⌘↑/↓, Hide Item's Icon, Remove Item; Turn Rule On/Off, Duplicate Rule ⌘D, Delete Rule; Reset Finder Menu to Standard…, which asks first.
 - **Help:** Finder Tools Help opens the Command Guide.
 

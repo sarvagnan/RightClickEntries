@@ -9,7 +9,7 @@ public struct ScriptManifest: Codable, Equatable, Sendable {
     public var requires: Requirement?
     /// Show only when every selected item has one of these extensions (case-insensitive).
     public var extensions: [String]?
-    /// Open a window with the script's output; it always opens when the script fails.
+    /// Open a window with the script’s output; it always opens when the script fails.
     public var showOutput: Bool?
 
     public init(title: String? = nil, symbol: String? = nil, menus: [MenuKind]? = nil, requires: Requirement? = nil,
@@ -86,7 +86,7 @@ public enum ScriptCatalog {
         try Data("""
         Finder Tools scripts
 
-        Every script in this folder appears under Scripts in Finder's right-click menu.
+        Every script in this folder appears under Scripts in Finder’s right-click menu.
 
         Supported: executables, .sh/.bash/.zsh, .py, .applescript/.scpt, .jxa (JavaScript for
         Automation) and Automator .workflow files.
@@ -96,7 +96,7 @@ public enum ScriptCatalog {
           FT_TARGET_DIR  the folder you right-clicked in
           FT_MENU_KIND   items, container, sidebar or toolbar
 
-        AppleScript and JavaScript get the paths as the run handler's argument list.
+        AppleScript and JavaScript get the paths as the run handler’s argument list.
         Automator workflows get them as input.
 
         Optional settings go in "<script file name>.json" next to the script, for example

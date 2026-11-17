@@ -7,7 +7,7 @@ public enum FileAttributes {
         public var created: Date?
         public var modified: Date?
         public var accessed: Date?
-        /// When the item arrived in its folder (Finder's "Date Added").
+        /// When the item arrived in its folder (Finder’s "Date Added").
         public var added: Date?
         public var permissions: Int
         public var owner: String
@@ -48,7 +48,7 @@ public enum FileAttributes {
         if let added = saved.added { try setDateAdded(added, on: url) }
     }
 
-    /// Finder's "Date Added", through `setattrlist(ATTR_CMN_ADDEDTIME)`.
+    /// Finder’s "Date Added", through `setattrlist(ATTR_CMN_ADDEDTIME)`.
     static func setDateAdded(_ date: Date, on url: URL) throws {
         var list = attrlist()
         list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
@@ -122,7 +122,7 @@ public enum FileAttributes {
 
     /// Bits a permissions change sets. With `recursive`, the same mode goes to everything
     /// inside folders, except that files only keep execute bits if they already had one
-    /// (like chmod's `X`), so documents don't become executable.
+    /// (like chmod’s `X`), so documents don’t become executable.
     public struct PermissionChange: Equatable, Sendable {
         public var mode: Int
         public var recursive: Bool
@@ -189,7 +189,7 @@ public enum FileAttributes {
             + triad(0, special: mode & 0o1000 != 0, specialChar: "t")
     }
 
-    /// Parses "755", "0755" or "4755"; nil if it isn't octal or is out of range.
+    /// Parses "755", "0755" or "4755"; nil if it isn’t octal or is out of range.
     public static func parseOctal(_ text: String) -> Int? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard (1...4).contains(trimmed.count), let value = Int(trimmed, radix: 8), value <= 0o7777 else { return nil }

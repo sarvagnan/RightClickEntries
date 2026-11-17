@@ -14,13 +14,13 @@ final class AppModel {
     let publisher = ConfigPublisher()
     let windows = WindowManager()
     let jobs: JobCenter
-    /// The Finder Menu editor's model, shared by the main window and the menu bar commands.
+    /// The Finder Menu editor’s model, shared by the main window and the menu bar commands.
     let menuEditor: MenuEditorModel
     @ObservationIgnored private(set) lazy var router = CommandRouter(app: self)
     @ObservationIgnored private(set) lazy var hotKeys = HotKeyCenter(app: self)
     @ObservationIgnored private(set) lazy var services = ServiceProvider(app: self)
 
-    /// The running app's model, for App Intents that run in this process.
+    /// The running app’s model, for App Intents that run in this process.
     @ObservationIgnored nonisolated(unsafe) static weak var current: AppModel?
 
     init() {
@@ -45,13 +45,26 @@ final class AppModel {
     var needsAttention: Bool { health.hasFailures }
     var isBusy: Bool { !jobs.jobs.isEmpty }
 
-    /// The main window's current section, restored at the next launch.
+    /// How much content text is enlarged (View ▸ Make Text Bigger), kept between launches.
+    var textScaleStep = UserDefaults.standard.integer(forKey: TextScale.key) {
+        didSet { UserDefaults.standard.set(textScaleStep, forKey: TextScale.key) }
+    }
+
+    var textScale: CGFloat { TextScale.steps[min(max(textScaleStep, 0), TextScale.steps.count - 1)] }
+
+    /// Whether Finder Menu shows its menu preview (View ▸ Show/Hide Menu Preview). It also
+    /// steps aside when the window is too narrow for it.
+    var showsMenuPreview = UserDefaults.standard.object(forKey: "showsMenuPreview") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsMenuPreview, forKey: "showsMenuPreview") }
+    }
+
+    /// The main window’s current section, restored at the next launch.
     var section: MainSection? = UserDefaults.standard.string(forKey: "mainSection").flatMap(MainSection.init(rawValue:))
         .flatMap { MainSection.sidebar.contains($0) ? $0 : nil } ?? .menu {
         didSet { UserDefaults.standard.set(section?.rawValue, forKey: "mainSection") }
     }
 
-    /// Whether the main window's sidebar shows (View ▸ Show/Hide Sidebar), restored at launch.
+    /// Whether the main window’s sidebar shows (View ▸ Show/Hide Sidebar), restored at launch.
     var sidebarVisibility: NavigationSplitViewVisibility =
         UserDefaults.standard.bool(forKey: "sidebarHidden") ? .detailOnly : .all {
         didSet { UserDefaults.standard.set(sidebarVisibility == .detailOnly, forKey: "sidebarHidden") }
@@ -84,11 +97,11 @@ final class AppModel {
         showMain(section)
     }
 
-    /// Asks before replacing every rule with the standard menu, which can't be undone.
+    /// Asks before replacing every rule with the standard menu, which can’t be undone.
     func confirmResetMenu() {
         let alert = NSAlert()
-        alert.messageText = "Reset Finder's menu to the standard one?"
-        alert.informativeText = "Your rules are replaced with the single standard rule. This can't be undone."
+        alert.messageText = "Reset Finder’s menu to the standard one?"
+        alert.informativeText = "Your rules are replaced with the single standard rule. This can’t be undone."
         alert.addButton(withTitle: "Reset Menu")
         alert.addButton(withTitle: "Cancel")
         alert.buttons[0].hasDestructiveAction = true
@@ -145,7 +158,7 @@ final class AppModel {
     }
 
     /// Long operations show their progress and Cancel in a small window, as Finder does for
-    /// copies, so they're visible even when the menu bar item is hidden.
+    /// copies, so they’re visible even when the menu bar item is hidden.
     func showProgress() {
         windows.show(id: "progress", title: "Finder Tools Progress", size: CGSize(width: 440, height: 120), takesFocus: false) {
             ProgressWindow(jobs: jobs) { [weak self] in self?.windows.close("progress") }

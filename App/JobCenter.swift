@@ -30,7 +30,7 @@ final class JobCenter {
     var redoable: JournalEntry? { redoStack.last }
 
     /// Runs `work` off the main thread. `work` gets a progress reporter (0…1) and a cancel
-    /// check, and returns what undo needs (nil when there's nothing to undo).
+    /// check, and returns what undo needs (nil when there’s nothing to undo).
     @discardableResult
     func run(_ title: String,
              work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void, _ cancelled: CancelFlag) throws -> JournalEntry?)
@@ -88,7 +88,7 @@ final class JobCenter {
             } catch let failure as Admin.Failure where failure.cancelled {
                 // Dismissed the password prompt: leave it undoable.
             } catch {
-                fail("Couldn't undo \(entry.title): \(describe(error))")
+                fail("Couldn’t undo \(entry.title): \(describe(error))")
             }
             return
         }
@@ -96,7 +96,7 @@ final class JobCenter {
         journal.remove(entry.id)
         if let redo { redoStack.append(redo) }
         if !failures.isEmpty {
-            fail("Couldn't fully undo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
+            fail("Couldn’t fully undo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
                 .joined(separator: "; "))
         }
     }
@@ -107,7 +107,7 @@ final class JobCenter {
         let (again, failures) = await Task.detached { Undo.reverse(entry) }.value
         if let again { journal.append(again) }
         if !failures.isEmpty {
-            fail("Couldn't fully redo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
+            fail("Couldn’t fully redo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
                 .joined(separator: "; "))
         }
     }
@@ -129,7 +129,7 @@ final class JobCenter {
     }
 }
 
-/// Set from the menu bar's Cancel; read by the job's worker thread.
+/// Set from the menu bar’s Cancel; read by the job’s worker thread.
 final class CancelFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false

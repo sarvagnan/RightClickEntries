@@ -6,7 +6,7 @@ import SwiftUI
 enum MainSection: String, CaseIterable, Identifiable {
     case menu, scripts, templates, shortcuts, undo, setup, guide, general
 
-    /// The sections in the main window's sidebar, in order. General and Shortcuts are tabs of
+    /// The sections in the main window’s sidebar, in order. General and Shortcuts are tabs of
     /// the Settings window.
     static let sidebar: [MainSection] = [.menu, .scripts, .templates, .undo, .setup, .guide]
 
@@ -52,23 +52,25 @@ enum MainSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// The app's main window: everything you can edit, in one place, with a sidebar.
+/// The app’s main window: everything you can edit, in one place, with a sidebar.
 struct MainWindowView: View {
     @Bindable var app: AppModel
 
     var body: some View {
         NavigationSplitView(columnVisibility: $app.sidebarVisibility) {
             List(selection: $app.section) {
-                Section("Customize") {
+                // Three groups, without headings: with six sections the grouping reads on its
+                // own, and the system’s sidebar heading colour is below 4.5:1.
+                Section {
                     row(.menu)
                     row(.scripts)
                     row(.templates)
                 }
-                Section("Status") {
+                Section {
                     row(.undo)
                     row(.setup)
                 }
-                Section("Help") {
+                Section {
                     row(.guide)
                 }
             }
@@ -77,7 +79,7 @@ struct MainWindowView: View {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 1080, minHeight: 620)
+        .frame(minWidth: 900, minHeight: 620)
         .onChange(of: app.section) { _, section in
             Measure.recordAfterDisplay("section change to drawn (\(section?.rawValue ?? "none"))", since: switchStarted)
         }
@@ -105,7 +107,7 @@ struct MainWindowView: View {
 
     @ViewBuilder private var detail: some View {
         switch app.section ?? .menu {
-        case .menu: MenuEditorView(model: app.menuEditor, onReset: app.confirmResetMenu)
+        case .menu: MenuEditorView(model: app.menuEditor, showsPreview: app.showsMenuPreview, onReset: app.confirmResetMenu)
         case .scripts: ScriptsPane(app: app)
         case .templates: TemplatesPane(app: app)
         case .shortcuts, .general: MenuEditorView(model: app.menuEditor, onReset: app.confirmResetMenu)
@@ -116,7 +118,7 @@ struct MainWindowView: View {
     }
 }
 
-/// The pane's name at the leading edge of the toolbar.
+/// The pane’s name at the leading edge of the toolbar.
 struct PaneTitle: ToolbarContent {
     let title: String
 

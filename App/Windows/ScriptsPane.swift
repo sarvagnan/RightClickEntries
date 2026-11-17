@@ -34,7 +34,7 @@ enum Editing {
 
 // MARK: Scripts
 
-/// Lists the scripts in the Scripts folder and edits each one's options (its `.json` file).
+/// Lists the scripts in the Scripts folder and edits each one’s options (its `.json` file).
 struct ScriptsPane: View {
     let app: AppModel
     @State private var scripts: [Script] = []
@@ -54,7 +54,7 @@ struct ScriptsPane: View {
                         SymbolTile(symbol: script.manifest.symbol ?? ScriptEditor.defaultSymbol, color: script.kind.tint, size: 24)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(script.title)
-                            Text(Self.summary(script)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(Self.summary(script)).font(.caption).foregroundStyle(Color.secondaryText).lineLimit(1)
                         }
                     }
                     .padding(.vertical, 2)
@@ -84,14 +84,14 @@ struct ScriptsPane: View {
                     ScriptEditor(script: script, onError: { error = $0 }).id(script.url)
                 } else {
                     ContentUnavailableView("No Script Selected", systemImage: "chevron.left.forwardslash.chevron.right",
-                                           description: Text("Scripts appear under Scripts in Finder's menu, or wherever you place them in Finder Menu."))
+                                           description: Text("Scripts appear under Scripts in Finder’s menu, or wherever you place them in Finder Menu."))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .safeAreaInset(edge: .bottom) {
             if let error {
-                Text(error).font(.callout).foregroundStyle(.red)
+                Text(error).font(.callout).foregroundStyle(Color.dangerText)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.bar)
             }
         }
@@ -105,7 +105,7 @@ struct ScriptsPane: View {
                 } label: {
                     Label("New Script", systemImage: "plus")
                 }
-                .help("New Script")
+                .help("Make a new script")
                 .accessibilityIdentifier("new-script")
                 Button { NSWorkspace.shared.open(ScriptCatalog.folder) } label: {
                     Label("Open Scripts Folder", systemImage: "folder")
@@ -169,7 +169,7 @@ struct ScriptsPane: View {
             selection = url
             error = nil
         } catch {
-            self.error = "Couldn't create the script: \(error.localizedDescription)"
+            self.error = "Couldn’t create the script: \(error.localizedDescription)"
         }
     }
 
@@ -184,12 +184,12 @@ struct ScriptsPane: View {
             selection = nil
             reload()
         } catch {
-            self.error = "Couldn't move \(script.url.lastPathComponent) to the Trash: \(error.localizedDescription)"
+            self.error = "Couldn’t move \(script.url.lastPathComponent) to the Trash: \(error.localizedDescription)"
         }
     }
 }
 
-/// One script's options, saved to `<script file>.json` as they change.
+/// One script’s options, saved to `<script file>.json` as they change.
 private struct ScriptEditor: View {
     static let defaultSymbol = "chevron.left.forwardslash.chevron.right"
 
@@ -236,10 +236,10 @@ private struct ScriptEditor: View {
                         }
                     }
                 } header: {
-                    Text("Shows in Finder's menu when")
+                    Text("Shows in Finder’s menu when")
                 } footer: {
                     if manifest.requires == nil || manifest.requires == Requirement.none {
-                        Text("With nothing selected, it runs on the folder you right-clicked in.").foregroundStyle(.secondary)
+                        Text("With nothing selected, it runs on the folder you right-clicked in.").foregroundStyle(Color.secondaryText)
                     }
                 }
                 Section("When it runs") {
@@ -259,7 +259,7 @@ private struct ScriptEditor: View {
                         FT_MENU_KIND   items, container, sidebar or toolbar
                         """)
                         .font(.callout.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondaryText)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -277,19 +277,21 @@ private struct ScriptEditor: View {
                 SymbolTile(symbol: manifest.symbol ?? Self.defaultSymbol, color: script.kind.tint, size: 44)
             }
             .buttonStyle(.plain)
-            .help("Choose the icon shown in Finder's menu")
+            .help("Choose the icon shown in Finder’s menu")
             .accessibilityLabel("Choose icon")
             .popover(isPresented: $choosingSymbol, arrowEdge: .bottom) {
                 SymbolPicker(symbol: $manifest.symbol)
             }
             VStack(alignment: .leading, spacing: 2) {
-                TextField("Menu title", text: optional(\.title),
+                Text("Title in Finder’s menu").font(.caption).foregroundStyle(Color.secondaryText)
+                TextField("Title in Finder’s menu", text: optional(\.title),
                           prompt: Text(script.url.deletingPathExtension().lastPathComponent))
-                    .textFieldStyle(.plain)
-                    .font(.title2.weight(.semibold))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(.title3.weight(.semibold))
                     .accessibilityIdentifier("script-title")
                 Text("\(script.url.lastPathComponent) · \(script.kind.title)")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(Color.secondaryText)
             }
             Spacer()
             Button("Edit in \(Editing.editorName)") { edit() }
@@ -349,7 +351,7 @@ private struct ScriptEditor: View {
             }
             onError(nil)
         } catch {
-            onError("Couldn't save \(url.lastPathComponent): \(error.localizedDescription)")
+            onError("Couldn’t save \(url.lastPathComponent): \(error.localizedDescription)")
         }
     }
 

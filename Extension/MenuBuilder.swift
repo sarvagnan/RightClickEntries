@@ -4,7 +4,7 @@ import Synchronization
 
 /// Turns the menu config into an NSMenu.
 enum MenuBuilder {
-    /// Tags carry the menu kind as well as the entry index, because the action can't ask
+    /// Tags carry the menu kind as well as the entry index, because the action can’t ask
     /// Finder which menu it came from.
     private static let kindStride = 10_000
 
@@ -42,9 +42,9 @@ enum MenuBuilder {
     }
 }
 
-/// The host's menu config, reloaded only when the file changes. The host replaces it
+/// The host’s menu config, reloaded only when the file changes. The host replaces it
 /// atomically, so a new file number catches saves that land within the same timestamp.
-/// Falls back to the built-in default if the host hasn't written one yet.
+/// Falls back to the built-in default if the host hasn’t written one yet.
 final class ConfigCache: Sendable {
     static let shared = ConfigCache()
 

@@ -2,11 +2,11 @@ import Foundation
 
 /// Where the host keeps the menu config and templates.
 ///
-/// Until there's a Team ID for an App Group, the extension reads this folder through a
+/// Until there’s a Team ID for an App Group, the extension reads this folder through a
 /// read-only sandbox exception (`temporary-exception.files.home-relative-path.read-only`).
 public enum MenuConfigStore {
     /// `~/Library/Application Support/FinderTools`, using the real home folder even inside
-    /// the extension's sandbox, where `NSHomeDirectory()` points at its container.
+    /// the extension’s sandbox, where `NSHomeDirectory()` points at its container.
     public static var directory: URL {
         realHomeDirectory.appending(path: "Library/Application Support/FinderTools", directoryHint: .isDirectory)
     }

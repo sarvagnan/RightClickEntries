@@ -110,7 +110,7 @@ public enum Undo {
 
     /// Reverses an entry like `undo`, and returns the entry that would reverse the reversal
     /// (Redo), titled like the original. Nil when something failed or the entry is undone as
-    /// an administrator, so there's nothing reliable to redo.
+    /// an administrator, so there’s nothing reliable to redo.
     public static func reverse(_ entry: JournalEntry, fileManager: FileManager = .default) -> (redo: JournalEntry?, failures: [Failure]) {
         guard entry.adminUndo == nil else { return (nil, undo(entry, fileManager: fileManager)) }
         var failures: [Failure] = []

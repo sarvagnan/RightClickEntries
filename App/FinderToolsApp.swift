@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct FinderToolsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    /// General ▸ Show in menu bar. When it's off, the app opens from Applications, Spotlight or
+    /// General ▸ Show in menu bar. When it’s off, the app opens from Applications, Spotlight or
     /// its Open Finder Tools shortcut, and long jobs still show the progress window.
     @AppStorage("showsMenuBarItem") private var showsMenuBarItem = true
 
@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let launchedBeforeKey = "launchedBefore"
     private var refreshTimer: Timer?
 
-    /// Registered before launch finishes so the URL that launched the app isn't missed.
+    /// Registered before launch finishes so the URL that launched the app isn’t missed.
     /// An Apple Event handler is used instead of `onOpenURL` because this app has no
     /// window scene to receive it.
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -46,14 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Undo history used to be saved here; it's kept in memory now.
+        // Undo history used to be saved here; it’s kept in memory now.
         try? FileManager.default.removeItem(at: MenuConfigStore.directory.appending(path: "Journal.json"))
         app.publisher.publish()
         NSApp.servicesProvider = app.services
         NSUpdateDynamicServices()
         app.hotKeys.registerAll()
-        // A launch from a Finder menu command isn't a "default" launch, and neither is one at
-        // login; don't put a window over Finder then.
+        // A launch from a Finder menu command isn’t a "default" launch, and neither is one at
+        // login; don’t put a window over Finder then.
         let openedByUser = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem

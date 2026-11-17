@@ -120,7 +120,7 @@ struct LayoutTests {
             """
         try Data(json.utf8).write(to: url)
         let layout = MenuLayout.load(from: url)
-        #expect(layout != .standard, "A retired command shouldn't throw away the whole layout")
+        #expect(layout != .standard, "A retired command shouldn’t throw away the whole layout")
         #expect(layout.rules.map(\.name) == ["Mine"] && layout.rules[0].enabled == false)
         #expect(layout.rules[0].entries.map(\.item) == [.builtIn(.copyPath), .separator,
                                                         .submenu(title: "More", items: [.builtIn(.rename)])])
@@ -128,7 +128,7 @@ struct LayoutTests {
 }
 
 struct EditorScenarioTests {
-    /// The Finder check's edit: Everything off, a .txt rule with Batch Rename.
+    /// The Finder check’s edit: Everything off, a .txt rule with Batch Rename.
     @Test func txtRuleAloneShowsBatchRename() throws {
         var layout = MenuLayout.standard
         layout.rules[0].enabled = false

@@ -17,7 +17,7 @@ struct SetupView: View {
                             Text(check.title)
                             Text(check.detail)
                                 .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondaryText)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -77,7 +77,7 @@ struct SetupView: View {
                      : problems.count == 1 ? "One thing needs your attention" : "\(problems.count) things need your attention")
                     .font(.title3.weight(.semibold))
                 Text(problems.isEmpty ? "Everything is working. \(checked)" : "Everything else is working. \(checked)")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondaryText)
             }
         }
         .padding(.vertical, 4)

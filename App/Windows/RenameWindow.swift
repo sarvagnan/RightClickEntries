@@ -160,7 +160,7 @@ struct RenameView: View {
                                 remove: { model.rules.removeAll { $0.id == rule.id } })
                     }
                     if model.rules.isEmpty {
-                        Text("Add a step to start.").foregroundStyle(.secondary).padding()
+                        Text("Add a step to start.").foregroundStyle(Color.secondaryText).padding()
                     }
                 }
                 .padding(14)
@@ -171,18 +171,18 @@ struct RenameView: View {
             Divider()
             Table(model.plan.items) {
                 TableColumn("Original") { item in
-                    Text(Self.diff(item).old).lineLimit(1).truncationMode(.middle)
+                    Text(Self.diff(item).old).font(.content()).lineLimit(1).truncationMode(.middle)
                 }
-                TableColumn("New name") { item in
+                TableColumn("New Name") { item in
                     HStack(spacing: 4) {
                         if let issue = item.issue {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
                                 .help(issue.description)
                                 .accessibilityLabel(issue.description)
                         }
-                        Text(Self.diff(item).new)
+                        Text(Self.diff(item).new).font(.content())
                             .lineLimit(1).truncationMode(.middle)
-                            .foregroundStyle(item.issue != nil ? .red : (item.isChange ? .primary : .secondary))
+                            .foregroundStyle(item.issue != nil ? .red : (item.isChange ? Color.primary : Color.secondaryText))
                     }
                     .help(item.issue?.description ?? "")
                 }
@@ -192,7 +192,7 @@ struct RenameView: View {
             .accessibilityIdentifier("rename-preview")
 
             WindowFooter(command: .rename) {
-                Text(model.summary).foregroundStyle(model.plan.canApply ? Color.secondary : Color.red)
+                Text(model.summary).foregroundStyle(model.plan.canApply ? Color.secondaryText : Color.dangerText)
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
@@ -249,7 +249,7 @@ struct RenameView: View {
     }
 
     /// The old and new names with the part that changes marked: struck through in red in the
-    /// old name, green in the new one. Only the middle differs; the shared start and end don't.
+    /// old name, green in the new one. Only the middle differs; the shared start and end don’t.
     static func diff(_ item: RenamePlan.Item) -> (old: AttributedString, new: AttributedString) {
         let old = item.source.lastPathComponent
         let new = item.newName
@@ -263,7 +263,7 @@ struct RenameView: View {
         func mark(_ chars: [Character], removed: Bool) -> AttributedString {
             var head = AttributedString(String(chars[..<prefix]))
             var middle = AttributedString(String(chars[prefix..<(chars.count - suffix)]))
-            middle.foregroundColor = removed ? .red : .green
+            middle.foregroundColor = removed ? .dangerText : .successText
             if removed { middle.strikethroughStyle = .single } else { middle.inlinePresentationIntent = .stronglyEmphasized }
             head.append(middle)
             head.append(AttributedString(String(chars[(chars.count - suffix)...])))
@@ -278,7 +278,7 @@ struct RenameView: View {
 private struct StepRow: View {
     let number: Int
     @Binding var rule: EditableRule
-    /// The first step's text field takes focus when the window opens, ready to type.
+    /// The first step’s text field takes focus when the window opens, ready to type.
     let focusOnAppear: Bool
     @FocusState private var textFocused: Bool
     let canMoveUp: Bool
@@ -290,7 +290,7 @@ private struct StepRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(number)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 16)
+                Text("\(number)").font(.callout.monospacedDigit()).foregroundStyle(Color.secondaryText).frame(width: 16)
                 Picker("Step", selection: $rule.kind) {
                     ForEach(EditableRule.Kind.allCases) { Text($0.title).tag($0) }
                 }
@@ -316,13 +316,13 @@ private struct StepRow: View {
                 .accessibilityLabel("Step options")
                 Button(action: remove) { Image(systemName: "minus.circle") }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .help("Remove Step")
+                    .foregroundStyle(Color.secondaryText)
+                    .help("Remove this step")
                     .accessibilityLabel("Remove rule")
             }
             if let summary = optionsSummary {
                 HStack(spacing: 6) {
-                    Text(summary).font(.callout).foregroundStyle(.secondary)
+                    Text(summary).font(.callout).foregroundStyle(Color.secondaryText)
                     Button("Options") { showingOptions = true }
                         .buttonStyle(.link)
                         .font(.callout)
@@ -338,51 +338,51 @@ private struct StepRow: View {
     @ViewBuilder private var fields: some View {
         switch rule.kind {
         case .replace, .regex:
-            Text(rule.kind == .regex ? "Pattern" : "Find").foregroundStyle(.secondary)
+            Text(rule.kind == .regex ? "Pattern" : "Find").foregroundStyle(Color.secondaryText)
             TextField(rule.kind == .regex ? "Pattern" : "Find", text: $rule.find).frame(minWidth: 90)
                 .focused($textFocused)
                 .accessibilityIdentifier("rule-find")
-            Text("with").foregroundStyle(.secondary)
+            Text("with").foregroundStyle(Color.secondaryText)
             TextField(rule.kind == .regex ? "Replace ($1…)" : "Replace with", text: $rule.replacement).frame(minWidth: 90)
                 .accessibilityIdentifier("rule-replacement")
         case .insert:
             TextField("Text", text: $rule.text).frame(minWidth: 120)
-            Text("at the").foregroundStyle(.secondary)
+            Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .remove:
             Stepper("\(rule.count) character\(rule.count == 1 ? "" : "s")", value: $rule.count, in: 1...255).fixedSize()
-            Text("from the").foregroundStyle(.secondary)
+            Text("from the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .changeCase:
-            Text("to").foregroundStyle(.secondary)
+            Text("to").foregroundStyle(Color.secondaryText)
             Picker("Case", selection: $rule.textCase) {
                 ForEach(TextCase.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
         case .trim:
-            Text("Removes spaces at the ends and collapses repeated spaces.").foregroundStyle(.secondary)
+            Text("Removes spaces at the ends and collapses repeated spaces.").foregroundStyle(Color.secondaryText)
         case .sequence:
-            Text("Start").foregroundStyle(.secondary)
+            Text("Start").foregroundStyle(Color.secondaryText)
             TextField("Start", value: $rule.start, format: .number.grouping(.never)).frame(width: 52)
-            Text("Digits").foregroundStyle(.secondary)
+            Text("Digits").foregroundStyle(Color.secondaryText)
             Stepper("\(rule.padding)", value: $rule.padding, in: 1...8).fixedSize()
-            Text("at the").foregroundStyle(.secondary)
+            Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .date:
             Picker("Date", selection: $rule.dateSource) {
                 ForEach(DateSource.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
-            Text("as").foregroundStyle(.secondary)
+            Text("as").foregroundStyle(Color.secondaryText)
             TextField("Format", text: $rule.dateFormat).frame(width: 110)
                 .help("A date pattern such as yyyy-MM-dd or yyyyMMdd_HHmm")
-            Text("at the").foregroundStyle(.secondary)
+            Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .setExtension:
-            Text("to").foregroundStyle(.secondary)
+            Text("to").foregroundStyle(Color.secondaryText)
             TextField("Extension (empty removes it)", text: $rule.newExtension).frame(minWidth: 180)
         }
     }
 
-    /// The options that don't fit the sentence, as one line; nil when a step has none.
+    /// The options that don’t fit the sentence, as one line; nil when a step has none.
     private var optionsSummary: String? {
         let target = switch rule.target {
         case .name: "in the name"
