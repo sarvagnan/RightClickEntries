@@ -172,18 +172,17 @@ struct ProblemView: View {
     let retry: () -> Void
 
     var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: problem.recovery == .stopped ? "stop.circle" : "exclamationmark.triangle")
-        } description: {
-            Text(problem.recovery == .stopped ? problem.advice : "\(problem.message) \(problem.advice)")
-        } actions: {
-            if problem.recovery == .permission {
-                Button("Open Privacy Settings") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+        EmptyState(title, systemImage: problem.recovery == .stopped ? "stop.circle" : "exclamationmark.triangle",
+                   description: Text(problem.recovery == .stopped ? problem.advice : "\(problem.message) \(problem.advice)")) {
+            HStack {
+                if problem.recovery == .permission {
+                    Button("Open Privacy Settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                    }
                 }
-            }
-            if problem.recovery != .missing {
-                Button(retryTitle, action: retry)
+                if problem.recovery != .missing {
+                    Button(retryTitle, action: retry)
+                }
             }
         }
     }
@@ -227,27 +226,39 @@ struct ProgressWindow: View {
 // MARK: Readable colours and scalable content text
 
 extension Color {
+    /// A colour with a variant for each appearance: light, dark, and each with Increase
+    /// Contrast on.
+    private static func adaptive(light: NSColor, dark: NSColor, lightHigh: NSColor, darkHigh: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) {
+            case .darkAqua: dark
+            case .accessibilityHighContrastAqua: lightHigh
+            case .accessibilityHighContrastDarkAqua: darkHigh
+            default: light
+            }
+        })
+    }
+
     /// Secondary text that stays at 4.5:1 or better on window, form and list backgrounds in
-    /// both appearances (the system’s secondary label is about 4:1 on white).
-    static let secondaryText = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 1, alpha: 0.66) : NSColor(white: 0, alpha: 0.6)
-    })
+    /// both appearances (the system’s secondary label is about 4:1 on white), and stronger
+    /// still with Increase Contrast.
+    static let secondaryText = adaptive(light: NSColor(white: 0, alpha: 0.6), dark: NSColor(white: 1, alpha: 0.66),
+                                        lightHigh: NSColor(white: 0, alpha: 0.8), darkHigh: NSColor(white: 1, alpha: 0.85))
     /// Green for success text, readable on white (the system green is about 2.2:1).
-    static let successText = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.19, green: 0.82, blue: 0.35, alpha: 1) : NSColor(srgbRed: 0.10, green: 0.47, blue: 0.20, alpha: 1)
-    })
+    static let successText = adaptive(light: NSColor(srgbRed: 0.10, green: 0.47, blue: 0.20, alpha: 1),
+                                      dark: NSColor(srgbRed: 0.19, green: 0.82, blue: 0.35, alpha: 1),
+                                      lightHigh: NSColor(srgbRed: 0.04, green: 0.33, blue: 0.12, alpha: 1),
+                                      darkHigh: NSColor(srgbRed: 0.45, green: 0.93, blue: 0.55, alpha: 1))
     /// Orange for caution text, readable on white (the system orange is about 2.2:1).
-    static let warningText = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 1, green: 0.70, blue: 0.25, alpha: 1) : NSColor(srgbRed: 0.62, green: 0.33, blue: 0.0, alpha: 1)
-    })
+    static let warningText = adaptive(light: NSColor(srgbRed: 0.62, green: 0.33, blue: 0.0, alpha: 1),
+                                      dark: NSColor(srgbRed: 1, green: 0.70, blue: 0.25, alpha: 1),
+                                      lightHigh: NSColor(srgbRed: 0.45, green: 0.22, blue: 0.0, alpha: 1),
+                                      darkHigh: NSColor(srgbRed: 1, green: 0.82, blue: 0.50, alpha: 1))
     /// Red for problem text, readable on white (the system red is about 3.6:1).
-    static let dangerText = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 1, green: 0.42, blue: 0.40, alpha: 1) : NSColor(srgbRed: 0.75, green: 0.11, blue: 0.11, alpha: 1)
-    })
+    static let dangerText = adaptive(light: NSColor(srgbRed: 0.75, green: 0.11, blue: 0.11, alpha: 1),
+                                     dark: NSColor(srgbRed: 1, green: 0.55, blue: 0.53, alpha: 1),
+                                     lightHigh: NSColor(srgbRed: 0.55, green: 0.04, blue: 0.04, alpha: 1),
+                                     darkHigh: NSColor(srgbRed: 1, green: 0.72, blue: 0.70, alpha: 1))
 }
 
 /// View ▸ Make Text Bigger / Smaller: how much the content text in every window is enlarged.
@@ -264,5 +275,154 @@ extension Font {
         let scale = AppModel.current?.textScale ?? 1
         let size = NSFont.preferredFont(forTextStyle: style).pointSize * scale
         return .system(size: size, weight: weight, design: monospaced ? .monospaced : .default)
+    }
+}
+
+// MARK: Window menus
+
+/// A command window's own menu, shown in the menu bar while that window is frontmost.
+struct WindowMenu: Equatable {
+    struct Item: Identifiable, Equatable {
+        let id: String
+        let title: String
+        var key: KeyEquivalent?
+        var modifiers: EventModifiers = .command
+        var enabled = true
+        var children: [Item]?
+        var isDivider = false
+        /// Shown with a checkmark when true; nil for an ordinary command.
+        var checked: Bool?
+        var action: (@MainActor () -> Void)?
+
+        static func == (a: Item, b: Item) -> Bool {
+            a.id == b.id && a.title == b.title && a.enabled == b.enabled && a.children == b.children && a.checked == b.checked
+        }
+
+        static func toggle(_ title: String, isOn: Bool, enabled: Bool = true, _ action: @escaping @MainActor () -> Void) -> Item {
+            Item(id: title, title: title, enabled: enabled, checked: isOn, action: action)
+        }
+
+        static func button(_ title: String, key: KeyEquivalent? = nil, modifiers: EventModifiers = .command,
+                           enabled: Bool = true, _ action: @escaping @MainActor () -> Void) -> Item {
+            Item(id: title, title: title, key: key, modifiers: modifiers, enabled: enabled, action: action)
+        }
+
+        static func menu(_ title: String, enabled: Bool = true, _ children: [Item]) -> Item {
+            Item(id: title, title: title, enabled: enabled, children: children)
+        }
+
+        static func divider(_ id: String) -> Item {
+            Item(id: "divider-\(id)", title: "", isDivider: true)
+        }
+    }
+
+    let title: String
+    let items: [Item]
+}
+
+/// Registers `menu` for the window this view is in, so the menu bar shows it while that
+/// window is key.
+private struct WindowMenuRegistrar: NSViewRepresentable {
+    let menu: WindowMenu
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let menu = menu
+        DispatchQueue.main.async {
+            guard let id = view.window?.identifier?.rawValue else { return }
+            if AppModel.current?.windowMenus[id] != menu { AppModel.current?.windowMenus[id] = menu }
+        }
+    }
+}
+
+extension View {
+    /// The window's own menu (see `WindowMenu`).
+    func windowMenu(_ title: String, _ items: [WindowMenu.Item]) -> some View {
+        background(WindowMenuRegistrar(menu: WindowMenu(title: title, items: items)))
+    }
+}
+
+/// Draws a `WindowMenu`'s items as menu bar commands.
+struct WindowMenuItems: View {
+    let items: [WindowMenu.Item]
+
+    var body: some View {
+        ForEach(items) { item in
+            if item.isDivider {
+                Divider()
+            } else if let children = item.children {
+                Menu(item.title) { WindowMenuItems(items: children) }.disabled(!item.enabled)
+            } else if let checked = item.checked {
+                Toggle(item.title, isOn: Binding(get: { checked }, set: { _ in item.action?() })).disabled(!item.enabled)
+            } else if let key = item.key {
+                Button(item.title) { item.action?() }
+                    .keyboardShortcut(key, modifiers: item.modifiers)
+                    .disabled(!item.enabled)
+            } else {
+                Button(item.title) { item.action?() }.disabled(!item.enabled)
+            }
+        }
+    }
+}
+
+// MARK: Empty states
+
+/// A view with nothing to show yet: a symbol, a title, what to do, and any buttons. Like
+/// ContentUnavailableView, but its description uses the readable secondary colour.
+struct EmptyState<Actions: View>: View {
+    let title: String
+    let systemImage: String
+    var description: Text?
+    @ViewBuilder var actions: Actions
+
+    init(_ title: String, systemImage: String, description: Text? = nil, @ViewBuilder actions: () -> Actions) {
+        self.title = title
+        self.systemImage = systemImage
+        self.description = description
+        self.actions = actions()
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(Color.secondaryText)
+                .accessibilityHidden(true)
+            Text(title).font(.title3.weight(.semibold))
+            if let description {
+                description
+                    .foregroundStyle(Color.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 380)
+            }
+            actions.padding(.top, 4)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension EmptyState where Actions == EmptyView {
+    init(_ title: String, systemImage: String, description: Text? = nil) {
+        self.init(title, systemImage: systemImage, description: description) { EmptyView() }
+    }
+}
+
+// MARK: Type to select
+
+/// Typing a name's first letters in a list or grid jumps to it, as in Finder. Letters typed
+/// within a second of each other add up to one search.
+@MainActor
+final class TypeSelect {
+    private var typed = ""
+    private var last = Date.distantPast
+
+    /// The first of `names` that starts with what's been typed, after adding `characters`.
+    func match(_ characters: String, in names: [String]) -> Int? {
+        if Date().timeIntervalSince(last) > 1 { typed = "" }
+        last = Date()
+        typed += characters.lowercased()
+        return names.firstIndex { $0.lowercased().hasPrefix(typed) }
     }
 }

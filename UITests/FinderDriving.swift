@@ -22,7 +22,7 @@ extension FinderDriving {
             statusItem.click()
             statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Open Finder Tools'")).firstMatch.click()
         }
-        let window = hostWindow("Finder Tools")
+        let window = hostWindow("main")
         selectSection(section, in: window)
         return window
     }

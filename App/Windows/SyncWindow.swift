@@ -116,10 +116,10 @@ struct SyncView: View {
                 .alternatingRowBackgrounds(.disabled)
                 .overlay {
                     if model.actions.isEmpty && !model.diff.isEmpty {
-                        ContentUnavailableView("Nothing to Do", systemImage: "checkmark.circle",
+                        EmptyState("Nothing to Do", systemImage: "checkmark.circle",
                                                description: Text("Nothing needs to change in this direction."))
                     } else if model.diff.isEmpty {
-                        ContentUnavailableView("The Folders Match", systemImage: "checkmark.circle")
+                        EmptyState("The Folders Match", systemImage: "checkmark.circle")
                     }
                 }
             }
@@ -142,6 +142,16 @@ struct SyncView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 500)
+        .windowMenu("Compare", [
+            .menu("Sync Direction", SyncDirection.allCases.map { direction in
+                .toggle(direction.title, isOn: model.direction == direction) { model.direction = direction }
+            }),
+            .button("Swap Sides") { model.swap() },
+            .toggle("Compare Contents", isOn: model.compareContents) { model.compareContents.toggle() },
+            .button("Compare Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
+            .divider("sync"),
+            .button("Sync", key: .return, enabled: !model.actions.filter(\.enabled).isEmpty && !model.scanning) { onApply(model) },
+        ])
         .toolbar {
             ToolbarItemGroup {
                 Button { showingOptions = true } label: { Label("Options", systemImage: "line.3.horizontal.decrease.circle") }

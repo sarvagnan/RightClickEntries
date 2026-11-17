@@ -75,6 +75,10 @@ struct DatesView: View {
             }
         }
         .frame(minWidth: 580, minHeight: 360)
+        .windowMenu("Dates", [
+            .button("Set to Now") { onApply(.touch()) },
+            .button("Apply", key: "s", enabled: !change.isEmpty) { onApply(change) },
+        ])
     }
 
     private var change: FileAttributes.DateChange {
@@ -100,6 +104,7 @@ private struct DateRow: View {
                 Spacer()
                 TextField("Unix time", value: unixSeconds, format: .number.grouping(.never))
                     .frame(width: 96)
+                    .accessibilityLabel("\(field.kind.title) as Unix time")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(Color.secondaryText)
                     .accessibilityIdentifier("unix-\(field.kind.rawValue)")
@@ -248,6 +253,11 @@ struct PermissionsView: View {
             }
         }
         .frame(minWidth: 520, minHeight: 400)
+        .windowMenu("Permissions", [
+            .button(needsAdmin ? "Apply as Administrator…" : "Apply", key: "s", enabled: !octalInvalid) {
+                onApply(.init(mode: mode, recursive: recursive), owner, group)
+            },
+        ])
     }
 
     private func row<Who: View>(_ title: String, shift: Int, @ViewBuilder who: () -> Who) -> some View {

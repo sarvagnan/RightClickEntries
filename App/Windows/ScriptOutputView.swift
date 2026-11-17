@@ -62,6 +62,13 @@ struct ScriptOutputView: View {
             }
         }
         .frame(minWidth: 520, minHeight: 300)
+        .windowMenu("Output", [
+            .button("Copy Output", key: "c", modifiers: [.command, .shift], enabled: !model.text.isEmpty) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(model.text, forType: .string)
+            },
+            .button("Stop Script", key: ".", enabled: model.status == nil) { model.cancel.cancel() },
+        ])
     }
 
     @ViewBuilder private var statusLabel: some View {

@@ -99,7 +99,8 @@ struct MainWindowView: View {
                 }
             }
         } icon: {
-            SymbolTile(symbol: section.symbol, color: section.tint)
+            // A plain sidebar symbol, which takes the system accent colour like Finder’s.
+            Image(systemName: section.symbol)
         }
         .tag(section)
         .accessibilityIdentifier("section-\(section.rawValue)")

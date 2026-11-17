@@ -547,7 +547,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         // Opening the app again, the way Finder or Spotlight does, shows the window.
         NSWorkspace.shared.openApplication(at: URL(filePath: "/Applications/FinderTools.app"),
                                            configuration: NSWorkspace.OpenConfiguration())
-        let reopened = hostWindow("Finder Tools")
+        let reopened = hostWindow("main")
         selectSection("scripts", in: reopened)
         reopened.staticTexts["Hello From Test"].click()
         control("trash-script", orLabel: "Move to Trash", in: reopened).click()

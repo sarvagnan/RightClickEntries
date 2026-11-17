@@ -59,6 +59,9 @@ struct ScriptsPane: View {
                     }
                     .padding(.vertical, 2)
                     .tag(script.url)
+                    .listRowBackground(script.url == app.scriptSelection
+                                       ? RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.18)).padding(.horizontal, 6)
+                                       : nil)
                     .contextMenu {
                         Button("Edit in \(Editing.editorName)") { Editing.open(script.url) }
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
@@ -71,9 +74,10 @@ struct ScriptsPane: View {
                 }
             }
             .onDeleteCommand(perform: trashSelected)
+            .onCopyCommand { selected.map { [NSItemProvider(object: $0.url.path(percentEncoded: false) as NSString)] } ?? [] }
             .overlay {
                 if scripts.isEmpty {
-                    ContentUnavailableView("No Scripts", systemImage: "chevron.left.forwardslash.chevron.right",
+                    EmptyState("No Scripts", systemImage: "chevron.left.forwardslash.chevron.right",
                                            description: Text("Make one with New Script."))
                 }
             }
@@ -83,7 +87,7 @@ struct ScriptsPane: View {
                 if let script = selected {
                     ScriptEditor(script: script, onError: { error = $0 }).id(script.url)
                 } else {
-                    ContentUnavailableView("No Script Selected", systemImage: "chevron.left.forwardslash.chevron.right",
+                    EmptyState("No Script Selected", systemImage: "chevron.left.forwardslash.chevron.right",
                                            description: Text("Scripts appear under Scripts in Finder’s menu, or wherever you place them in Finder Menu."))
                 }
             }

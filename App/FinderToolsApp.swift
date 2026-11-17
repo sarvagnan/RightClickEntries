@@ -69,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 app.showMain(firstLaunch || app.health.hasFailures ? .setup : nil)
             }
         }
+        // SwiftUI builds the main menu; keep the standard text submenus in its Edit menu.
+        NotificationCenter.default.addObserver(forName: NSApplication.didUpdateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { TextMenus.install() }
+        }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [app] _ in
             Task { @MainActor in await app.health.refresh() }
         }
@@ -92,7 +96,7 @@ struct StatusMenu: View {
 
     var body: some View {
         if app.health.hasFailures {
-            Button("⚠︎ Setup Needs Attention…") { app.showSetup() }
+            Button("Setup Needs Attention") { app.showSetup() }
             Divider()
         }
         if !app.jobs.jobs.isEmpty {
@@ -113,9 +117,9 @@ struct StatusMenu: View {
             Button("Redo \(redo.title)") { Task { await app.jobs.redoLast() } }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
         }
-        Button("Undo History…") { app.showMain(.undo) }
+        Button("Undo History") { app.showMain(.undo) }
         Divider()
-        Button("Open Finder Tools…") { app.showMain() }
+        Button("Open Finder Tools") { app.showMain() }
             .keyboardShortcut("o")
         Button("Command Guide") { app.showGuide() }
         Button("Settings…") { app.showSettings() }

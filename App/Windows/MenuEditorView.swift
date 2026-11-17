@@ -117,6 +117,17 @@ final class MenuEditorModel {
         perform("Add Condition") { layout.rules[rule].visibility.conditions.append(field.defaultCondition) }
     }
 
+    func canMoveSelectedRule(by offset: Int) -> Bool {
+        guard let index = selectedIndex else { return false }
+        return layout.rules.indices.contains(index + offset)
+    }
+
+    /// Earlier rules' items come first in Finder's menu.
+    func moveSelectedRule(by offset: Int) {
+        guard canMoveSelectedRule(by: offset), let index = selectedIndex else { return }
+        perform(offset < 0 ? "Move Rule Up" : "Move Rule Down") { layout.rules.swapAt(index, index + offset) }
+    }
+
     func toggleSelectedRule() {
         guard let rule = selectedIndex else { return }
         let on = layout.rules[rule].enabled
@@ -183,7 +194,7 @@ struct MenuEditorView: View {
                 if let index = model.selectedIndex {
                     RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts, model: model)
                 } else {
-                    ContentUnavailableView("No Rule Selected", systemImage: "filemenu.and.selection",
+                    EmptyState("No Rule Selected", systemImage: "filemenu.and.selection",
                                            description: Text("Rules choose which Finder Tools items show in Finder’s menu, and for which files."))
                 }
             }
@@ -220,6 +231,7 @@ struct MenuEditorView: View {
     }
 
     private var rulesList: some View {
+        ScrollViewReader { proxy in
         List(selection: $model.selection) {
             ForEach(Array($model.layout.rules.enumerated()), id: \.element.id) { index, $rule in
                 HStack(spacing: 10) {
@@ -236,6 +248,17 @@ struct MenuEditorView: View {
                 .padding(.vertical, 3)
                 .tag(rule.id)
                 .contextMenu {
+                    Button("Move Up") {
+                        model.selection = rule.id
+                        model.moveSelectedRule(by: -1)
+                    }
+                    .disabled(index == 0)
+                    Button("Move Down") {
+                        model.selection = rule.id
+                        model.moveSelectedRule(by: 1)
+                    }
+                    .disabled(index == model.layout.rules.count - 1)
+                    Divider()
                     Button("Duplicate") { model.duplicate(rule.id) }
                     Button("Delete") { model.remove(rule.id) }
                 }
@@ -243,13 +266,16 @@ struct MenuEditorView: View {
             .onMove { model.layout.rules.move(fromOffsets: $0, toOffset: $1) }
         }
         .onDeleteCommand { model.selection.map(model.remove) }
+        // The restored rule is in view when the window opens.
+        .onAppear { if let selection = model.selection { proxy.scrollTo(selection, anchor: .center) } }
+        }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 if let error = model.error {
                     Text("Couldn’t save the menu: \(error) Your changes are still here.").foregroundStyle(Color.dangerText)
                     Button("Try Saving Again") { model.saveAgain() }
                 }
-                Text("Drag rules to change their order in Finder’s menu.").foregroundStyle(Color.secondaryText)
+                Text("Earlier rules come first in Finder’s menu. Drag to reorder, or use Rule ▸ Move Rule Up.").foregroundStyle(Color.secondaryText)
             }
             .font(.caption)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -409,7 +435,7 @@ private struct ConditionRow: View {
             .fixedSize()
             value
             Spacer(minLength: 4)
-            Button(action: remove) { Image(systemName: "minus.circle") }
+            Button(action: remove) { Image(systemName: "minus.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.secondaryText)
                 .help("Remove this condition")
@@ -432,6 +458,7 @@ private struct ConditionRow: View {
                       prompt: Text("jpg, png"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Extensions")
         case let .conformsTo(identifier):
             Text("is")
             Picker("Type", selection: Binding(get: { identifier }, set: { condition = .conformsTo($0) })) {
@@ -448,6 +475,7 @@ private struct ConditionRow: View {
                 TextField("Text", text: Binding(get: { text }, set: { condition = test.make($0) }))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Name text")
             }
         case let .count(min, max):
             Text("is at least")
@@ -546,7 +574,7 @@ private struct CommandPicker: View {
             HStack {
                 Text("Add Command").font(.headline)
                 Spacer()
-                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(width: 200)
+                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(width: 200).accessibilityLabel("Search commands")
             }
             .padding(14)
             List(selection: $selection) {
@@ -602,6 +630,7 @@ private struct ItemList: View {
     let model: MenuEditorModel?
     @State private var editingSubmenu: LayoutEntry.ID?
     @FocusState private var focused: LayoutEntry.ID?
+    @State private var typeSelect = TypeSelect()
 
     var body: some View {
         if entries.isEmpty {
@@ -623,6 +652,11 @@ private struct ItemList: View {
                     if entries.indices.contains(next) { select(entries[next].id) }
                 }
                 .onDeleteCommand { remove(entry.id) }
+                .onKeyPress(characters: .alphanumerics) { press in
+                    guard let index = typeSelect.match(press.characters, in: entries.map { title(of: $0.item) }) else { return .ignored }
+                    select(entries[index].id)
+                    return .handled
+                }
                 .onKeyPress(.return) {
                     guard case .submenu = entry.item else { return .ignored }
                     editingSubmenu = entry.id
@@ -704,6 +738,7 @@ private struct ItemRow: View {
                 Image(systemName: symbol)
                     .frame(width: 18)
                     .foregroundStyle(entry.hideIcon ? .tertiary : .secondary)
+                    .accessibilityHidden(true)
                 Text(title(of: entry.item)).font(.content())
                 if entry.hideIcon {
                     Image(systemName: "eye.slash")
@@ -717,14 +752,14 @@ private struct ItemRow: View {
                 Spacer()
                 Text(kind).font(.caption).foregroundStyle(Color.secondaryText)
                 if case let .builtIn(command) = entry.item {
-                    Button { explaining = true } label: { Image(systemName: "info.circle") }
+                    Button { explaining = true } label: { Image(systemName: "info.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
                         .buttonStyle(.borderless)
                         .help(command.info.summary)
                         .accessibilityLabel("About \(command.plainTitle)")
                         .popover(isPresented: $explaining, arrowEdge: .trailing) { CommandInfoPopover(command: command) }
                 }
             }
-            Button(action: remove) { Image(systemName: "minus.circle") }
+            Button(action: remove) { Image(systemName: "minus.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.secondaryText)
                 .help("Remove from the menu")
@@ -735,6 +770,7 @@ private struct ItemRow: View {
         .background(isSelected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(entry.item == .separator ? "Separator" : "\(title(of: entry.item)), \(kind)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button("Move Up") { move(-1) }

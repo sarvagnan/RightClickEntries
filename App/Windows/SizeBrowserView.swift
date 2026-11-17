@@ -105,6 +105,9 @@ struct SizeBrowserView: View {
                 }
                 .alternatingRowBackgrounds(.disabled)
                 .focused($listFocused)
+                // Edit ▸ Copy copies the selected item's path; Delete moves it to the Trash.
+                .onCopyCommand { selected.map { [NSItemProvider(object: $0.path as NSString)] } ?? [] }
+                .onDeleteCommand { selected.map(onTrash) }
                 .onAppear { DispatchQueue.main.async { listFocused = true } }
                 // Return opens the selected folder, like double-click; ⌘↑ goes back up.
                 .onKeyPress(.return) {
@@ -124,10 +127,25 @@ struct SizeBrowserView: View {
             }
         }
         .frame(minWidth: 600, minHeight: 440)
+        .windowMenu("Sizes", [
+            .button("Enclosing Folder", key: .upArrow, enabled: model.path.count > 1) { model.path.removeLast() },
+            .button("Open Folder", key: .downArrow, enabled: selected?.isDirectory == true) { selected.map(model.open) },
+            .divider("open"),
+            .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: selected != nil) {
+                selected.map { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
+            },
+            .button("Copy Path", key: "c", modifiers: [.command, .option], enabled: selected != nil) {
+                guard let node = selected else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(node.path, forType: .string)
+            },
+            .button("Move to Trash", key: .delete, enabled: selected != nil) { selected.map(onTrash) },
+            .divider("scan"),
+            .button("Scan Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
+        ])
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button { if model.path.count > 1 { model.path.removeLast() } } label: { Label("Back", systemImage: "chevron.left") }
-                    .keyboardShortcut(.upArrow, modifiers: .command)
                     .disabled(model.path.count <= 1)
                     .help("Go back to the enclosing folder")
             }
@@ -185,6 +203,7 @@ private struct SizeRow: View {
 
     private var percent: String {
         let value = Double(node.size) / Double(total) * 100
-        return value < 0.1 ? "<0.1%" : String(format: "%.1f%%", value)
+        return value < 0.1 ? "<\((0.001).formatted(.percent.precision(.fractionLength(1))))"
+            : (value / 100).formatted(.percent.precision(.fractionLength(1)))
     }
 }

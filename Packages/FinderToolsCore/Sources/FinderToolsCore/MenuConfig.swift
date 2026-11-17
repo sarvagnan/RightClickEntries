@@ -184,7 +184,7 @@ extension MenuConfig {
         let itemMenus: Set<MenuKind> = [.items, .toolbar]
         let folderMenus: Set<MenuKind> = [.items, .container, .toolbar]
         var nodes: [MenuNode] = [
-            .submenu(title: "Copy Path", symbolName: "doc.on.clipboard", children: PathStyle.allCases.map {
+            .submenu(title: "Copy Path", symbolName: "doc.on.doc", children: PathStyle.allCases.map {
                 .entry(MenuEntry($0.title, action: .copyPath($0)))
             }),
         ]
@@ -194,7 +194,7 @@ extension MenuConfig {
                                  menus: folderMenus))
             }))
         }
-        nodes.append(.entry(MenuEntry("Make Symlink", symbol: "arrowshape.turn.up.right",
+        nodes.append(.entry(MenuEntry("Make Symlink", symbol: "link",
                                       action: .makeSymlink, menus: itemMenus, requires: .selection)))
         nodes.append(.entry(MenuEntry("Open in \(terminal.name)", symbol: "terminal",
                                       action: .openInTerminal(appPath: terminal.path))))
@@ -220,7 +220,7 @@ extension MenuConfig {
             nodes.append(.entry(MenuEntry("Compare in \(compareTool.name)", symbol: "rectangle.split.2x1",
                                           action: .compareFiles(tool: compareTool.path), menus: itemMenus, requires: .exactlyTwoFiles)))
         }
-        nodes.append(.entry(MenuEntry("Compare Folders…", symbol: "folder.badge.questionmark", action: .compareFolders,
+        nodes.append(.entry(MenuEntry("Compare Folders…", symbol: "folder.badge.gearshape", action: .compareFolders,
                                       menus: itemMenus, requires: .exactlyTwoFolders)))
         nodes.append(.entry(MenuEntry("Show Sizes…", symbol: "chart.pie", action: .showSizes)))
         nodes.append(.separator)

@@ -10,25 +10,22 @@ struct CommandGuideView: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            ScrollViewReader { proxy in
             List(selection: $app.guideCommand) {
                 ForEach(BuiltIn.Group.allCases, id: \.self) { group in
                     let commands = matching.filter { $0.group == group }
                     if !commands.isEmpty {
-                        Section(group.rawValue) {
+                        Section {
                             ForEach(commands, id: \.self) { command in
-                                Label(command.plainTitle, systemImage: command.symbol)
-                                    .tag(command)
-                                    .accessibilityIdentifier("guide-\(command.rawValue)")
-                                    .contextMenu {
-                                        Button("Show in Finder Menu Editor") { app.showMain(.menu) }
-                                        if HotKeyCommand.allCases.contains(where: { $0.builtIn == command }) {
-                                            Button("Add a Keyboard Shortcut…") { app.showMain(.shortcuts) }
-                                        }
-                                    }
+                                GuideRow(command: command, app: app)
                             }
+                        } header: {
+                            Text(group.rawValue).foregroundStyle(Color.secondaryText)
                         }
                     }
                 }
+            }
+            .onAppear { if let command = app.guideCommand { proxy.scrollTo(command, anchor: .center) } }
             }
             .searchable(text: $search, placement: .toolbar, prompt: "Search Commands")
             .searchFocused($searchFocused)
@@ -38,7 +35,7 @@ struct CommandGuideView: View {
                 if let command = app.guideCommand {
                     CommandPage(command: command, app: app)
                 } else {
-                    ContentUnavailableView("No Command Selected", systemImage: "book")
+                    EmptyState("No Command Selected", systemImage: "book")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -62,6 +59,24 @@ struct CommandGuideView: View {
             $0.plainTitle.localizedCaseInsensitiveContains(query) || $0.info.summary.localizedCaseInsensitiveContains(query)
                 || $0.info.details.localizedCaseInsensitiveContains(query)
         }
+    }
+}
+
+/// One command in the Guide's list, with a context menu.
+private struct GuideRow: View {
+    let command: BuiltIn
+    let app: AppModel
+
+    var body: some View {
+        Label(command.plainTitle, systemImage: command.symbol)
+            .tag(command)
+            .accessibilityIdentifier("guide-\(command.rawValue)")
+            .contextMenu {
+                Button("Show in Finder Menu Editor") { app.showMain(.menu) }
+                if HotKeyCommand.allCases.contains(where: { $0.builtIn == command }) {
+                    Button("Add a Keyboard Shortcut…") { app.showMain(.shortcuts) }
+                }
+            }
     }
 }
 

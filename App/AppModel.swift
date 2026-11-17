@@ -61,7 +61,10 @@ final class AppModel {
     /// The main window’s current section, restored at the next launch.
     var section: MainSection? = UserDefaults.standard.string(forKey: "mainSection").flatMap(MainSection.init(rawValue:))
         .flatMap { MainSection.sidebar.contains($0) ? $0 : nil } ?? .menu {
-        didSet { UserDefaults.standard.set(section?.rawValue, forKey: "mainSection") }
+        didSet {
+            UserDefaults.standard.set(section?.rawValue, forKey: "mainSection")
+            windows.setTitle(section?.title ?? "Finder Tools", of: "main")
+        }
     }
 
     /// Whether the main window’s sidebar shows (View ▸ Show/Hide Sidebar), restored at launch.
@@ -79,6 +82,13 @@ final class AppModel {
         /// Edit ▸ Find in the Command Guide.
         case focusSearch
     }
+
+    /// Each command window's own menu, by window identifier, and the window that's key.
+    var windowMenus: [String: WindowMenu] = [:]
+    var keyWindowID: String?
+
+    /// The menu of the frontmost command window, if it has one.
+    var keyWindowMenu: WindowMenu? { keyWindowID.flatMap { windowMenus[$0] } }
 
     /// The script selected in Scripts and the template selected in Templates, for the File
     /// menu; both come back at the next launch.
@@ -116,7 +126,7 @@ final class AppModel {
     func showMain(_ section: MainSection? = nil) {
         if let section, let tab = SettingsTab(section) { return showSettings(tab) }
         if let section { self.section = section }
-        windows.show(id: "main", title: "Finder Tools", size: CGSize(width: 1200, height: 740), hidesTitle: true) {
+        windows.show(id: "main", title: self.section?.title ?? "Finder Tools", size: CGSize(width: 1200, height: 740), hidesTitle: true) {
             MainWindowView(app: self)
         }
     }
@@ -134,9 +144,10 @@ final class AppModel {
     }
 
     /// Finder Tools ▸ Settings… (⌘,): General and Shortcuts.
-    func showSettings(_ tab: SettingsTab = .general) {
-        windows.showSettings(selecting: tab.rawValue, tabs: [
-            ("General", "gearshape", AnyView(GeneralSettings(app: self).frame(width: 620, height: 800)), CGSize(width: 620, height: 800)),
+    /// Opens Settings at `tab`, or where it was last left.
+    func showSettings(_ tab: SettingsTab? = nil) {
+        windows.showSettings(selecting: tab?.rawValue, tabs: [
+            ("General", "gearshape", AnyView(GeneralSettings(app: self).frame(width: 620, height: 730)), CGSize(width: 620, height: 730)),
             ("Shortcuts", "command", AnyView(ShortcutsPane(app: self).frame(width: 620, height: 480)), CGSize(width: 620, height: 480)),
         ])
     }

@@ -13,6 +13,7 @@ struct TemplatesPane: View {
     @State private var names: [String] = []
     @State private var renaming: String?
     @State private var columns = 1
+    @State private var typeSelect = TypeSelect()
     @FocusState private var gridFocused: Bool
     @State private var newName = ""
     @State private var importing = false
@@ -58,6 +59,17 @@ struct TemplatesPane: View {
             return .handled
         }
         .onDeleteCommand { if renaming == nil, let selection { trash(selection) } }
+        .onKeyPress(characters: .alphanumerics) { press in
+            guard renaming == nil,
+                  let index = typeSelect.match(press.characters, in: names.map { ($0 as NSString).deletingPathExtension })
+            else { return .ignored }
+            selection = names[index]
+            return .handled
+        }
+        .onCopyCommand {
+            guard renaming == nil, let selection else { return [] }
+            return [NSItemProvider(object: folder.appending(path: selection).path(percentEncoded: false) as NSString)]
+        }
         .dropDestination(for: URL.self) { urls, _ in
             add(urls)
             return true
@@ -119,6 +131,7 @@ struct TemplatesPane: View {
             if renaming == name {
                 TextField("Name", text: $newName)
                     .multilineTextAlignment(.center)
+                    .accessibilityLabel("Template name")
                     .onSubmit(commitRename)
                     .onExitCommand { renaming = nil }
             } else {
@@ -273,7 +286,7 @@ struct ShortcutsPane: View {
                 Text("The first use asks for permission to control Finder.").foregroundStyle(Color.secondaryText)
             }
             Section("Services") {
-                LabeledContent("Finder Tools' five Services can have shortcuts too") {
+                LabeledContent("Finder Tools’ five Services can have shortcuts too") {
                     Button("Open Keyboard Settings…") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
                     }

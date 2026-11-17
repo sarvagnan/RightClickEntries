@@ -174,6 +174,25 @@ struct ChecksumView: View {
             }
         }
         .frame(minWidth: 600, minHeight: 320)
+        .windowMenu("Checksums", [
+            .menu("Show", ChecksumAlgorithm.allCases.map { algorithm in
+                .toggle(algorithm.title, isOn: model.shown.contains(algorithm)) {
+                    if model.shown.contains(algorithm) { model.shown.remove(algorithm) } else { model.shown.insert(algorithm) }
+                }
+            }),
+            .menu("Copy", enabled: model.rows.contains { !$0.digests.isEmpty },
+                  ChecksumAlgorithm.allCases.filter(model.shown.contains).map { algorithm in
+                      .button("Copy \(algorithm.title)") {
+                          let lines = model.rows.compactMap { row in
+                              row.digests[algorithm].map { model.rows.count == 1 ? $0 : "\($0)  \(row.url.lastPathComponent)" }
+                          }
+                          NSPasteboard.general.clearContents()
+                          NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+                      }
+                  }),
+            .divider("stop"),
+            .button("Stop", key: ".", enabled: model.isHashing) { model.cancel() },
+        ])
         .toolbar {
             ToolbarItem {
                 Menu {

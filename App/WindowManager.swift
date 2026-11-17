@@ -84,11 +84,11 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     /// The Settings window: toolbar tabs, a fixed size per tab, no zoom, and the tab’s name as
     /// its title, like other Mac apps' settings.
-    func showSettings(selecting index: Int, tabs: [(title: String, symbol: String, view: AnyView, size: CGSize)]) {
+    func showSettings(selecting requested: Int?, tabs: [(title: String, symbol: String, view: AnyView, size: CGSize)]) {
         defer { updateActivationPolicy() }
         NSApp.activate()
         if let window = windows["settings"], let tabs = window.contentViewController as? NSTabViewController {
-            tabs.selectedTabViewItemIndex = index
+            if let requested { tabs.selectedTabViewItemIndex = requested }
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
             return
@@ -106,9 +106,10 @@ final class WindowManager: NSObject, NSWindowDelegate {
             item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)
             controller.addTabViewItem(item)
         }
-        controller.selectedTabViewItemIndex = index
+        controller.selectedTabViewItemIndex = requested ?? UserDefaults.standard.integer(forKey: "settingsTab")
         let window = NSWindow(contentViewController: controller)
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        // Like the system’s Settings windows: no minimize or zoom.
+        window.styleMask = [.titled, .closable]
         window.identifier = NSUserInterfaceItemIdentifier("settings")
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -156,6 +157,16 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.setFrame(frame, display: true)
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        AppModel.current?.keyWindowID = window.identifier?.rawValue
+    }
+
+    /// Names a window, for its title bar and the Window menu.
+    func setTitle(_ title: String, of id: String) {
+        windows[id]?.title = title
+    }
+
     func close(_ id: String) {
         windows[id]?.close()
     }
@@ -191,18 +202,20 @@ final class WindowManager: NSObject, NSWindowDelegate {
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = message
-            let field = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 260, height: 24))
+            let field = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 220, height: 24))
             field.placeholderString = "Password"
-            let again = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 260, height: 24))
+            let again = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 220, height: 24))
             again.placeholderString = "Repeat password"
-            if confirm {
-                let stack = NSStackView(views: [field, again])
-                stack.orientation = .vertical
-                stack.frame = CGRect(x: 0, y: 0, width: 260, height: 56)
-                alert.accessoryView = stack
-            } else {
-                alert.accessoryView = field
-            }
+            // Labels stay beside the fields, so the two can be told apart once typed in.
+            field.setAccessibilityLabel("Password")
+            again.setAccessibilityLabel("Repeat password")
+            let rows = confirm ? [[NSTextField(labelWithString: "Password:"), field], [NSTextField(labelWithString: "Repeat:"), again]]
+                               : [[NSTextField(labelWithString: "Password:"), field]]
+            let grid = NSGridView(views: rows)
+            grid.column(at: 0).xPlacement = .trailing
+            grid.rowSpacing = 8
+            grid.frame = CGRect(x: 0, y: 0, width: 300, height: confirm ? 56 : 24)
+            alert.accessoryView = grid
             alert.window.initialFirstResponder = field
             alert.addButton(withTitle: action)
             alert.addButton(withTitle: "Cancel")
@@ -220,8 +233,13 @@ final class WindowManager: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard let id = (notification.object as? NSWindow)?.identifier?.rawValue else { return }
+        guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
+        if let tabs = window.contentViewController as? NSTabViewController {
+            UserDefaults.standard.set(tabs.selectedTabViewItemIndex, forKey: "settingsTab")
+        }
         windows[id] = nil
+        AppModel.current?.windowMenus[id] = nil
+        if AppModel.current?.keyWindowID == id { AppModel.current?.keyWindowID = nil }
         updateActivationPolicy()
     }
 }

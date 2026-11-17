@@ -90,6 +90,17 @@ struct ACLView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 520)
+        .windowMenu("Access", [
+            .button("Add Entry", key: "n", modifiers: [.command, .shift]) { model.add() },
+            .button("Remove Entry", enabled: model.selection != nil) { model.removeSelected() },
+            .button("Move Entry Up", key: .upArrow, modifiers: [.command, .option], enabled: model.selection != nil) { model.move(by: -1) },
+            .button("Move Entry Down", key: .downArrow, modifiers: [.command, .option], enabled: model.selection != nil) { model.move(by: 1) },
+            .divider("view"),
+            .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
+            .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },
+            .divider("apply"),
+            .button("Apply", key: "s", enabled: model.hasChanges) { onApply(model) },
+        ])
         .toolbar {
             ToolbarItem {
                 // A segmented picker rather than a TabView, which would take over the window title.
@@ -132,7 +143,7 @@ struct ACLView: View {
                 }
                 .overlay {
                     if model.entries.isEmpty {
-                        ContentUnavailableView("No Entries", systemImage: "person.2",
+                        EmptyState("No Entries", systemImage: "person.2",
                                                description: Text("Only the Unix permissions apply. Add an entry to allow or deny someone more."))
                     }
                 }
@@ -155,7 +166,7 @@ struct ACLView: View {
                 EntryEditor(entry: $model.entries[index], principals: model.principals, isFolder: model.isFolder)
                     .frame(maxWidth: .infinity)
             } else {
-                ContentUnavailableView("No Entry Selected", systemImage: "person.2.badge.key")
+                EmptyState("No Entry Selected", systemImage: "person.2.badge.key")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }

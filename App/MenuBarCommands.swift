@@ -62,7 +62,7 @@ struct MenuBarCommands: Commands {
             }
             .keyboardShortcut("z", modifiers: [.command, .option, .shift])
             .disabled(redo == nil)
-            Button("Undo History…") { app.showMain(.undo) }
+            Button("Undo History") { app.showMain(.undo) }
             Button("Clear Undo History") { app.jobs.clearUndo() }
                 .disabled(last == nil)
         }
@@ -73,7 +73,6 @@ struct MenuBarCommands: Commands {
                 Button("Find Command…") { app.request(.focusSearch, in: .guide) }
                     .keyboardShortcut("f")
             }
-            TextCommands()
         }
 
         // MARK: View
@@ -105,18 +104,28 @@ struct MenuBarCommands: Commands {
             Button("Check Setup Again") {
                 app.showSetup()
             }
-            .keyboardShortcut("r")
+            // A command window's own ⌘R (Scan Again, Compare Again) wins while it's in front.
+            .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut("r") : nil)
             Divider()
         }
 
-        // MARK: Rule
+        // MARK: Rule, or the frontmost command window's own menu
 
-        CommandMenu("Rule") {
-            RuleCommands(app: app, editor: app.menuEditor)
+        CommandMenu(app.keyWindowMenu?.title ?? "Rule") {
+            if let menu = app.keyWindowMenu {
+                WindowMenuItems(items: menu.items)
+            } else {
+                RuleCommands(app: app, editor: app.menuEditor)
+            }
         }
 
         CommandGroup(replacing: .help) {
             Button("Finder Tools Help") { app.showGuide() }
+            Button("Keyboard Shortcuts") {
+                app.windows.show(id: "shortcuts-reference", title: "Keyboard Shortcuts", size: CGSize(width: 560, height: 640)) {
+                    ShortcutsReference()
+                }
+            }
         }
     }
 
@@ -171,6 +180,10 @@ private struct RuleCommands: View {
         Button("Remove Item") { editor.removeSelectedItem() }
             .disabled(item == nil)
         Divider()
+        Button("Move Rule Up") { editor.moveSelectedRule(by: -1) }
+            .disabled(!editing || !editor.canMoveSelectedRule(by: -1))
+        Button("Move Rule Down") { editor.moveSelectedRule(by: 1) }
+            .disabled(!editing || !editor.canMoveSelectedRule(by: 1))
         Button(editor.selectedRule?.enabled == false ? "Turn Rule On" : "Turn Rule Off") { editor.toggleSelectedRule() }
             .disabled(!editing)
         Button("Duplicate Rule") { editor.selection.map(editor.duplicate) }
@@ -188,45 +201,5 @@ private struct RuleCommands: View {
     private func ask(_ request: MenuEditorModel.Request) {
         app.showMain(.menu)
         editor.request = request
-    }
-}
-
-/// The standard text commands, sent to whichever text field is being edited.
-private struct TextCommands: View {
-    var body: some View {
-        Menu("Spelling and Grammar") {
-            send("Show Spelling and Grammar", #selector(NSText.showGuessPanel(_:)), key: ":")
-            send("Check Document Now", #selector(NSText.checkSpelling(_:)), key: ";")
-            Divider()
-            send("Check Spelling While Typing", #selector(NSTextView.toggleContinuousSpellChecking(_:)))
-            send("Check Grammar With Spelling", #selector(NSTextView.toggleGrammarChecking(_:)))
-            send("Correct Spelling Automatically", #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)))
-        }
-        Menu("Substitutions") {
-            send("Show Substitutions", #selector(NSTextView.orderFrontSubstitutionsPanel(_:)))
-            Divider()
-            send("Smart Quotes", #selector(NSTextView.toggleAutomaticQuoteSubstitution(_:)))
-            send("Smart Dashes", #selector(NSTextView.toggleAutomaticDashSubstitution(_:)))
-            send("Text Replacement", #selector(NSTextView.toggleAutomaticTextReplacement(_:)))
-        }
-        Menu("Transformations") {
-            send("Make Upper Case", #selector(NSTextView.uppercaseWord(_:)))
-            send("Make Lower Case", #selector(NSTextView.lowercaseWord(_:)))
-            send("Capitalize", #selector(NSTextView.capitalizeWord(_:)))
-        }
-        Menu("Speech") {
-            send("Start Speaking", #selector(NSTextView.startSpeaking(_:)))
-            send("Stop Speaking", #selector(NSTextView.stopSpeaking(_:)))
-        }
-    }
-
-    @ViewBuilder
-    private func send(_ title: String, _ action: Selector, key: Character? = nil) -> some View {
-        let button = Button(title) { NSApp.sendAction(action, to: nil, from: nil) }
-        if let key {
-            button.keyboardShortcut(KeyEquivalent(key))
-        } else {
-            button
-        }
     }
 }

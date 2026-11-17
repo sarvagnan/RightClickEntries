@@ -9,7 +9,7 @@ struct UndoPane: View {
     var body: some View {
         Group {
             if jobs.undoable.isEmpty {
-                ContentUnavailableView("Nothing to Undo", systemImage: "arrow.uturn.backward",
+                EmptyState("Nothing to Undo", systemImage: "arrow.uturn.backward",
                                        description: Text("Renames, copies, moves, permission changes and other changes made with Finder Tools can be undone here until Finder Tools quits."))
             } else {
                 Form {

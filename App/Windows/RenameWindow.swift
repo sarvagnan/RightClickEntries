@@ -182,7 +182,7 @@ struct RenameView: View {
                         }
                         Text(Self.diff(item).new).font(.content())
                             .lineLimit(1).truncationMode(.middle)
-                            .foregroundStyle(item.issue != nil ? .red : (item.isChange ? Color.primary : Color.secondaryText))
+                            .foregroundStyle(item.issue != nil ? Color.dangerText : (item.isChange ? Color.primary : Color.secondaryText))
                     }
                     .help(item.issue?.description ?? "")
                 }
@@ -203,6 +203,17 @@ struct RenameView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 520)
+        .windowMenu("Rename", [
+            .menu("Add Step", EditableRule.Kind.allCases.map { kind in
+                .button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
+            }),
+            .button("Remove Last Step", enabled: !model.rules.isEmpty) { model.rules.removeLast() },
+            .divider("steps"),
+            .menu("Presets", model.presets.map { preset in .button(preset.name) { model.apply(preset: preset) } }
+                + [.divider("presets"), .button("Save Steps as Preset…") { showingSavePreset = true }]),
+            .divider("go"),
+            .button("Rename", key: .return, enabled: model.plan.canApply && !model.isRenaming) { onRename(model.plan) },
+        ])
         .toolbar {
             ToolbarItemGroup {
                 Menu("Presets") {
@@ -314,11 +325,11 @@ private struct StepRow: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .accessibilityLabel("Step options")
-                Button(action: remove) { Image(systemName: "minus.circle") }
+                Button(action: remove) { Image(systemName: "minus.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.borderless)
                     .foregroundStyle(Color.secondaryText)
                     .help("Remove this step")
-                    .accessibilityLabel("Remove rule")
+                    .accessibilityLabel("Remove step \(number)")
             }
             if let summary = optionsSummary {
                 HStack(spacing: 6) {
@@ -340,13 +351,15 @@ private struct StepRow: View {
         case .replace, .regex:
             Text(rule.kind == .regex ? "Pattern" : "Find").foregroundStyle(Color.secondaryText)
             TextField(rule.kind == .regex ? "Pattern" : "Find", text: $rule.find).frame(minWidth: 90)
+                .accessibilityLabel(rule.kind == .regex ? "Pattern for step \(number)" : "Find for step \(number)")
                 .focused($textFocused)
                 .accessibilityIdentifier("rule-find")
             Text("with").foregroundStyle(Color.secondaryText)
             TextField(rule.kind == .regex ? "Replace ($1…)" : "Replace with", text: $rule.replacement).frame(minWidth: 90)
+                .accessibilityLabel("Replace with, step \(number)")
                 .accessibilityIdentifier("rule-replacement")
         case .insert:
-            TextField("Text", text: $rule.text).frame(minWidth: 120)
+            TextField("Text", text: $rule.text).frame(minWidth: 120).accessibilityLabel("Text to insert, step \(number)")
             Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .remove:
@@ -362,7 +375,7 @@ private struct StepRow: View {
             Text("Removes spaces at the ends and collapses repeated spaces.").foregroundStyle(Color.secondaryText)
         case .sequence:
             Text("Start").foregroundStyle(Color.secondaryText)
-            TextField("Start", value: $rule.start, format: .number.grouping(.never)).frame(width: 52)
+            TextField("Start", value: $rule.start, format: .number.grouping(.never)).frame(width: 52).accessibilityLabel("Start number, step \(number)")
             Text("Digits").foregroundStyle(Color.secondaryText)
             Stepper("\(rule.padding)", value: $rule.padding, in: 1...8).fixedSize()
             Text("at the").foregroundStyle(Color.secondaryText)
@@ -372,13 +385,13 @@ private struct StepRow: View {
                 ForEach(DateSource.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
             Text("as").foregroundStyle(Color.secondaryText)
-            TextField("Format", text: $rule.dateFormat).frame(width: 110)
+            TextField("Format", text: $rule.dateFormat).frame(width: 110).accessibilityLabel("Date format, step \(number)")
                 .help("A date pattern such as yyyy-MM-dd or yyyyMMdd_HHmm")
             Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .setExtension:
             Text("to").foregroundStyle(Color.secondaryText)
-            TextField("Extension (empty removes it)", text: $rule.newExtension).frame(minWidth: 180)
+            TextField("Extension (empty removes it)", text: $rule.newExtension).frame(minWidth: 180).accessibilityLabel("New extension, step \(number)")
         }
     }
 

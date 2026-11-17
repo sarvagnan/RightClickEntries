@@ -24,9 +24,9 @@ extension BuiltIn {
     /// The SF Symbol Finder’s menu shows for it.
     public var symbol: String {
         switch self {
-        case .copyPath: "doc.on.clipboard"
+        case .copyPath: "doc.on.doc"
         case .newFile: "doc.badge.plus"
-        case .makeSymlink: "arrowshape.turn.up.right"
+        case .makeSymlink: "link"
         case .openInTerminal: "terminal"
         case .openWith: "arrow.up.forward.app"
         case .rename: "pencil"
@@ -36,7 +36,7 @@ extension BuiltIn {
         case .checksums: "number"
         case .accessControl: "person.2.badge.key"
         case .compareFiles: "rectangle.split.2x1"
-        case .compareFolders: "folder.badge.questionmark"
+        case .compareFolders: "folder.badge.gearshape"
         case .showSizes: "chart.pie"
         case .compress: "archivebox"
         case .expand: "tray.and.arrow.up"
@@ -47,11 +47,11 @@ extension BuiltIn {
     }
 
     public enum Group: String, CaseIterable, Sendable {
-        case files = "Paths & Files"
+        case files = "Paths and files"
         case change = "Change"
-        case inspect = "Inspect & Compare"
+        case inspect = "Inspect and compare"
         case archives = "Archives"
-        case transfer = "Copy & Move"
+        case transfer = "Copy and move"
         case scripts = "Scripts"
     }
 
@@ -112,7 +112,7 @@ extension BuiltIn {
         case .flags:
             CommandInfo(
                 summary: "Turns Hidden, Extension Hidden, Locked or Excluded from Time Machine on or off.",
-                details: "Hidden hides the item in Finder (⌘⇧. shows hidden items). Locked is Finder’s Locked: the item can’t be changed, renamed or deleted until it’s unlocked. Excluded from Time Machine sets the same attribute as tmutil addexclusion, which stays with the item when it’s moved. With a mixed selection, every item gets the opposite of the first one’s state.",
+                details: "Hidden hides the item in Finder (⇧⌘. shows hidden items). Locked is Finder’s Locked: the item can’t be changed, renamed or deleted until it’s unlocked. Excluded from Time Machine sets the same attribute as tmutil addexclusion, which stays with the item when it’s moved. With a mixed selection, every item gets the opposite of the first one’s state.",
                 undo: "Choose the same flag again.", needs: "A selection.")
         case .checksums:
             CommandInfo(
