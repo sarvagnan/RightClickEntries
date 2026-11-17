@@ -91,8 +91,35 @@ struct DatesView: View {
 
 private struct DateRow: View {
     @Binding var field: DateField
+    /// The Unix field's text, kept apart from the date so a half-typed or mistyped value can
+    /// be shown and explained instead of silently dropped.
+    @State private var unixText = ""
+
+    private var unixValue: Int? {
+        Int(unixText.trimmingCharacters(in: .whitespaces))
+    }
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            row
+            if field.enabled, unixValue == nil {
+                Label("Type whole seconds since 1 January 1970, such as 1700000000.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(Color.dangerText)
+            }
+        }
+        .onAppear { unixText = String(Int(field.date.timeIntervalSince1970)) }
+        .onChange(of: field.date) {
+            if unixValue != Int(field.date.timeIntervalSince1970) { unixText = String(Int(field.date.timeIntervalSince1970)) }
+        }
+        .onChange(of: unixText) {
+            if let unixValue, unixValue != Int(field.date.timeIntervalSince1970) {
+                field.date = Date(timeIntervalSince1970: TimeInterval(unixValue))
+            }
+        }
+    }
+
+    private var row: some View {
         HStack {
             Toggle(field.kind.title, isOn: $field.enabled)
                 .toggleStyle(.checkbox)
@@ -104,7 +131,7 @@ private struct DateRow: View {
                 Spacer()
                 // The label sits outside the field, so all ten digits fit.
                 Text("Unix").foregroundStyle(Color.secondaryText)
-                TextField("Unix time", value: unixSeconds, format: .number.grouping(.never), prompt: .hint("Unix time"))
+                TextField("Unix time", text: $unixText, prompt: .hint("Unix time"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 104)
@@ -122,10 +149,6 @@ private struct DateRow: View {
         }
     }
 
-    private var unixSeconds: Binding<Int> {
-        Binding(get: { Int(field.date.timeIntervalSince1970) },
-                set: { field.date = Date(timeIntervalSince1970: TimeInterval($0)) })
-    }
 }
 
 // MARK: Permissions

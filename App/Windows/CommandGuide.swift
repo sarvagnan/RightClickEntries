@@ -44,7 +44,8 @@ struct CommandGuideView: View {
                 if let command = app.guideCommand {
                     CommandPage(command: command, app: app)
                 } else {
-                    EmptyState("No Command Selected", systemImage: "book")
+                    EmptyState("No Command Selected", systemImage: "book",
+                               description: Text("Select a command in the list to see what it does, how to undo it and when it shows."))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

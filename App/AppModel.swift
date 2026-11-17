@@ -189,6 +189,7 @@ final class AppModel {
 enum Notifier {
     /// Failures notify; successes stay quiet.
     static func post(_ message: String) {
+        let (title, body) = split(message)
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
             guard (try? await center.requestAuthorization(options: [.alert])) == true else {
@@ -196,15 +197,24 @@ enum Notifier {
                 // failure is never silent.
                 let alert = NSAlert()
                 alert.alertStyle = .warning
-                alert.messageText = "Finder Tools couldn’t finish"
-                alert.informativeText = message
+                alert.messageText = title
+                alert.informativeText = body
                 _ = await AppModel.current?.windows.runModal(alert)
                 return
             }
             let content = UNMutableNotificationContent()
-            content.title = "Finder Tools"
-            content.body = message
+            content.title = title
+            content.body = body
             try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
+    }
+
+    /// "Couldn’t rename a.txt: the disk is full." → the part before the colon as the title,
+    /// so it names the operation; the rest, capitalized, as the body.
+    static func split(_ message: String) -> (title: String, body: String) {
+        guard let colon = message.range(of: ": "), message.distance(from: message.startIndex, to: colon.lowerBound) <= 80
+        else { return ("Finder Tools Couldn’t Finish", message) }
+        let rest = String(message[colon.upperBound...])
+        return (String(message[..<colon.lowerBound]), rest.prefix(1).uppercased() + rest.dropFirst())
     }
 }

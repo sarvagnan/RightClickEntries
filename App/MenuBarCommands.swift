@@ -89,9 +89,9 @@ struct MenuBarCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
             }
             Divider()
-            Button(app.showsMenuPreview ? "Hide Menu Preview" : "Show Menu Preview") { app.showsMenuPreview.toggle() }
+            Button(app.showsMenuPreview && app.menuEditor.previewFits ? "Hide Menu Preview" : "Show Menu Preview") { app.showsMenuPreview.toggle() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
-                .disabled(app.section != .menu || app.keyWindowMenu != nil)
+                .disabled(app.section != .menu || app.keyWindowMenu != nil || !app.menuEditor.previewFits)
             Divider()
             Button("Make Text Bigger") { app.textScaleStep += 1 }
                 .keyboardShortcut("+")

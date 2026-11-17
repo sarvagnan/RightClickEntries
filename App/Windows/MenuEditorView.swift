@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class MenuEditorModel {
+    /// Whether the editor is wide enough to show the menu preview beside the rule.
+    var previewFits = true
+
     var layout: MenuLayout {
         didSet {
             save()
@@ -22,6 +25,18 @@ final class MenuEditorModel {
     /// The item selected in the rule’s item list, for the Rule menu’s item commands.
     var selectedItem: LayoutEntry.ID? {
         didSet { UserDefaults.standard.set(selectedItem?.uuidString, forKey: "selectedItem") }
+    }
+
+    /// How far each rule's editor was scrolled, kept between launches so it comes back
+    /// where it was.
+    @ObservationIgnored private var scrollOffsets: [String: Double] =
+        UserDefaults.standard.dictionary(forKey: "ruleScrollOffsets") as? [String: Double] ?? [:]
+
+    func scrollOffset(for rule: MenuRule.ID) -> Double? { scrollOffsets[rule.uuidString] }
+
+    func setScrollOffset(_ offset: Double, for rule: MenuRule.ID) {
+        scrollOffsets[rule.uuidString] = offset
+        UserDefaults.standard.set(scrollOffsets, forKey: "ruleScrollOffsets")
     }
     private(set) var error: String?
     @ObservationIgnored private let publisher: ConfigPublisher
@@ -194,7 +209,6 @@ struct MenuEditorView: View {
     @Bindable var model: MenuEditorModel
     /// View ▸ Show/Hide Menu Preview.
     var showsPreview = true
-    @State private var width: CGFloat = 0
     /// Asks before resetting.
     let onReset: () -> Void
     @Environment(\.undoManager) private var undoManager
@@ -213,23 +227,27 @@ struct MenuEditorView: View {
             }
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
             // The preview needs room beside the editor; in a narrow window it steps aside.
-            if showsPreview, width >= 880 {
+            if showsPreview, model.previewFits {
                 Divider()
                 MenuPreview(layout: model.layout, context: model.context)
                     .frame(width: 260)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 880 } action: { model.previewFits = $0 }
         .onAppear { model.undoManager = undoManager }
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .toolbar {
             PaneTitle("Finder Menu")
             ToolbarItemGroup(placement: .primaryAction) {
                 // Brings the menu preview back (or hides it); the same as View ▸ Show Menu Preview.
-                Toggle(isOn: Binding(get: { showsPreview }, set: { AppModel.current?.showsMenuPreview = $0 })) {
+                // Off and dimmed when the window is too narrow for it, so it never claims to show
+                // a preview that isn't there.
+                Toggle(isOn: Binding(get: { showsPreview && model.previewFits }, set: { AppModel.current?.showsMenuPreview = $0 })) {
                     Label("Preview", systemImage: "sidebar.trailing")
                 }
-                .help(showsPreview ? "Hide the menu preview" : "Show the menu preview")
+                .disabled(!model.previewFits)
+                .help(!model.previewFits ? "Make the window wider to show the menu preview"
+                      : showsPreview ? "Hide the menu preview" : "Show the menu preview")
                 Button { model.addRule() } label: { Label("New Rule", systemImage: "plus") }
                     .labelStyle(.titleAndIcon)
                     .help("Add a rule")
@@ -316,6 +334,15 @@ private struct RuleEditor: View {
     let scripts: [Script]
     @Bindable var model: MenuEditorModel
     @FocusState private var nameFocused: Bool
+    @State private var position = ScrollPosition()
+
+    private func restoreScroll(_ proxy: ScrollViewProxy) {
+        if let offset = model.scrollOffset(for: rule.id) {
+            position.scrollTo(y: offset)
+        } else if let item = model.selectedItem {
+            proxy.scrollTo(item, anchor: .center)
+        }
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -380,8 +407,13 @@ private struct RuleEditor: View {
             }
         }
         .formStyle(.grouped)
-        // Back where it was: the selected item in view.
-        .onAppear { if let item = model.selectedItem { proxy.scrollTo(item, anchor: .center) } }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in
+            model.setScrollOffset(y, for: rule.id)
+        }
+        // Back where it was: the saved scroll position, or else the selected item in view.
+        .onAppear { restoreScroll(proxy) }
+        .onChange(of: rule.id) { restoreScroll(proxy) }
         }
         .task(id: rule.id) {
             guard model.pendingNameFocus else { return }
@@ -540,7 +572,6 @@ private struct AddItemMenu: View {
     let add: (LayoutItem) -> Void
     @State private var pickingCommand = false
     @State private var askingSubmenuTitle = false
-    @State private var newSubmenuTitle = ""
 
     var body: some View {
         Menu {
@@ -574,14 +605,15 @@ private struct AddItemMenu: View {
         .sheet(isPresented: $pickingCommand) {
             CommandPicker { add(.builtIn($0)) }
         }
-        .alert("Submenu Title", isPresented: $askingSubmenuTitle) {
-            TextField("Title", text: $newSubmenuTitle)
-            Button("Add") {
-                let title = newSubmenuTitle.trimmingCharacters(in: .whitespaces)
-                if !title.isEmpty { add(.submenu(title: title, items: [])) }
-                newSubmenuTitle = ""
+        // Naming the submenu is ordinary input, so it's a popover by the Add button, not an alert.
+        .popover(isPresented: $askingSubmenuTitle, arrowEdge: .bottom) {
+            NamePopover(title: "Add Submenu", label: "Submenu title:", example: "e.g. More Tools",
+                        note: "Add commands to it with Edit Submenu… in the Rule menu.", actionTitle: "Add") { title in
+                add(.submenu(title: title, items: []))
+                askingSubmenuTitle = false
+            } cancel: {
+                askingSubmenuTitle = false
             }
-            Button("Cancel", role: .cancel) { newSubmenuTitle = "" }
         }
     }
 

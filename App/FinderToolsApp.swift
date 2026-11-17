@@ -103,7 +103,7 @@ struct StatusMenu: View {
         if !app.jobs.jobs.isEmpty {
             Section("In Progress") {
                 ForEach(app.jobs.jobs) { job in
-                    Button("Cancel \(job.title)" + (job.fraction.map { " (\(Int($0 * 100))%)" } ?? "…")) {
+                    Button("Stop \(job.title)" + (job.fraction.map { " (\(Int($0 * 100))%)" } ?? "…")) {
                         job.cancel.cancel()
                     }
                 }

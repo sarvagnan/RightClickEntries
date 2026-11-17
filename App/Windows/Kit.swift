@@ -517,3 +517,49 @@ extension Text {
         Text(string).foregroundStyle(Color.secondaryText)
     }
 }
+
+/// Asks for a name in a popover: a labelled field, a line on what happens, and a warning when
+/// the name is already taken (then the button says Replace). Return saves, Escape cancels.
+struct NamePopover: View {
+    let title: String
+    let label: String
+    let example: String
+    let note: String
+    var existing: [String] = []
+    var existingNote: (String) -> String = { "Replaces “\($0)”." }
+    var actionTitle = "Save"
+    let save: (String) -> Void
+    let cancel: () -> Void
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+    private var taken: Bool { existing.contains(trimmed) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            LabeledContent(label) {
+                TextField(label, text: $name, prompt: .hint(example))
+                    .labelsHidden()
+                    .frame(width: 200)
+                    .focused($focused)
+                    .onSubmit { if !trimmed.isEmpty { save(trimmed) } }
+            }
+            Text(taken ? existingNote(trimmed) : note)
+                .font(.callout)
+                .foregroundStyle(taken ? Color.warningText : Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button(taken ? "Replace" : actionTitle) { save(trimmed) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+        .onAppear { focused = true }
+    }
+}

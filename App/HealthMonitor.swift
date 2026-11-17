@@ -145,7 +145,7 @@ final class HealthMonitor {
         return granted
             ? Check(id: "fda", title: "Full Disk Access", status: .ok, detail: "Granted, so macOS doesn’t ask before Finder Tools works in protected folders.")
             : Check(id: "fda", title: "Full Disk Access", status: .warning,
-                    detail: "Optional. Without it, macOS asks the first time a command touches Desktop, Documents, Downloads, iCloud Drive or each external or network drive, and other apps' private data (Mail, Messages, Safari) stays unreadable, so Show Sizes undercounts there. With ad-hoc signing, grants reset on every rebuild.",
+                    detail: "Optional. Without it, macOS asks the first time a command touches Desktop, Documents, Downloads, iCloud Drive or each external or network drive, and other apps’ private data (Mail, Messages, Safari) stays unreadable, so Show Sizes undercounts there. With ad-hoc signing, grants reset on every rebuild.",
                     fix: .openFullDiskAccess)
     }
 

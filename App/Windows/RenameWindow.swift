@@ -163,7 +163,6 @@ struct RenameView: View {
     @State var model: RenameModel
     let onRename: (RenamePlan) -> Void
     let onCancel: () -> Void
-    @State private var presetName = ""
     @State private var showingSavePreset = false
 
     var body: some View {
@@ -232,11 +231,13 @@ struct RenameView: View {
                     enabled: model.currentStepIndex.map { $0 < model.rules.count - 1 } ?? false) { model.moveCurrentStep(by: 1) },
             .button("Remove Step", enabled: !model.rules.isEmpty) { model.removeCurrentStep() },
             .divider("steps"),
-            .menu("Presets", model.presets.map { preset in .button(preset.name) { model.apply(preset: preset) } }
-                + [.divider("presets"), .button("Save Steps as Preset…") { showingSavePreset = true },
-                   .menu("Delete Preset", enabled: !model.presets.isEmpty, model.presets.map { preset in
-                       .button(preset.name) { model.presets.removeAll { $0.id == preset.id } }
-                   })]),
+            // One submenu level each, rather than Delete Preset inside Presets.
+            .menu("Use Preset", enabled: !model.presets.isEmpty,
+                  model.presets.map { preset in .button(preset.name) { model.apply(preset: preset) } }),
+            .button("Save Steps as Preset…", enabled: !model.rules.isEmpty) { showingSavePreset = true },
+            .menu("Delete Preset", enabled: !model.presets.isEmpty, model.presets.map { preset in
+                .button(preset.name) { model.presets.removeAll { $0.id == preset.id } }
+            }),
             .divider("go"),
             .button("Rename", key: .return, enabled: model.plan.canApply && !model.isRenaming) { onRename(model.plan) },
         ])
@@ -248,12 +249,24 @@ struct RenameView: View {
                     }
                     if !model.presets.isEmpty { Divider() }
                     Button("Save Steps as Preset…") { showingSavePreset = true }
+                        .disabled(model.rules.isEmpty)
                     if !model.presets.isEmpty {
                         Menu("Delete Preset") {
                             ForEach(model.presets) { preset in
                                 Button(preset.name) { model.presets.removeAll { $0.id == preset.id } }
                             }
                         }
+                    }
+                }
+                // Naming a preset is ordinary input, so it's a popover by the Presets button, not an alert.
+                .popover(isPresented: $showingSavePreset, arrowEdge: .bottom) {
+                    NamePopover(title: "Save Steps as Preset", label: "Preset name:", example: "e.g. Photos by date",
+                                note: "Use Preset in the Rename menu brings these steps back.",
+                                existing: model.presets.map(\.name), existingNote: { "Replaces the preset called “\($0)”." }) { name in
+                        model.savePreset(named: name)
+                        showingSavePreset = false
+                    } cancel: {
+                        showingSavePreset = false
                     }
                 }
                 Menu {
@@ -265,17 +278,6 @@ struct RenameView: View {
                 }
                 .labelStyle(.titleAndIcon)
             }
-        }
-        .alert("Save Preset", isPresented: $showingSavePreset) {
-            TextField("Name", text: $presetName)
-            Button("Save") {
-                let name = presetName.trimmingCharacters(in: .whitespaces)
-                if !name.isEmpty { model.savePreset(named: name) }
-                presetName = ""
-            }
-            Button("Cancel", role: .cancel) { presetName = "" }
-        } message: {
-            Text("Saves these steps so you can reuse them.")
         }
     }
 
@@ -484,3 +486,4 @@ private struct StepRow: View {
         }.labelsHidden().pickerStyle(.segmented).fixedSize()
     }
 }
+
