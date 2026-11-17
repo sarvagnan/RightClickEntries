@@ -592,6 +592,10 @@ final class GradingTests: XCTestCase, FinderDriving {
         // The switches don’t carry their row’s text as a label, so find the text, then the
         // switch level with it.
         let text = settings.staticTexts[label]
+        if !text.waitForExistence(timeout: 20) {
+            // The first open can land before the Display page is ready; ask again.
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Display")!)
+        }
         guard text.waitForExistence(timeout: 20) else {
             capture(XCUIScreen.main, "debug-no-\(label)")
             note("no \(label) row in Accessibility ▸ Display")

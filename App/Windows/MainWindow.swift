@@ -129,5 +129,7 @@ struct PaneTitle: ToolbarContent {
             Text(title).font(.headline).padding(.horizontal, 4)
         }
         .sharedBackgroundVisibility(.hidden)
+        // Push the pane's actions to the trailing edge, where macOS puts persistent actions.
+        ToolbarSpacer(.flexible)
     }
 }

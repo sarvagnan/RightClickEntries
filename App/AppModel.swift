@@ -136,7 +136,7 @@ final class AppModel {
     /// Finder Tools ▸ Settings… (⌘,): General and Shortcuts.
     func showSettings(_ tab: SettingsTab = .general) {
         windows.showSettings(selecting: tab.rawValue, tabs: [
-            ("General", "gearshape", AnyView(GeneralSettings(app: self).frame(width: 620, height: 600)), CGSize(width: 620, height: 600)),
+            ("General", "gearshape", AnyView(GeneralSettings(app: self).frame(width: 620, height: 800)), CGSize(width: 620, height: 800)),
             ("Shortcuts", "command", AnyView(ShortcutsPane(app: self).frame(width: 620, height: 480)), CGSize(width: 620, height: 480)),
         ])
     }
