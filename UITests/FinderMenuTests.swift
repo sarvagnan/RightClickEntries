@@ -506,6 +506,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let title = main.textFields["script-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5), "No editor for the new script")
         title.click()
+        // The field shows the current title (the file name); replace it.
+        title.typeKey("a", modifierFlags: .command)
         title.typeText("Hello From Test")
         let extensions = main.textFields["script-extensions"]
         extensions.click()

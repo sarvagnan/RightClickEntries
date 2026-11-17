@@ -103,7 +103,7 @@ private struct DateRow: View {
                 Button("Now") { field.date = Date() }
                 Spacer()
                 TextField("Unix time", value: unixSeconds, format: .number.grouping(.never))
-                    .frame(width: 96)
+                    .frame(width: 124)
                     .accessibilityLabel("\(field.kind.title) as Unix time")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(Color.secondaryText)
@@ -139,6 +139,7 @@ struct PermissionsView: View {
     @State private var recursive = false
     @State private var owner: String?
     @State private var group: String?
+    @AppStorage("showsSpecialBits") private var showsSpecialBits = false
 
     init(files: [URL], onApply: @escaping (FileAttributes.PermissionChange, String?, String?) -> Void, onCancel: @escaping () -> Void) {
         self.files = files
@@ -221,7 +222,8 @@ struct PermissionsView: View {
                             Text("Files inside only get Run permission if they already had it.").foregroundStyle(Color.secondaryText)
                         }
                     }
-                    DisclosureGroup("Special bits") {
+                    // Stays open or closed between windows and launches.
+                    DisclosureGroup("Special bits", isExpanded: $showsSpecialBits) {
                         HStack(spacing: 16) {
                             bit("Set User ID", 0o4000)
                             bit("Set Group ID", 0o2000)

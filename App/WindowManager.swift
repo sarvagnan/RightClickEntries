@@ -30,8 +30,10 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
     }
 
-    private func updateActivationPolicy() {
-        NSApp.setActivationPolicy(windows.isEmpty && alerts == 0 ? .accessory : .regular)
+    /// Menu-bar-only unless a window or alert is open, or General ▸ Keep in Dock is on.
+    func updateActivationPolicy() {
+        let inDock = UserDefaults.standard.bool(forKey: "keepsInDock")
+        NSApp.setActivationPolicy(windows.isEmpty && alerts == 0 && !inDock ? .accessory : .regular)
     }
 
     /// Brings the window with `id` forward, or creates it.

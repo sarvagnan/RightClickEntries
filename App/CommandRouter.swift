@@ -46,7 +46,7 @@ final class CommandRouter {
                 guard let folder = envelope.workingFolder else { throw Failure("No folder to create the file in.") }
                 let source = MenuConfigStore.templatesURL.appending(path: template)
                 guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else {
-                    throw Failure("The template \"\(template)\" is gone. Check the Templates folder.")
+                    throw Failure("The template “\(template)” is gone. Add it again in Finder Tools ▸ Templates.")
                 }
                 _ = try NewFile.create(from: source, in: folder)
 
@@ -302,7 +302,7 @@ final class CommandRouter {
 
     private func runScript(at path: String, envelope: CommandEnvelope, showOutput: Bool) throws {
         guard let script = ScriptCatalog.load().first(where: { PathFormat.posixPath($0.url) == PathFormat.posixPath(URL(filePath: path)) }) else {
-            throw Failure("The script \(URL(filePath: path).lastPathComponent) is gone. Check the Scripts folder.")
+            throw Failure("The script \(URL(filePath: path).lastPathComponent) is gone. Choose it again in Finder Tools ▸ Scripts, or check the Scripts folder.")
         }
         let command = ScriptCatalog.command(for: script, envelope: envelope)
         let model = ScriptOutputModel(title: script.title)

@@ -33,13 +33,21 @@ final class SyncModel {
         return FileManager.default.fileExists(atPath: onLeft.path(percentEncoded: false)) ? onLeft : right.appending(path: path)
     }
 
+    /// Set by Stop (or closing the window) to end a comparison of big folders early.
+    @ObservationIgnored private var cancel = CancelFlag()
+
+    func stopScanning() { cancel.cancel() }
+
     func scan() async {
         scanning = true
         problem = nil
         defer { scanning = false }
-        let (left, right, options) = (left, right, options)
+        cancel = CancelFlag()
+        let (left, right, options, cancel) = (left, right, options, cancel)
         do {
-            diff = try await Task.detached { try FolderCompare.diff(left: left, right: right, options: options) }.value
+            diff = try await Task.detached {
+                try FolderCompare.diff(left: left, right: right, options: options, isCancelled: { cancel.isCancelled })
+            }.value
             replan()
         } catch {
             problem = Problem(error)
@@ -89,9 +97,14 @@ struct SyncView: View {
             }
 
             if model.scanning {
-                ProgressView("Comparing…").frame(maxHeight: .infinity)
+                VStack(spacing: 12) {
+                    ProgressView("Comparing…")
+                    Button("Stop") { model.stopScanning() }
+                }
+                .frame(maxHeight: .infinity)
             } else if let problem = model.problem {
-                ProblemView(title: "Couldn’t Compare the Folders", problem: problem, retryTitle: "Compare Again") {
+                ProblemView(title: problem.recovery == .stopped ? "Comparison Stopped" : "Couldn’t Compare the Folders",
+                            problem: problem, retryTitle: "Compare Again") {
                     Task { await model.scan() }
                 }
             } else {
@@ -142,6 +155,7 @@ struct SyncView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 500)
+        .onDisappear { model.stopScanning() }
         .windowMenu("Compare", [
             .menu("Sync Direction", SyncDirection.allCases.map { direction in
                 .toggle(direction.title, isOn: model.direction == direction) { model.direction = direction }
@@ -149,15 +163,21 @@ struct SyncView: View {
             .button("Swap Sides") { model.swap() },
             .toggle("Compare Contents", isOn: model.compareContents) { model.compareContents.toggle() },
             .button("Compare Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
+            .button("Stop Comparing", key: ".", enabled: model.scanning) { model.stopScanning() },
             .divider("sync"),
             .button("Sync", key: .return, enabled: !model.actions.filter(\.enabled).isEmpty && !model.scanning) { onApply(model) },
         ])
         .toolbar {
-            ToolbarItemGroup {
+            // Two separate controls, each labelled the same way.
+            ToolbarItem {
                 Button { showingOptions = true } label: { Label("Options", systemImage: "line.3.horizontal.decrease.circle") }
                     .labelStyle(.titleAndIcon)
                     .popover(isPresented: $showingOptions, arrowEdge: .bottom) { options }
+            }
+            ToolbarSpacer(.fixed)
+            ToolbarItem {
                 Button { Task { await model.scan() } } label: { Label("Compare Again", systemImage: "arrow.clockwise") }
+                    .labelStyle(.titleAndIcon)
                     .disabled(model.scanning)
                     .help("Compare the folders again")
             }

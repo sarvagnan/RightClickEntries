@@ -359,6 +359,7 @@ private struct StepRow: View {
                 .accessibilityLabel("Replace with, step \(number)")
                 .accessibilityIdentifier("rule-replacement")
         case .insert:
+            Text("Insert").foregroundStyle(Color.secondaryText)
             TextField("Text", text: $rule.text).frame(minWidth: 120).accessibilityLabel("Text to insert, step \(number)")
             Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
@@ -391,7 +392,8 @@ private struct StepRow: View {
             positionPicker
         case .setExtension:
             Text("to").foregroundStyle(Color.secondaryText)
-            TextField("Extension (empty removes it)", text: $rule.newExtension).frame(minWidth: 180).accessibilityLabel("New extension, step \(number)")
+            TextField("Extension", text: $rule.newExtension).frame(minWidth: 120).accessibilityLabel("New extension, step \(number)")
+            Text("Leave empty to remove it.").font(.caption).foregroundStyle(Color.secondaryText)
         }
     }
 

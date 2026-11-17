@@ -426,3 +426,74 @@ final class TypeSelect {
         return names.firstIndex { $0.lowercased().hasPrefix(typed) }
     }
 }
+
+// MARK: Undo for files changed in a window
+
+/// Edit ▸ Undo and Redo for files a window changes itself (templates, scripts), using the same
+/// reversible steps as file operations: undo puts created items in the Trash and brings
+/// trashed ones back.
+@MainActor
+enum FileUndo {
+    private final class Target: NSObject, Sendable {
+        static let shared = Target()
+    }
+
+    static func register(_ entry: JournalEntry, with undoManager: UndoManager?, reload: @escaping @MainActor () -> Void) {
+        guard let undoManager, !entry.steps.isEmpty else { return }
+        undoManager.registerUndo(withTarget: Target.shared) { _ in
+            MainActor.assumeIsolated {
+                let (redo, _) = Undo.reverse(entry)
+                reload()
+                if let redo { register(redo, with: undoManager, reload: reload) }
+            }
+        }
+        undoManager.setActionName(entry.title)
+    }
+}
+
+// MARK: Selection highlight
+
+/// The highlight for a selected item in a custom list or grid: the accent colour while the
+/// window is key, the system's gray when it isn't, like a native list.
+private struct SelectionBackground: ViewModifier {
+    let isSelected: Bool
+    var cornerRadius: CGFloat = 6
+    @Environment(\.controlActiveState) private var activeState
+
+    func body(content: Content) -> some View {
+        content.background(fill, in: RoundedRectangle(cornerRadius: cornerRadius))
+    }
+
+    private var fill: Color {
+        guard isSelected else { return .clear }
+        return activeState == .key || activeState == .active
+            ? Color.accentColor.opacity(0.18)
+            : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+    }
+}
+
+extension View {
+    func selectionBackground(_ isSelected: Bool, cornerRadius: CGFloat = 6) -> some View {
+        modifier(SelectionBackground(isSelected: isSelected, cornerRadius: cornerRadius))
+    }
+}
+
+// MARK: Secondary text in list rows
+
+/// Secondary text in a list row: the readable secondary colour normally, and the system's
+/// own on a selected (accent) row, where a fixed gray would lose contrast.
+private struct RowSecondaryText: ViewModifier {
+    @Environment(\.backgroundProminence) private var prominence
+
+    func body(content: Content) -> some View {
+        if prominence == .increased {
+            content.foregroundStyle(.secondary)
+        } else {
+            content.foregroundStyle(Color.secondaryText)
+        }
+    }
+}
+
+extension View {
+    func rowSecondaryText() -> some View { modifier(RowSecondaryText()) }
+}

@@ -13,6 +13,10 @@ struct TemplatesPane: View {
     @State private var names: [String] = []
     @State private var renaming: String?
     @State private var columns = 1
+    @Environment(\.undoManager) private var undoManager
+    @Environment(\.controlActiveState) private var activeState
+
+    private var windowIsKey: Bool { activeState == .key || activeState == .active }
     @State private var typeSelect = TypeSelect()
     @FocusState private var gridFocused: Bool
     @State private var newName = ""
@@ -139,15 +143,17 @@ struct TemplatesPane: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 4)
-                    .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(selected ? .white : .primary)
+                    // Like a selected name in Finder: accent while the window is key, gray when not.
+                    .background(selected ? (windowIsKey ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)) : .clear,
+                                in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(selected && windowIsKey ? .white : .primary)
             }
             Text(url.pathExtension.isEmpty ? "no extension" : ".\(url.pathExtension)")
                 .font(.caption).foregroundStyle(Color.secondaryText)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
-        .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 10))
+        .selectionBackground(selected, cornerRadius: 10)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { Editing.open(url) }
         .onTapGesture {
@@ -159,7 +165,7 @@ struct TemplatesPane: View {
         .draggable(url)
         .contextMenu {
             Button("Edit") { Editing.open(url) }
-            Button("Rename") { startRename(name) }
+            Button("Rename…") { startRename(name) }
             Button("Duplicate") { duplicate(name) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             Divider()
@@ -188,17 +194,30 @@ struct TemplatesPane: View {
     }
 
     private func add(_ urls: [URL]) {
+        var created: [UndoStep] = []
+        defer { recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created) }
         do {
             for source in urls where source.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
                 let name = UniqueName.make(source.lastPathComponent, in: folder)
                 try FileManager.default.copyItem(at: source, to: folder.appending(path: name))
+                created.append(.created(path: folder.appending(path: name).path(percentEncoded: false)))
                 selection = name
             }
             error = nil
             reload()
         } catch {
-            self.error = "Couldn’t add the template: \(error.localizedDescription)"
+            show(error, doing: "add the template")
         }
+    }
+
+    /// Edit ▸ Undo for a change to the Templates folder.
+    private func recordUndo(_ title: String, _ steps: [UndoStep]) {
+        FileUndo.register(JournalEntry(title: title, steps: steps), with: undoManager) { reload() }
+    }
+
+    private func show(_ error: Error, doing action: String) {
+        let problem = Problem(error)
+        self.error = "Couldn’t \(action): \(problem.message) \(problem.advice)"
     }
 
     private func startRename(_ name: String) {
@@ -213,7 +232,10 @@ struct TemplatesPane: View {
         renaming = nil
         let trimmed = newName.trimmingCharacters(in: .whitespaces)
         let ext = (old as NSString).pathExtension
-        guard !trimmed.isEmpty, !trimmed.contains("/") else { return }
+        guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains(":") else {
+            error = "A template’s name can’t be empty or contain “/” or “:”. It’s still called \((old as NSString).deletingPathExtension)."
+            return
+        }
         let target = (trimmed as NSString).pathExtension.isEmpty && !ext.isEmpty ? "\(trimmed).\(ext)" : trimmed
         guard target != old else { return }
         do {
@@ -222,11 +244,13 @@ struct TemplatesPane: View {
                 return
             }
             try FileManager.default.moveItem(at: folder.appending(path: old), to: folder.appending(path: target))
+            recordUndo("Rename Template", [.renamed(from: folder.appending(path: old).path(percentEncoded: false),
+                                                     to: folder.appending(path: target).path(percentEncoded: false))])
             selection = target
             error = nil
             reload()
         } catch {
-            self.error = "Couldn’t rename \(old): \(error.localizedDescription)"
+            show(error, doing: "rename \(old)")
         }
     }
 
@@ -234,21 +258,27 @@ struct TemplatesPane: View {
         do {
             let copy = UniqueName.make(name, in: folder)
             try FileManager.default.copyItem(at: folder.appending(path: name), to: folder.appending(path: copy))
+            recordUndo("Duplicate Template", [.created(path: folder.appending(path: copy).path(percentEncoded: false))])
             selection = copy
             error = nil
             reload()
         } catch {
-            self.error = "Couldn’t duplicate \(name): \(error.localizedDescription)"
+            show(error, doing: "duplicate \(name)")
         }
     }
 
     private func trash(_ name: String) {
         do {
-            try FileManager.default.trashItem(at: folder.appending(path: name), resultingItemURL: nil)
+            var trashed: NSURL?
+            try FileManager.default.trashItem(at: folder.appending(path: name), resultingItemURL: &trashed)
+            if let trashed = trashed as URL? {
+                recordUndo("Move Template to Trash", [.trashed(original: folder.appending(path: name).path(percentEncoded: false),
+                                                               trashedAt: trashed.path(percentEncoded: false))])
+            }
             error = nil
             reload()
         } catch {
-            self.error = "Couldn’t move \(name) to the Trash: \(error.localizedDescription)"
+            show(error, doing: "move \(name) to the Trash")
         }
     }
 }
@@ -319,6 +349,7 @@ extension HotKeyCommand {
 struct GeneralSettings: View {
     let app: AppModel
     @AppStorage("showsMenuBarItem") private var showsMenuBarItem = true
+    @AppStorage("keepsInDock") private var keepsInDock = false
     @AppStorage(ConfigPublisher.terminalPathKey) private var terminalPath = ""
     @AppStorage(AppModel.verifyCopiesKey) private var verifyCopies = false
     @AppStorage(ConfigPublisher.compareToolKey) private var compareTool = ""
@@ -335,6 +366,11 @@ struct GeneralSettings: View {
                     Text(loginNote ?? "Keeps shortcuts, Services and the menu bar item ready. Otherwise Finder Tools starts the first time you use its Finder menu.").foregroundStyle(Color.secondaryText)
                 }
                 .onChange(of: opensAtLogin) { setOpensAtLogin(opensAtLogin) }
+                Toggle(isOn: $keepsInDock) {
+                    Text("Keep in Dock")
+                    Text("Otherwise Finder Tools shows in the Dock only while one of its windows is open.").foregroundStyle(Color.secondaryText)
+                }
+                .onChange(of: keepsInDock) { app.windows.updateActivationPolicy() }
                 Toggle(isOn: $showsMenuBarItem) {
                     Text("Show in menu bar")
                     Text("Undo, progress and the Command Guide are one click away there. Without it, open Finder Tools from Applications, Spotlight or its shortcut; long operations still show their progress in a window.").foregroundStyle(Color.secondaryText)

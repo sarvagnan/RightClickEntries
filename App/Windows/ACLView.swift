@@ -133,7 +133,7 @@ struct ACLView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(entry.principal.displayName)
                                 Text(entry.inherited ? "Inherited" : summary(entry))
-                                    .font(.caption).foregroundStyle(Color.secondaryText).lineLimit(1)
+                                    .font(.caption).rowSecondaryText().lineLimit(1)
                             }
                         }
                         .opacity(entry.inherited ? 0.6 : 1)

@@ -37,6 +37,7 @@ enum Editing {
 /// Lists the scripts in the Scripts folder and edits each one’s options (its `.json` file).
 struct ScriptsPane: View {
     let app: AppModel
+    @Environment(\.undoManager) private var undoManager
     @State private var scripts: [Script] = []
     @State private var error: String?
 
@@ -54,14 +55,13 @@ struct ScriptsPane: View {
                         SymbolTile(symbol: script.manifest.symbol ?? ScriptEditor.defaultSymbol, color: script.kind.tint, size: 24)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(script.title)
-                            Text(Self.summary(script)).font(.caption).foregroundStyle(Color.secondaryText).lineLimit(1)
+                            Text(Self.summary(script)).font(.caption).rowSecondaryText().lineLimit(1)
                         }
                     }
                     .padding(.vertical, 2)
                     .tag(script.url)
                     .listRowBackground(script.url == app.scriptSelection
-                                       ? RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.18)).padding(.horizontal, 6)
-                                       : nil)
+                                       ? Color.clear.selectionBackground(true).padding(.horizontal, 6) : nil)
                     .contextMenu {
                         Button("Edit in \(Editing.editorName)") { Editing.open(script.url) }
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
@@ -139,6 +139,11 @@ struct ScriptsPane: View {
 
     private var selected: Script? { scripts.first { $0.url == selection } }
 
+    private func show(_ error: Error, doing action: String) {
+        let problem = Problem(error)
+        self.error = "Couldn’t \(action): \(problem.message) \(problem.advice)"
+    }
+
     /// File-menu commands, from the menu bar.
     private func handle(_ request: AppModel.PaneRequest?) {
         switch request {
@@ -169,26 +174,35 @@ struct ScriptsPane: View {
             if ext != "applescript" {
                 try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path(percentEncoded: false))
             }
+            FileUndo.register(JournalEntry(title: "New Script", steps: [.created(path: url.path(percentEncoded: false))]),
+                              with: undoManager) { reload() }
             reload()
             selection = url
             error = nil
         } catch {
-            self.error = "Couldn’t create the script: \(error.localizedDescription)"
+            show(error, doing: "create the script")
         }
     }
 
     private func trashSelected() {
         guard let script = selected else { return }
+        var steps: [UndoStep] = []
+        defer {
+            FileUndo.register(JournalEntry(title: "Move Script to Trash", steps: steps), with: undoManager) { reload() }
+        }
         do {
-            try FileManager.default.trashItem(at: script.url, resultingItemURL: nil)
-            let manifest = ScriptEditor.manifestURL(for: script)
-            if FileManager.default.fileExists(atPath: manifest.path(percentEncoded: false)) {
-                try FileManager.default.trashItem(at: manifest, resultingItemURL: nil)
+            for url in [script.url, ScriptEditor.manifestURL(for: script)]
+            where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                var trashed: NSURL?
+                try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+                if let trashed = trashed as URL? {
+                    steps.append(.trashed(original: url.path(percentEncoded: false), trashedAt: trashed.path(percentEncoded: false)))
+                }
             }
             selection = nil
             reload()
         } catch {
-            self.error = "Couldn’t move \(script.url.lastPathComponent) to the Trash: \(error.localizedDescription)"
+            show(error, doing: "move \(script.url.lastPathComponent) to the Trash")
         }
     }
 }
@@ -200,6 +214,8 @@ private struct ScriptEditor: View {
     let script: Script
     let onError: (String?) -> Void
     @State private var manifest: ScriptManifest
+    @Environment(\.undoManager) private var undoManager
+    @AppStorage("showsScriptEnvironment") private var showsEnvironment = false
     @State private var extensions: String
     @State private var choosingSymbol = false
 
@@ -228,10 +244,14 @@ private struct ScriptEditor: View {
                             Text(Self.requirementTitle(requirement)).tag(requirement)
                         }
                     }
-                    TextField("File types", text: $extensions, prompt: Text("Any, or e.g. jpg, png"))
-                        .onSubmit(saveExtensions)
-                        .onChange(of: extensions) { saveExtensions() }
-                        .accessibilityIdentifier("script-extensions")
+                    VStack(alignment: .trailing, spacing: 3) {
+                        TextField("File types", text: $extensions, prompt: Text("Any"))
+                            .onSubmit(saveExtensions)
+                            .onChange(of: extensions) { saveExtensions() }
+                            .accessibilityIdentifier("script-extensions")
+                        Text("Leave empty for any file, or list extensions such as jpg, png.")
+                            .font(.caption).foregroundStyle(Color.secondaryText)
+                    }
                     LabeledContent("Menus") {
                         HStack(spacing: 6) {
                             ForEach(MenuKind.allCases, id: \.self) { kind in
@@ -255,7 +275,8 @@ private struct ScriptEditor: View {
                     .pickerStyle(.segmented)
                 }
                 Section {
-                    DisclosureGroup("Script environment") {
+                    // Stays open or closed between scripts and launches.
+                    DisclosureGroup("Script environment", isExpanded: $showsEnvironment) {
                         Text("""
                         The selected paths are the arguments. Also set:
                         FT_SELECTION   selected paths, one per line
@@ -272,7 +293,14 @@ private struct ScriptEditor: View {
             .formStyle(.grouped)
             .readableWidth(640)
         }
-        .onChange(of: manifest) { save() }
+        .onChange(of: manifest) { old, _ in
+            save()
+            // Edit ▸ Undo puts the options back; undoing sets manifest, which registers Redo.
+            undoManager?.registerUndo(withTarget: UndoBox.shared) { _ in
+                MainActor.assumeIsolated { manifest = old }
+            }
+            undoManager?.setActionName("Change Script Options")
+        }
     }
 
     private var header: some View {
@@ -288,8 +316,8 @@ private struct ScriptEditor: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Title in Finder’s menu").font(.caption).foregroundStyle(Color.secondaryText)
-                TextField("Title in Finder’s menu", text: optional(\.title),
-                          prompt: Text(script.url.deletingPathExtension().lastPathComponent))
+                // Shows the title Finder uses; emptying it goes back to the file name.
+                TextField("Title in Finder’s menu", text: titleBinding)
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .font(.title3.weight(.semibold))
@@ -314,6 +342,16 @@ private struct ScriptEditor: View {
         case .exactlyTwoFiles?: "Two files"
         case .exactlyTwoFolders?: "Two folders"
         }
+    }
+
+    /// The script’s title in Finder’s menu: its own, or the file name.
+    private var titleBinding: Binding<String> {
+        let fileName = script.url.deletingPathExtension().lastPathComponent
+        return Binding(get: { manifest.title ?? fileName },
+                       set: { value in
+                           let trimmed = value.trimmingCharacters(in: .whitespaces)
+                           manifest.title = trimmed.isEmpty || trimmed == fileName ? nil : value
+                       })
     }
 
     /// An empty field means "not set", so the default applies.
@@ -355,7 +393,8 @@ private struct ScriptEditor: View {
             }
             onError(nil)
         } catch {
-            onError("Couldn’t save \(url.lastPathComponent): \(error.localizedDescription)")
+            let problem = Problem(error)
+            onError("Couldn’t save \(url.lastPathComponent)’s options: \(problem.message) \(problem.advice)")
         }
     }
 
@@ -403,4 +442,9 @@ private struct SymbolPicker: View {
         .padding(12)
         .frame(width: 330)
     }
+}
+
+/// A stable target for undo registrations made by views.
+final class UndoBox: NSObject, Sendable {
+    static let shared = UndoBox()
 }

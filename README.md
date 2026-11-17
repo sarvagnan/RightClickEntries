@@ -50,12 +50,14 @@ While a Finder Tools window is open, the app's menu bar has every command the wi
 - **Rule** (the Finder Menu editor): Add Command… ⇧⌘K, Add App…, Add Script, Add Submenu…, Add Separator, Add Condition; Move Item Up/Down ⌥⌘↑/↓, Hide Item's Icon, Remove Item; Turn Rule On/Off, Duplicate Rule ⌘D, Delete Rule; Reset Finder Menu to Standard…, which asks first.
 - **Help:** Finder Tools Help opens the Command Guide.
 
-In lists and grids, arrows move the selection, Return renames a template or opens a folder in Show Sizes, and Delete removes the selected item. Templates and files in Show Sizes can be dragged out to Finder.
+While a command window (Rename, Show Sizes, Checksums, Access Control, Compare Folders, script output, Dates, Permissions) is in front, the menu bar's fifth menu holds that window's commands instead of Rule. Help ▸ Keyboard Shortcuts lists every shortcut. Adding, renaming, duplicating or trashing templates and scripts, and changing a script's options, can be undone with Edit ▸ Undo.
+
+In lists and grids, arrows move the selection, typing a name's first letters jumps to it, Return renames a template or opens a folder in Show Sizes, and Delete removes the selected item. Templates and files in Show Sizes can be dragged out to Finder.
 
 Every window reopens at the size and place you last left it.
 
 **Settings…** (⌘,) opens a separate Settings window with two tabs:
-- **General:** open at login, whether the menu bar item shows, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
+- **General:** open at login, keep in Dock, whether the menu bar item shows, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
 - **Shortcuts:** global keyboard shortcuts for Finder Tools commands, and one that opens Finder Tools.
 
 The app remembers its section, sidebar, selected rule, Guide page and selections between launches.

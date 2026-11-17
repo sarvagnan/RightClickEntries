@@ -5,7 +5,8 @@ import SwiftUI
 /// an administrator. The ? buttons in the command windows open it at their command.
 struct CommandGuideView: View {
     @Bindable var app: AppModel
-    @State private var search = ""
+    /// Kept between launches, like the rest of the window's state.
+    @AppStorage("guideSearch") private var search = ""
     @FocusState private var searchFocused: Bool
 
     var body: some View {

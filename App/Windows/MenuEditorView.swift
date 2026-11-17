@@ -20,7 +20,9 @@ final class MenuEditorModel {
         }
     }
     /// The item selected in the rule’s item list, for the Rule menu’s item commands.
-    var selectedItem: LayoutEntry.ID?
+    var selectedItem: LayoutEntry.ID? {
+        didSet { UserDefaults.standard.set(selectedItem?.uuidString, forKey: "selectedItem") }
+    }
     private(set) var error: String?
     @ObservationIgnored private let publisher: ConfigPublisher
 
@@ -40,6 +42,8 @@ final class MenuEditorModel {
         layout = MenuLayout.load()
         let saved = UserDefaults.standard.string(forKey: "selectedRule").flatMap(UUID.init(uuidString:))
         selection = layout.rules.contains { $0.id == saved } ? saved : layout.rules.first?.id
+        let item = UserDefaults.standard.string(forKey: "selectedItem").flatMap(UUID.init(uuidString:))
+        if layout.rules.contains(where: { $0.entries.contains { $0.id == item } }) { selectedItem = item }
     }
 
     var selectedIndex: Int? { layout.rules.firstIndex { $0.id == selection } }
@@ -242,7 +246,7 @@ struct MenuEditorView: View {
                         .accessibilityIdentifier("rule-enabled-\(index)")
                     VStack(alignment: .leading, spacing: 1) {
                         Text(rule.name).font(.content()).foregroundStyle(rule.enabled ? Color.primary : Color.secondaryText)
-                        Text(Self.summary(rule)).font(.caption).foregroundStyle(Color.secondaryText).lineLimit(2)
+                        Text(Self.summary(rule)).font(.caption).rowSecondaryText().lineLimit(2)
                     }
                 }
                 .padding(.vertical, 3)
@@ -767,7 +771,7 @@ private struct ItemRow: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(isSelected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .selectionBackground(isSelected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(entry.item == .separator ? "Separator" : "\(title(of: entry.item)), \(kind)")

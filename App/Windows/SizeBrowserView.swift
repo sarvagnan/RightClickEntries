@@ -95,13 +95,42 @@ struct SizeBrowserView: View {
                             problem: problem, retryTitle: "Scan Again") { Task { await model.scan() } }
             } else if let current = model.current {
                 let _ = model.revision
-                List(current.children, selection: $selection) { node in
-                    SizeRow(node: node, total: max(current.size, 1))
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { model.open(node) }
-                        .contextMenu { menu(for: node) }
+                // A table: name, a bar for its share, size and percentage, largest first.
+                Table(current.children, selection: $selection) {
+                    TableColumn("Name") { node in
+                        HStack(spacing: 8) {
+                            FileIcon(url: node.url, size: 16)
+                            Text(node.name).font(.content()).lineLimit(1).truncationMode(.middle)
+                            if node.isDirectory, !node.children.isEmpty {
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+                            }
+                        }
                         // Drag an item out to Finder or another app.
                         .draggable(node.url)
+                    }
+                    .width(min: 180, ideal: 240)
+                    TableColumn("Share") { node in
+                        ShareBar(fraction: Double(node.size) / Double(max(current.size, 1)))
+                            .accessibilityHidden(true)
+                    }
+                    .width(min: 60, ideal: 140)
+                    TableColumn("Size") { node in
+                        Text(ByteCountFormatter.string(fromByteCount: node.size, countStyle: .file))
+                            .font(.content()).monospacedDigit()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .width(min: 70, ideal: 84)
+                    TableColumn("Percent") { node in
+                        Text(Self.percent(node.size, of: max(current.size, 1)))
+                            .font(.content()).monospacedDigit().rowSecondaryText()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .width(min: 54, ideal: 64)
+                }
+                .contextMenu(forSelectionType: SizeNode.ID.self) { ids in
+                    if let id = ids.first, let node = current.children.first(where: { $0.id == id }) { menu(for: node) }
+                } primaryAction: { ids in
+                    if let id = ids.first, let node = current.children.first(where: { $0.id == id }) { model.open(node) }
                 }
                 .alternatingRowBackgrounds(.disabled)
                 .focused($listFocused)
@@ -173,37 +202,25 @@ struct SizeBrowserView: View {
     }
 }
 
-private struct SizeRow: View {
-    let node: SizeNode
-    let total: Int64
+/// A node's share of its folder, as a bar.
+private struct ShareBar: View {
+    let fraction: Double
 
     var body: some View {
-        HStack(spacing: 10) {
-            FileIcon(url: node.url, size: 18)
-            Text(node.name).font(.content()).lineLimit(1).truncationMode(.middle)
-                .frame(width: 190, alignment: .leading)
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.quaternary)
-                    Capsule().fill(.tint)
-                        .frame(width: max(3, geometry.size.width * CGFloat(node.size) / CGFloat(total)))
-                }
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(.tint).frame(width: max(3, geometry.size.width * fraction))
             }
-            .frame(height: 6)
-            Text(ByteCountFormatter.string(fromByteCount: node.size, countStyle: .file))
-                .monospacedDigit()
-                .frame(width: 76, alignment: .trailing)
-            Text(percent).monospacedDigit().foregroundStyle(Color.secondaryText).frame(width: 46, alignment: .trailing)
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                .opacity(node.isDirectory && !node.children.isEmpty ? 1 : 0)
         }
-        .padding(.vertical, 3)
-        .accessibilityElement(children: .combine)
+        .frame(height: 6)
     }
+}
 
-    private var percent: String {
-        let value = Double(node.size) / Double(total) * 100
-        return value < 0.1 ? "<\((0.001).formatted(.percent.precision(.fractionLength(1))))"
-            : (value / 100).formatted(.percent.precision(.fractionLength(1)))
+extension SizeBrowserView {
+    static func percent(_ size: Int64, of total: Int64) -> String {
+        let value = Double(size) / Double(total)
+        return value < 0.001 ? "<\((0.001).formatted(.percent.precision(.fractionLength(1))))"
+            : value.formatted(.percent.precision(.fractionLength(1)))
     }
 }

@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Menu-bar-only, set here rather than with LSUIElement so the app can become a regular
         // app while it shows a window (and so UI tests can see it).
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(UserDefaults.standard.bool(forKey: "keepsInDock") ? .regular : .accessory)
         // No window here is a document, so leave out the tab bar items in View and Window.
         NSWindow.allowsAutomaticWindowTabbing = false
         NSAppleEventManager.shared().setEventHandler(
