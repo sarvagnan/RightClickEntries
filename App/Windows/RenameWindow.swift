@@ -113,6 +113,8 @@ final class RenameModel {
     }
 
     func updatePlan() {
+        let start = Measure.now()
+        defer { Measure.recordAfterDisplay("rename preview update (\(inputs.count) items)", since: start) }
         let fileManager = FileManager.default
         plan = Renamer.plan(inputs, rules: rules.map(\.rule), caseSensitive: caseSensitive) {
             (try? fileManager.attributesOfItem(atPath: $0.path(percentEncoded: false))) != nil
@@ -187,6 +189,7 @@ struct RenameView: View {
             }
             .alternatingRowBackgrounds(.disabled)
             .frame(minHeight: 160)
+            .accessibilityIdentifier("rename-preview")
 
             WindowFooter(command: .rename) {
                 Text(model.summary).foregroundStyle(model.plan.canApply ? Color.secondary : Color.red)

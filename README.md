@@ -45,6 +45,14 @@ Open Finder Tools from /Applications or Spotlight, or choose **Open Finder Tools
 - **Command Guide:** what each command does, how it does it, whether it can be undone and when it asks for an administrator. The ⓘ next to items in Finder Menu, the descriptions in its Add Command picker and the **?** button in every command window open it.
 - **General:** open at login, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
 
+While the window is open, the app's menu bar has its commands:
+- **File:** New Rule ⌘N, New Script, Add Template Files…, and the Scripts and Templates folders.
+- **Edit:** Duplicate Rule ⌘D, Delete Rule, and Reset Finder Menu to Standard…, which asks first because it can't be undone.
+- **View:** Show/Hide Sidebar ⌃⌘S, and each section on ⌘1–⌘8.
+- **Help:** Finder Tools Help ⌘? opens the Command Guide.
+
+Every window reopens at the size and place you last left it.
+
 Launching it again while it's running, from Finder, Spotlight or the Dock, brings the window back. When a Finder command starts the app, or it opens at login, no window appears.
 
 ### Customizing the menu
@@ -116,6 +124,17 @@ Run only the `/Applications` copy. The script unregisters the build-folder copy 
 ```sh
 pluginkit -mAvvv -p com.apple.FinderSync | grep -A1 findertools
 ```
+
+## UI grading
+
+`docs/ui-grades/` holds grading rounds against the UI guidelines in `~/Documents/UI guidelines`: two independent graders, an evidence ledger and a comparison. The evidence comes from `UITests/GradingTests.swift`, which runs only on request:
+
+```sh
+FINDERTOOLS_GRADING=1 scripts/vm-check.sh <empty-dir>                              # Light Mode
+FINDERTOOLS_GRADING=1 FINDERTOOLS_APPEARANCE=dark scripts/vm-check.sh <empty-dir>  # Dark Mode
+```
+
+It captures every screen at its default and minimum size, and records each main task step by step. In those runs the app also times its own responses (`App/Measure.swift`, off unless the `FinderTools.measure` default is set); the times are in `diagnostics/measure.txt`.
 
 ## Tests
 

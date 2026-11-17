@@ -15,12 +15,7 @@ struct FinderToolsApp: App {
                 .accessibilityLabel(appDelegate.app.needsAttention ? "Finder Tools needs attention"
                     : appDelegate.app.isBusy ? "Finder Tools is working" : "Finder Tools")
         }
-        .commands {
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { appDelegate.app.showMain(.general) }
-                    .keyboardShortcut(",")
-            }
-        }
+        .commands { MenuBarCommands(app: appDelegate.app) }
     }
 }
 
@@ -37,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu-bar-only, set here rather than with LSUIElement so the app can become a regular
         // app while it shows a window (and so UI tests can see it).
         NSApp.setActivationPolicy(.accessory)
+        // No window here is a document, so leave out the tab bar items in View and Window.
+        NSWindow.allowsAutomaticWindowTabbing = false
         NSAppleEventManager.shared().setEventHandler(
             self,
             andSelector: #selector(handleGetURL(_:withReplyEvent:)),

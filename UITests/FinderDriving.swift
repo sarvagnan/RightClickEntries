@@ -1,0 +1,186 @@
+import AppKit
+import XCTest
+
+/// Driving Finder and the host app, shared by the Finder checks and the grading captures.
+@MainActor
+protocol FinderDriving: XCTestCase {
+    var finder: XCUIApplication { get }
+    var host: XCUIApplication { get }
+}
+
+extension FinderDriving {
+
+    /// Opens the main window on a section: by launching the app, or from the menu bar item.
+    @discardableResult
+    func openMain(_ section: String) -> XCUIElement {
+        if !hostIsRunning {
+            host.launchArguments = ["-FinderTools.openSection", section]
+            host.launch()
+        } else {
+            let statusItem = host.statusItems.firstMatch
+            XCTAssertTrue(statusItem.waitForExistence(timeout: 10))
+            statusItem.click()
+            statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Open Finder Tools'")).firstMatch.click()
+        }
+        let window = hostWindow("Finder Tools")
+        selectSection(section, in: window)
+        return window
+    }
+
+    /// A control found by its identifier, or by its label where SwiftUI didn't pass the
+    /// identifier on (toolbar items).
+    func control(_ identifier: String, orLabel label: String, in root: XCUIElement) -> XCUIElement {
+        let byID = root.descendants(matching: .any)[identifier].firstMatch
+        if byID.waitForExistence(timeout: 3) { return byID }
+        let byLabel = root.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@", label, label)).firstMatch
+        if !byLabel.waitForExistence(timeout: 3) {
+            attach(root.debugDescription, named: "tree for \(identifier)")
+            XCTFail("No \(identifier) control")
+        }
+        return byLabel
+    }
+
+    func selectSection(_ section: String, in window: XCUIElement) {
+        let row = window.descendants(matching: .any)["section-\(section)"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "No \(section) section in the sidebar")
+        row.click()
+    }
+
+    func hasMenuItem(_ title: String) -> Bool {
+        sleep(1)
+        let predicate = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", title)
+        return finder.menuItems.matching(predicate).firstMatch.exists
+    }
+
+    func hostWindow(_ title: String) -> XCUIElement {
+        let window = host.windows[title]
+        if !window.waitForExistence(timeout: 15) {
+            attach(host.debugDescription, named: "host tree")
+            XCTFail("No window titled \(title)")
+        }
+        return window
+    }
+
+    func screenshot(_ element: XCUIElement, _ name: String) {
+        let shot = XCTAttachment(screenshot: element.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    var hostIsRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: FinderMenuTests.hostID).isEmpty
+    }
+
+    var hostActivationPolicy: NSApplication.ActivationPolicy? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: FinderMenuTests.hostID).first?.activationPolicy
+    }
+
+    /// Opens a folder with Go to Folder and switches to list view.
+    @discardableResult
+    func openFolder(_ path: String) -> XCUIElement {
+        finder.activate()
+        finder.typeKey("n", modifierFlags: .command)
+        finder.typeKey("g", modifierFlags: [.command, .shift])
+        let field = finder.sheets.firstMatch.textFields.firstMatch.exists
+            ? finder.sheets.firstMatch.textFields.firstMatch
+            : finder.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Go to Folder didn't open")
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(path)
+        field.typeKey(.return, modifierFlags: [])
+        finder.typeKey("2", modifierFlags: .command)
+        let window = finder.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        return window
+    }
+
+    func itemQuery(named name: String, in window: XCUIElement) -> XCUIElement {
+        let predicate = NSPredicate(format: "value == %@ OR label == %@", name, name)
+        return window.outlines["ListView"].descendants(matching: .textField).matching(predicate).firstMatch
+    }
+
+    func item(named name: String, in window: XCUIElement) -> XCUIElement {
+        let match = itemQuery(named: name, in: window)
+        if !match.waitForExistence(timeout: 10) {
+            attach(window.debugDescription, named: "window tree")
+            XCTFail("No item named \(name)")
+        }
+        return match
+    }
+
+    func waitForDisappearance(of name: String, in window: XCUIElement) -> Bool {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: itemQuery(named: name, in: window))
+        return XCTWaiter.wait(for: [gone], timeout: 15) == .completed
+    }
+
+    /// A point below the last row, so the click lands on the folder rather than an item.
+    func emptySpace(in window: XCUIElement) -> XCUICoordinate {
+        window.outlines["ListView"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+    }
+
+    /// An item our extension added. Finder gives every extension item the identifier
+    /// `executePlugInCommand:`, which tells them apart from Finder's own items and from the
+    /// menu bar (File ▸ Compress, Window ▸ <window title>…) with the same titles.
+    func menuItem(_ title: String) -> XCUIElement {
+        let predicate = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", title)
+        let item = finder.menuItems.matching(predicate).firstMatch
+        if !item.waitForExistence(timeout: 5) {
+            attach(finder.debugDescription, named: "context menu")
+            XCTFail("\(title) isn't in the context menu")
+        }
+        return item
+    }
+
+    /// Clicks a context menu item, opening submenus along the way. Submenu items exist in
+    /// the accessibility tree before the submenu opens, so wait until they're hittable.
+    func choose(_ titles: String...) { choose(path: titles) }
+
+    func choose(path titles: [String]) {
+        var parent: XCUIElement?
+        for title in titles {
+            let item = menuItem(title)
+            if let parent, !waitUntilHittable(item) {
+                parent.click()
+                if !waitUntilHittable(item) {
+                    attach(finder.menus.firstMatch.debugDescription, named: "context menu")
+                    XCTFail("The submenu with \(title) didn't open")
+                }
+            }
+            if title == titles.last {
+                item.click()
+            } else {
+                item.hover()
+                parent = item
+            }
+        }
+    }
+
+    func waitUntilHittable(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
+        return XCTWaiter.wait(for: [hittable], timeout: timeout) == .completed
+    }
+
+    func clearPasteboard() {
+        NSPasteboard.general.clearContents()
+    }
+
+    func expectPasteboard(_ expected: String, timeout: TimeInterval = 15) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        var actual: String?
+        repeat {
+            actual = NSPasteboard.general.string(forType: .string)
+            if actual == expected { return }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        XCTFail("Clipboard was \(actual.map { "\"\($0)\"" } ?? "empty"), expected \"\(expected)\"")
+    }
+
+    func attach(_ text: String, named name: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

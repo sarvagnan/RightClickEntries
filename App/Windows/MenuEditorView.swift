@@ -61,7 +61,9 @@ final class MenuEditorModel {
 /// Finder Menu: rules on the left, the selected rule in the middle, and a preview of the
 /// menu Finder would show on the right.
 struct MenuEditorView: View {
-    @State var model: MenuEditorModel
+    @Bindable var model: MenuEditorModel
+    /// Asks before resetting; the reset itself can't be undone.
+    let onReset: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
@@ -91,7 +93,7 @@ struct MenuEditorView: View {
                     Button("Duplicate Rule") { model.selection.map(model.duplicate) }.disabled(model.selection == nil)
                     Button("Delete Rule") { model.selection.map(model.remove) }.disabled(model.selection == nil)
                     Divider()
-                    Button("Reset to Standard Menu") { model.reset() }
+                    Button("Reset to Standard Menu…") { onReset() }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
@@ -124,6 +126,7 @@ struct MenuEditorView: View {
             }
             .onMove { model.layout.rules.move(fromOffsets: $0, toOffset: $1) }
         }
+        .onDeleteCommand { model.selection.map(model.remove) }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 if let error = model.error { Text(error).foregroundStyle(.red) }

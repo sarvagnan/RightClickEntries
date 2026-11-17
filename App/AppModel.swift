@@ -1,6 +1,7 @@
 import AppKit
 import FinderToolsCore
 import Observation
+import SwiftUI
 import UserNotifications
 
 /// Everything the menu bar, the main window and the command windows share.
@@ -13,6 +14,8 @@ final class AppModel {
     let publisher = ConfigPublisher()
     let windows = WindowManager()
     let jobs: JobCenter
+    /// The Finder Menu editor's model, shared by the main window and the menu bar commands.
+    let menuEditor: MenuEditorModel
     @ObservationIgnored private(set) lazy var router = CommandRouter(app: self)
     @ObservationIgnored private(set) lazy var hotKeys = HotKeyCenter(app: self)
     @ObservationIgnored private(set) lazy var services = ServiceProvider(app: self)
@@ -23,6 +26,7 @@ final class AppModel {
     init() {
         health = HealthMonitor(publisher: publisher)
         jobs = JobCenter()
+        menuEditor = MenuEditorModel(publisher: publisher)
         AppModel.current = self
     }
 
@@ -42,6 +46,37 @@ final class AppModel {
 
     /// The main window's current section.
     var section: MainSection? = .menu
+
+    /// Whether the main window's sidebar shows (View ▸ Show/Hide Sidebar).
+    var sidebarVisibility: NavigationSplitViewVisibility = .all
+
+    /// Something a menu bar command asked a section to do; the section performs it and clears it.
+    enum PaneRequest: Equatable {
+        case newScript(String)
+        case addTemplates
+    }
+
+    var paneRequest: PaneRequest?
+
+    /// Opens `section` and asks it to do `request`.
+    func request(_ request: PaneRequest, in section: MainSection) {
+        paneRequest = request
+        showMain(section)
+    }
+
+    /// Asks before replacing every rule with the standard menu, which can't be undone.
+    func confirmResetMenu() {
+        let alert = NSAlert()
+        alert.messageText = "Reset Finder's menu to the standard one?"
+        alert.informativeText = "Your rules are replaced with the single standard rule. This can't be undone."
+        alert.addButton(withTitle: "Reset Menu")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons[0].hasDestructiveAction = true
+        Task {
+            guard await windows.runModal(alert) == .alertFirstButtonReturn else { return }
+            menuEditor.reset()
+        }
+    }
 
     /// Opens the main window, switching to `section` if one is given.
     func showMain(_ section: MainSection? = nil) {

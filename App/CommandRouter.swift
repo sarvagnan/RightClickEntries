@@ -13,6 +13,7 @@ final class CommandRouter {
     }
 
     func handle(_ url: URL) {
+        Measure.commandArrived = Measure.now()
         let envelope: CommandEnvelope
         do {
             envelope = try CommandURL.decode(url)

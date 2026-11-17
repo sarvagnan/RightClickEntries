@@ -7,7 +7,7 @@ import XCTest
 /// The guest script installs the app, enables the extension, restarts Finder, creates the
 /// fixtures below and makes sure the host app is not running before the first test.
 @MainActor
-final class FinderMenuTests: XCTestCase {
+final class FinderMenuTests: XCTestCase, FinderDriving {
     static let hostID = "local.findertools.FinderTools"
     static let fixtures = "/Users/Shared/FinderToolsFixtures"
     static let externalVolume = "/Volumes/FTExternal"
@@ -453,8 +453,33 @@ final class FinderMenuTests: XCTestCase {
 
         let again = openMain("menu")
         control("menu-more", orLabel: "More", in: again).click()
-        again.menuItems["Reset to Standard Menu"].click()
+        again.menuItems["Reset to Standard Menu…"].click()
+        host.buttons["Reset Menu"].click()
         again.typeKey("w", modifierFlags: .command)
+    }
+
+    /// The app's own commands are in its menu bar while the main window is open.
+    func test92_menuBarCommands() throws {
+        let main = openMain("general")
+        let bar = host.menuBars.firstMatch
+        for title in ["File", "Edit", "View", "Window", "Help"] {
+            XCTAssertTrue(bar.menuBarItems[title].exists, "No \(title) menu")
+        }
+        bar.menuBarItems["File"].click()
+        host.menuItems["New Rule"].click()
+        XCTAssertTrue(main.staticTexts["New Rule"].waitForExistence(timeout: 5), "File ▸ New Rule didn't add a rule")
+        main.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "⌘2 didn't show Scripts")
+        bar.menuBarItems["Help"].click()
+        host.menuItems["Finder Tools Help"].click()
+        XCTAssertTrue(main.descendants(matching: .any)["guide-copyPath"].waitForExistence(timeout: 5), "Help didn't open the Command Guide")
+        bar.menuBarItems["Edit"].click()
+        host.menuItems["Reset Finder Menu to Standard…"].click()
+        let confirm = host.buttons["Reset Menu"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset didn't ask first")
+        confirm.click()
+        XCTAssertTrue(main.staticTexts["New Rule"].waitForNonExistence(timeout: 5), "Reset didn't remove the new rule")
+        main.typeKey("w", modifierFlags: .command)
     }
 
     /// The main window: every section opens, a script set up there appears in Finder's
@@ -514,179 +539,5 @@ final class FinderMenuTests: XCTestCase {
         control("trash-script", orLabel: "Move to Trash", in: reopened).click()
         XCTAssertTrue(reopened.staticTexts["Hello From Test"].waitForNonExistence(timeout: 5), "The script wasn't removed")
         reopened.typeKey("w", modifierFlags: .command)
-    }
-
-    // MARK: Helpers
-
-    /// Opens the main window on a section: by launching the app, or from the menu bar item.
-    @discardableResult
-    private func openMain(_ section: String) -> XCUIElement {
-        if !hostIsRunning {
-            host.launchArguments = ["-FinderTools.openSection", section]
-            host.launch()
-        } else {
-            let statusItem = host.statusItems.firstMatch
-            XCTAssertTrue(statusItem.waitForExistence(timeout: 10))
-            statusItem.click()
-            statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Open Finder Tools'")).firstMatch.click()
-        }
-        let window = hostWindow("Finder Tools")
-        selectSection(section, in: window)
-        return window
-    }
-
-    /// A control found by its identifier, or by its label where SwiftUI didn't pass the
-    /// identifier on (toolbar items).
-    private func control(_ identifier: String, orLabel label: String, in root: XCUIElement) -> XCUIElement {
-        let byID = root.descendants(matching: .any)[identifier].firstMatch
-        if byID.waitForExistence(timeout: 3) { return byID }
-        let byLabel = root.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@", label, label)).firstMatch
-        if !byLabel.waitForExistence(timeout: 3) {
-            attach(root.debugDescription, named: "tree for \(identifier)")
-            XCTFail("No \(identifier) control")
-        }
-        return byLabel
-    }
-
-    private func selectSection(_ section: String, in window: XCUIElement) {
-        let row = window.descendants(matching: .any)["section-\(section)"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "No \(section) section in the sidebar")
-        row.click()
-    }
-
-    private func hasMenuItem(_ title: String) -> Bool {
-        sleep(1)
-        let predicate = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", title)
-        return finder.menuItems.matching(predicate).firstMatch.exists
-    }
-
-    private func hostWindow(_ title: String) -> XCUIElement {
-        let window = host.windows[title]
-        if !window.waitForExistence(timeout: 15) {
-            attach(host.debugDescription, named: "host tree")
-            XCTFail("No window titled \(title)")
-        }
-        return window
-    }
-
-    private func screenshot(_ element: XCUIElement, _ name: String) {
-        let shot = XCTAttachment(screenshot: element.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    private var hostIsRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: Self.hostID).isEmpty
-    }
-
-    private var hostActivationPolicy: NSApplication.ActivationPolicy? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: Self.hostID).first?.activationPolicy
-    }
-
-    /// Opens a folder with Go to Folder and switches to list view.
-    @discardableResult
-    private func openFolder(_ path: String) -> XCUIElement {
-        finder.activate()
-        finder.typeKey("n", modifierFlags: .command)
-        finder.typeKey("g", modifierFlags: [.command, .shift])
-        let field = finder.sheets.firstMatch.textFields.firstMatch.exists
-            ? finder.sheets.firstMatch.textFields.firstMatch
-            : finder.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "Go to Folder didn't open")
-        field.typeKey("a", modifierFlags: .command)
-        field.typeText(path)
-        field.typeKey(.return, modifierFlags: [])
-        finder.typeKey("2", modifierFlags: .command)
-        let window = finder.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 5))
-        return window
-    }
-
-    private func itemQuery(named name: String, in window: XCUIElement) -> XCUIElement {
-        let predicate = NSPredicate(format: "value == %@ OR label == %@", name, name)
-        return window.outlines["ListView"].descendants(matching: .textField).matching(predicate).firstMatch
-    }
-
-    private func item(named name: String, in window: XCUIElement) -> XCUIElement {
-        let match = itemQuery(named: name, in: window)
-        if !match.waitForExistence(timeout: 10) {
-            attach(window.debugDescription, named: "window tree")
-            XCTFail("No item named \(name)")
-        }
-        return match
-    }
-
-    private func waitForDisappearance(of name: String, in window: XCUIElement) -> Bool {
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
-                                             object: itemQuery(named: name, in: window))
-        return XCTWaiter.wait(for: [gone], timeout: 15) == .completed
-    }
-
-    /// A point below the last row, so the click lands on the folder rather than an item.
-    private func emptySpace(in window: XCUIElement) -> XCUICoordinate {
-        window.outlines["ListView"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
-    }
-
-    /// An item our extension added. Finder gives every extension item the identifier
-    /// `executePlugInCommand:`, which tells them apart from Finder's own items and from the
-    /// menu bar (File ▸ Compress, Window ▸ <window title>…) with the same titles.
-    private func menuItem(_ title: String) -> XCUIElement {
-        let predicate = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", title)
-        let item = finder.menuItems.matching(predicate).firstMatch
-        if !item.waitForExistence(timeout: 5) {
-            attach(finder.debugDescription, named: "context menu")
-            XCTFail("\(title) isn't in the context menu")
-        }
-        return item
-    }
-
-    /// Clicks a context menu item, opening submenus along the way. Submenu items exist in
-    /// the accessibility tree before the submenu opens, so wait until they're hittable.
-    private func choose(_ titles: String...) {
-        var parent: XCUIElement?
-        for title in titles {
-            let item = menuItem(title)
-            if let parent, !waitUntilHittable(item) {
-                parent.click()
-                if !waitUntilHittable(item) {
-                    attach(finder.menus.firstMatch.debugDescription, named: "context menu")
-                    XCTFail("The submenu with \(title) didn't open")
-                }
-            }
-            if title == titles.last {
-                item.click()
-            } else {
-                item.hover()
-                parent = item
-            }
-        }
-    }
-
-    private func waitUntilHittable(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
-        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: element)
-        return XCTWaiter.wait(for: [hittable], timeout: timeout) == .completed
-    }
-
-    private func clearPasteboard() {
-        NSPasteboard.general.clearContents()
-    }
-
-    private func expectPasteboard(_ expected: String, timeout: TimeInterval = 15) throws {
-        let deadline = Date().addingTimeInterval(timeout)
-        var actual: String?
-        repeat {
-            actual = NSPasteboard.general.string(forType: .string)
-            if actual == expected { return }
-            Thread.sleep(forTimeInterval: 0.25)
-        } while Date() < deadline
-        XCTFail("Clipboard was \(actual.map { "\"\($0)\"" } ?? "empty"), expected \"\(expected)\"")
-    }
-
-    private func attach(_ text: String, named name: String) {
-        let attachment = XCTAttachment(string: text)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

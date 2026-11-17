@@ -96,6 +96,7 @@ struct ChecksumView: View {
                 Image(systemName: matchSymbol).foregroundStyle(matchColor)
                 TextField("Paste a checksum to check it", text: $model.pasted)
                     .textFieldStyle(.plain)
+                    .accessibilityIdentifier("checksum-paste")
                     .font(.body.monospaced())
                 if let match = model.matchDescription {
                     Text(match.text).font(.callout).foregroundStyle(matchColor)

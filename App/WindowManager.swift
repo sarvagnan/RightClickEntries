@@ -54,6 +54,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.title = title
         window.identifier = NSUserInterfaceItemIdentifier(id)
         let controller = NSHostingController(rootView: content())
+        // The window's minimum comes from the view's .frame(minWidth:minHeight:).
+        controller.sizingOptions = [.minSize]
         // SwiftUI .toolbar items become the window's toolbar.
         controller.sceneBridgingOptions = [.toolbars]
         window.contentViewController = controller
@@ -63,9 +65,52 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
+        restoreFrame(of: window, kind: String(id.prefix { $0 != "-" }))
         windows[id] = window
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
+        if Measure.enabled {
+            window.displayIfNeeded()
+            Measure.recordAfterDisplay("command to \(id.prefix { $0 != "-" }) window", since: Measure.commandArrived)
+            Measure.commandArrived = nil
+        }
+    }
+
+    /// Each kind of window (main, rename, checksums, …) reopens where and at the size it was
+    /// last left. Only one open window can own the saved frame; others of the same kind open
+    /// at it and cascade, without saving.
+    private func restoreFrame(of window: NSWindow, kind: String) {
+        let name = "FinderTools \(kind)"
+        // Restore first: taking the autosave name saves the current frame over the old one.
+        let restored = window.setFrameUsingName(name)
+        if !window.setFrameAutosaveName(name), restored {
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: window.frame.origin))
+        }
+        // A saved frame never goes below what the view needs.
+        window.contentViewController?.view.layoutSubtreeIfNeeded()
+        let minimum = window.contentMinSize
+        let content = window.contentRect(forFrameRect: window.frame).size
+        if content.width < minimum.width || content.height < minimum.height {
+            let top = window.frame.maxY
+            window.setContentSize(CGSize(width: max(content.width, minimum.width), height: max(content.height, minimum.height)))
+            window.setFrameTopLeftPoint(CGPoint(x: window.frame.minX, y: top))
+        }
+        keepOnScreen(window)
+        // SwiftUI can still grow the window to its minimum during the first layout pass,
+        // downwards from the top edge, so check again once that's done.
+        DispatchQueue.main.async { [weak self] in self?.keepOnScreen(window) }
+    }
+
+    /// Keeps a window clear of the menu bar and the Dock, after a display change or a frame
+    /// saved on a bigger screen.
+    private func keepOnScreen(_ window: NSWindow) {
+        guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame, !visible.contains(window.frame) else { return }
+        var frame = window.frame
+        frame.size.width = min(frame.width, visible.width)
+        frame.size.height = min(frame.height, visible.height)
+        frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        window.setFrame(frame, display: true)
     }
 
     func close(_ id: String) {

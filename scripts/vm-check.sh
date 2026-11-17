@@ -39,6 +39,10 @@ xcodebuild build-for-testing -project FinderTools.xcodeproj -scheme FinderTools 
 mkdir "$run/products"
 # FINDERTOOLS_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.
 [ -z "${FINDERTOOLS_ONLY:-}" ] || echo "$FINDERTOOLS_ONLY" > "$run/only"
+# FINDERTOOLS_GRADING=1 runs only the grading captures (UITests/GradingTests.swift);
+# FINDERTOOLS_APPEARANCE=dark runs in Dark Mode.
+[ -z "${FINDERTOOLS_GRADING:-}" ] || touch "$run/grading"
+[ "${FINDERTOOLS_APPEARANCE:-light}" != dark ] || touch "$run/dark"
 cp -R build/vm-derived/Build/Products/. "$run/products/"
 
 # Two VMs at once (another project's, or a second run) starve each other and make Finder's

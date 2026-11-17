@@ -51,15 +51,9 @@ enum MainSection: String, CaseIterable, Identifiable {
 /// The app's main window: everything you can edit, in one place, with a sidebar.
 struct MainWindowView: View {
     @Bindable var app: AppModel
-    @State private var menuModel: MenuEditorModel
-
-    init(app: AppModel) {
-        self.app = app
-        _menuModel = State(initialValue: MenuEditorModel(publisher: app.publisher))
-    }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $app.sidebarVisibility) {
             List(selection: $app.section) {
                 Section("Customize") {
                     row(.menu)
@@ -84,7 +78,13 @@ struct MainWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 1080, minHeight: 620)
+        .onChange(of: app.section) { _, section in
+            Measure.recordAfterDisplay("section change to drawn (\(section?.rawValue ?? "none"))", since: switchStarted)
+        }
     }
+
+    /// When the sidebar selection changed, for timing section switches.
+    private var switchStarted: CFTimeInterval { Measure.now() }
 
     private func row(_ section: MainSection) -> some View {
         Label {
@@ -105,7 +105,7 @@ struct MainWindowView: View {
 
     @ViewBuilder private var detail: some View {
         switch app.section ?? .menu {
-        case .menu: MenuEditorView(model: menuModel)
+        case .menu: MenuEditorView(model: app.menuEditor, onReset: app.confirmResetMenu)
         case .scripts: ScriptsPane(app: app)
         case .templates: TemplatesPane(app: app)
         case .shortcuts: ShortcutsPane(app: app)

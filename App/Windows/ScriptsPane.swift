@@ -104,8 +104,12 @@ struct ScriptsPane: View {
                 .accessibilityIdentifier("trash-script")
             }
         }
-        .onAppear(perform: reload)
+        .onAppear {
+            reload()
+            handle(app.paneRequest)
+        }
         .onChange(of: app.publisher.revision) { reload() }
+        .onChange(of: app.paneRequest) { handle(app.paneRequest) }
     }
 
     static func summary(_ script: Script) -> String {
@@ -115,6 +119,13 @@ struct ScriptsPane: View {
     }
 
     private var selected: Script? { scripts.first { $0.url == selection } }
+
+    /// File ▸ New Script, from the menu bar.
+    private func handle(_ request: AppModel.PaneRequest?) {
+        guard case let .newScript(ext) = request else { return }
+        app.paneRequest = nil
+        create(ext)
+    }
 
     private func reload() {
         scripts = ScriptCatalog.load()

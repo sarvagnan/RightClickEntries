@@ -41,6 +41,8 @@ struct TemplatesPane: View {
             add(urls)
             return true
         } isTargeted: { dropTargeted = $0 }
+        .onAppear { handle(app.paneRequest) }
+        .onChange(of: app.paneRequest) { handle(app.paneRequest) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { add(urls) }
         }
@@ -55,6 +57,13 @@ struct TemplatesPane: View {
         }
         .onAppear(perform: reload)
         .onChange(of: app.publisher.revision) { reload() }
+    }
+
+    /// File ▸ Add Template Files…, from the menu bar.
+    private func handle(_ request: AppModel.PaneRequest?) {
+        guard request == .addTemplates else { return }
+        app.paneRequest = nil
+        importing = true
     }
 
     private func tile(_ name: String) -> some View {
