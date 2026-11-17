@@ -153,7 +153,7 @@ struct RenameView: View {
             ScrollView {
                 VStack(spacing: 8) {
                     ForEach(Array($model.rules.enumerated()), id: \.element.id) { index, $rule in
-                        StepRow(number: index + 1, rule: $rule,
+                        StepRow(number: index + 1, rule: $rule, focusOnAppear: index == 0,
                                 canMoveUp: index > 0,
                                 canMoveDown: index < model.rules.count - 1,
                                 move: { offset in move(rule.id, by: offset) },
@@ -278,6 +278,9 @@ struct RenameView: View {
 private struct StepRow: View {
     let number: Int
     @Binding var rule: EditableRule
+    /// The first step's text field takes focus when the window opens, ready to type.
+    let focusOnAppear: Bool
+    @FocusState private var textFocused: Bool
     let canMoveUp: Bool
     let canMoveDown: Bool
     let move: (Int) -> Void
@@ -294,6 +297,10 @@ private struct StepRow: View {
                 .labelsHidden()
                 .fixedSize()
                 fields
+                    .onAppear {
+                        guard focusOnAppear else { return }
+                        DispatchQueue.main.async { textFocused = true }
+                    }
                 Spacer(minLength: 0)
                 Menu {
                     Button("Move Up") { move(-1) }.disabled(!canMoveUp)
@@ -333,6 +340,7 @@ private struct StepRow: View {
         case .replace, .regex:
             Text(rule.kind == .regex ? "Pattern" : "Find").foregroundStyle(.secondary)
             TextField(rule.kind == .regex ? "Pattern" : "Find", text: $rule.find).frame(minWidth: 90)
+                .focused($textFocused)
                 .accessibilityIdentifier("rule-find")
             Text("with").foregroundStyle(.secondary)
             TextField(rule.kind == .regex ? "Replace ($1…)" : "Replace with", text: $rule.replacement).frame(minWidth: 90)

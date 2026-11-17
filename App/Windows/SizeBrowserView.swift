@@ -58,6 +58,8 @@ struct SizeBrowserView: View {
     let onTrash: (SizeNode) -> Void
     @State private var selection: SizeNode.ID?
 
+    @FocusState private var listFocused: Bool
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
@@ -99,8 +101,18 @@ struct SizeBrowserView: View {
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { model.open(node) }
                         .contextMenu { menu(for: node) }
+                        // Drag an item out to Finder or another app.
+                        .draggable(node.url)
                 }
                 .alternatingRowBackgrounds(.disabled)
+                .focused($listFocused)
+                .onAppear { DispatchQueue.main.async { listFocused = true } }
+                // Return opens the selected folder, like double-click; ⌘↑ goes back up.
+                .onKeyPress(.return) {
+                    guard let node = selected, node.isDirectory else { return .ignored }
+                    model.open(node)
+                    return .handled
+                }
                 .accessibilityIdentifier("size-list")
             }
             WindowFooter(command: .showSizes) {
@@ -116,6 +128,7 @@ struct SizeBrowserView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button { if model.path.count > 1 { model.path.removeLast() } } label: { Label("Back", systemImage: "chevron.left") }
+                    .keyboardShortcut(.upArrow, modifiers: .command)
                     .disabled(model.path.count <= 1)
                     .help("Back")
             }

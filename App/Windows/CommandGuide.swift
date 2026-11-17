@@ -6,6 +6,7 @@ import SwiftUI
 struct CommandGuideView: View {
     @Bindable var app: AppModel
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         HStack(spacing: 0) {
@@ -18,12 +19,19 @@ struct CommandGuideView: View {
                                 Label(command.plainTitle, systemImage: command.symbol)
                                     .tag(command)
                                     .accessibilityIdentifier("guide-\(command.rawValue)")
+                                    .contextMenu {
+                                        Button("Show in Finder Menu Editor") { app.showMain(.menu) }
+                                        if HotKeyCommand.allCases.contains(where: { $0.builtIn == command }) {
+                                            Button("Add a Keyboard Shortcut…") { app.showMain(.shortcuts) }
+                                        }
+                                    }
                             }
                         }
                     }
                 }
             }
-            .searchable(text: $search, placement: .sidebar, prompt: "Search commands")
+            .searchable(text: $search, placement: .toolbar, prompt: "Search Commands")
+            .searchFocused($searchFocused)
             .frame(width: 250)
             Divider()
             Group {
@@ -36,6 +44,15 @@ struct CommandGuideView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .toolbar { PaneTitle("Command Guide") }
+        .onAppear { handle(app.paneRequest) }
+        .onChange(of: app.paneRequest) { handle(app.paneRequest) }
+    }
+
+    /// Edit ▸ Find ▸ Find Command…
+    private func handle(_ request: AppModel.PaneRequest?) {
+        guard request == .focusSearch else { return }
+        app.paneRequest = nil
+        searchFocused = true
     }
 
     private var matching: [BuiltIn] {

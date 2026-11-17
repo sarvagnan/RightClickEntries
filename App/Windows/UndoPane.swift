@@ -28,6 +28,12 @@ struct UndoPane: View {
                                 }
                             }
                             .padding(.vertical, 2)
+                            .contextMenu {
+                                Button("Undo \(entry.title)") { Task { await jobs.undoLast() } }
+                                    .disabled(index != 0)
+                                Divider()
+                                Button("Clear Undo History") { jobs.clearUndo() }
+                            }
                         }
                     } footer: {
                         Text("Undo goes newest first. Created items go to the Trash; replaced items come back from it. This list is cleared when Finder Tools quits.")
@@ -40,7 +46,7 @@ struct UndoPane: View {
         }
         .toolbar {
             PaneTitle("Undo")
-            ToolbarItem {
+            ToolbarItem(placement: .primaryAction) {
                 Button("Clear Undo History") { jobs.clearUndo() }
                     .disabled(jobs.undoable.isEmpty)
             }

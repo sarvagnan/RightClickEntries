@@ -462,7 +462,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     func test92_menuBarCommands() throws {
         let main = openMain("general")
         let bar = host.menuBars.firstMatch
-        for title in ["File", "Edit", "View", "Window", "Help"] {
+        for title in ["File", "Edit", "View", "Rule", "Window", "Help"] {
             XCTAssertTrue(bar.menuBarItems[title].exists, "No \(title) menu")
         }
         bar.menuBarItems["File"].click()
@@ -473,7 +473,14 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         bar.menuBarItems["Help"].click()
         host.menuItems["Finder Tools Help"].click()
         XCTAssertTrue(main.descendants(matching: .any)["guide-copyPath"].waitForExistence(timeout: 5), "Help didn't open the Command Guide")
-        bar.menuBarItems["Edit"].click()
+        // The Rule menu acts on the editor: add an item to the new rule, then undo it.
+        main.typeKey("1", modifierFlags: .command)
+        bar.menuBarItems["Rule"].click()
+        host.menuItems["Add Separator"].click()
+        XCTAssertTrue(main.staticTexts["Separator"].waitForExistence(timeout: 5), "Rule ▸ Add Separator didn't add one")
+        main.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(main.staticTexts["Separator"].waitForNonExistence(timeout: 5), "Edit ▸ Undo didn't remove it")
+        bar.menuBarItems["Rule"].click()
         host.menuItems["Reset Finder Menu to Standard…"].click()
         let confirm = host.buttons["Reset Menu"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset didn't ask first")

@@ -6,10 +6,30 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class MenuEditorModel {
-    var layout: MenuLayout { didSet { save() } }
-    var selection: MenuRule.ID?
+    var layout: MenuLayout {
+        didSet {
+            save()
+            registerUndo(of: oldValue)
+        }
+    }
+    var selection: MenuRule.ID? {
+        didSet { if selection != oldValue { selectedItem = nil } }
+    }
+    /// The item selected in the rule's item list, for the Rule menu's item commands.
+    var selectedItem: LayoutEntry.ID?
     private(set) var error: String?
     @ObservationIgnored private let publisher: ConfigPublisher
+
+    /// The main window's undo manager, so Edit ▸ Undo reverses editor changes.
+    @ObservationIgnored weak var undoManager: UndoManager?
+    @ObservationIgnored private var actionName: String?
+
+    /// A sheet or prompt the Rule menu asked the editor to show.
+    enum Request: Equatable {
+        case addCommand, addApp, addSubmenu
+    }
+
+    var request: Request?
 
     init(publisher: ConfigPublisher) {
         self.publisher = publisher
@@ -18,6 +38,85 @@ final class MenuEditorModel {
     }
 
     var selectedIndex: Int? { layout.rules.firstIndex { $0.id == selection } }
+
+    var selectedRule: MenuRule? { selectedIndex.map { layout.rules[$0] } }
+
+    var selectedEntryIndex: Int? {
+        guard let rule = selectedIndex, let item = selectedItem else { return nil }
+        return layout.rules[rule].entries.firstIndex { $0.id == item }
+    }
+
+    var selectedEntry: LayoutEntry? {
+        guard let rule = selectedIndex, let index = selectedEntryIndex else { return nil }
+        return layout.rules[rule].entries[index]
+    }
+
+    /// Makes a change that Edit ▸ Undo names `name`.
+    func perform(_ name: String, _ change: () -> Void) {
+        actionName = name
+        change()
+        actionName = nil
+    }
+
+    private func registerUndo(of old: MenuLayout) {
+        guard let undoManager, old != layout else { return }
+        let selection = selection
+        undoManager.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.layout = old
+                if model.layout.rules.contains(where: { $0.id == selection }) { model.selection = selection }
+            }
+        }
+        if !undoManager.isUndoing, !undoManager.isRedoing {
+            undoManager.setActionName(actionName ?? "Change to Finder Menu")
+        }
+    }
+
+    // MARK: Items in the selected rule
+
+    func addItem(_ item: LayoutItem) {
+        guard let rule = selectedIndex else { return }
+        let entry = LayoutEntry(item)
+        perform("Add \(title(of: item))") { layout.rules[rule].entries.append(entry) }
+        selectedItem = entry.id
+    }
+
+    func canMoveSelectedItem(by offset: Int) -> Bool {
+        guard let rule = selectedIndex, let index = selectedEntryIndex else { return false }
+        return layout.rules[rule].entries.indices.contains(index + offset)
+    }
+
+    func moveSelectedItem(by offset: Int) {
+        guard canMoveSelectedItem(by: offset), let rule = selectedIndex, let index = selectedEntryIndex else { return }
+        perform(offset < 0 ? "Move Item Up" : "Move Item Down") {
+            layout.rules[rule].entries.swapAt(index, index + offset)
+        }
+    }
+
+    func removeSelectedItem() {
+        guard let rule = selectedIndex, let index = selectedEntryIndex else { return }
+        let entries = layout.rules[rule].entries
+        perform("Remove \(title(of: entries[index].item))") { layout.rules[rule].entries.remove(at: index) }
+        let rest = layout.rules[rule].entries
+        selectedItem = rest.indices.contains(index) ? rest[index].id : rest.last?.id
+    }
+
+    func toggleSelectedIcon() {
+        guard let rule = selectedIndex, let index = selectedEntryIndex else { return }
+        let hidden = layout.rules[rule].entries[index].hideIcon
+        perform(hidden ? "Show Icon" : "Hide Icon") { layout.rules[rule].entries[index].hideIcon.toggle() }
+    }
+
+    func addCondition(_ field: ConditionField) {
+        guard let rule = selectedIndex else { return }
+        perform("Add Condition") { layout.rules[rule].visibility.conditions.append(field.defaultCondition) }
+    }
+
+    func toggleSelectedRule() {
+        guard let rule = selectedIndex else { return }
+        let on = layout.rules[rule].enabled
+        perform(on ? "Turn Rule Off" : "Turn Rule On") { layout.rules[rule].enabled.toggle() }
+    }
 
     private func save() {
         do {
@@ -31,7 +130,7 @@ final class MenuEditorModel {
 
     func addRule() {
         let rule = MenuRule(name: "New Rule", visibility: .init(conditions: [.fileExtension(["txt"])]), entries: [])
-        layout.rules.append(rule)
+        perform("New Rule") { layout.rules.append(rule) }
         selection = rule.id
     }
 
@@ -41,17 +140,17 @@ final class MenuEditorModel {
         copy.id = UUID()
         copy.name += " Copy"
         copy.entries = copy.entries.map { LayoutEntry($0.item, hideIcon: $0.hideIcon) }
-        layout.rules.insert(copy, at: index + 1)
+        perform("Duplicate Rule") { layout.rules.insert(copy, at: index + 1) }
         selection = copy.id
     }
 
     func remove(_ id: MenuRule.ID) {
-        layout.rules.removeAll { $0.id == id }
+        perform("Delete Rule") { layout.rules.removeAll { $0.id == id } }
         if selection == id { selection = layout.rules.first?.id }
     }
 
     func reset() {
-        layout = .standard
+        perform("Reset Finder Menu") { layout = .standard }
         selection = layout.rules.first?.id
     }
 
@@ -62,8 +161,9 @@ final class MenuEditorModel {
 /// menu Finder would show on the right.
 struct MenuEditorView: View {
     @Bindable var model: MenuEditorModel
-    /// Asks before resetting; the reset itself can't be undone.
+    /// Asks before resetting.
     let onReset: () -> Void
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         HStack(spacing: 0) {
@@ -71,7 +171,7 @@ struct MenuEditorView: View {
             Divider()
             Group {
                 if let index = model.selectedIndex {
-                    RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts)
+                    RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts, model: model)
                 } else {
                     ContentUnavailableView("No Rule Selected", systemImage: "filemenu.and.selection",
                                            description: Text("Rules choose which Finder Tools items show in Finder's menu, and for which files."))
@@ -82,9 +182,11 @@ struct MenuEditorView: View {
             MenuPreview(layout: model.layout, context: model.context)
                 .frame(width: 260)
         }
+        .onAppear { model.undoManager = undoManager }
+        .onChange(of: undoManager) { model.undoManager = undoManager }
         .toolbar {
             PaneTitle("Finder Menu")
-            ToolbarItemGroup {
+            ToolbarItemGroup(placement: .primaryAction) {
                 Button { model.addRule() } label: { Label("New Rule", systemImage: "plus") }
                     .labelStyle(.titleAndIcon)
                     .help("Add a rule")
@@ -151,6 +253,7 @@ struct MenuEditorView: View {
 private struct RuleEditor: View {
     @Binding var rule: MenuRule
     let scripts: [Script]
+    @Bindable var model: MenuEditorModel
 
     var body: some View {
         Form {
@@ -185,7 +288,7 @@ private struct RuleEditor: View {
                 }
                 Menu {
                     ForEach(ConditionField.allCases, id: \.self) { field in
-                        Button(field.rawValue) { rule.visibility.conditions.append(field.defaultCondition) }
+                        Button(field.rawValue) { model.addCondition(field) }
                     }
                 } label: {
                     Label("Add Condition", systemImage: "plus")
@@ -200,12 +303,12 @@ private struct RuleEditor: View {
                 }
             }
             Section {
-                ItemList(entries: $rule.entries, scripts: scripts)
+                ItemList(entries: $rule.entries, scripts: scripts, selection: $model.selectedItem, model: model)
             } header: {
                 HStack {
                     Text("Items")
                     Spacer()
-                    AddItemMenu(entries: $rule.entries, scripts: scripts)
+                    AddItemMenu(scripts: scripts, request: $model.request) { model.addItem($0) }
                 }
             }
         }
@@ -216,7 +319,7 @@ private struct RuleEditor: View {
 // MARK: Conditions
 
 /// What a condition tests, for the first pop-up in its sentence.
-private enum ConditionField: String, CaseIterable {
+enum ConditionField: String, CaseIterable {
     case fileExtension = "Extension"
     case fileType = "File type"
     case kind = "Kind"
@@ -351,8 +454,10 @@ private struct ConditionRow: View {
 
 /// Adds a command, app, script, submenu or separator to a list of items.
 private struct AddItemMenu: View {
-    @Binding var entries: [LayoutEntry]
     let scripts: [Script]
+    /// Set by the Rule menu to open the command picker, app chooser or submenu prompt.
+    @Binding var request: MenuEditorModel.Request?
+    let add: (LayoutItem) -> Void
     @State private var pickingCommand = false
     @State private var askingSubmenuTitle = false
     @State private var newSubmenuTitle = ""
@@ -364,25 +469,34 @@ private struct AddItemMenu: View {
             Menu("Script") {
                 if scripts.isEmpty { Text("No scripts in the Scripts folder") }
                 ForEach(scripts, id: \.url) { script in
-                    Button(script.title) { entries.append(LayoutEntry(.script(path: script.url.path(percentEncoded: false)))) }
+                    Button(script.title) { add(.script(path: script.url.path(percentEncoded: false))) }
                 }
             }
             Button("Submenu…") { askingSubmenuTitle = true }
-            Button("Separator") { entries.append(LayoutEntry(.separator)) }
+            Button("Separator") { add(.separator) }
         } label: {
             Label("Add", systemImage: "plus")
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
         .accessibilityIdentifier("add-item")
+        .onChange(of: request) {
+            switch request {
+            case .addCommand: pickingCommand = true
+            case .addApp: chooseApp()
+            case .addSubmenu: askingSubmenuTitle = true
+            case nil: return
+            }
+            request = nil
+        }
         .sheet(isPresented: $pickingCommand) {
-            CommandPicker { entries.append(LayoutEntry(.builtIn($0))) }
+            CommandPicker { add(.builtIn($0)) }
         }
         .alert("Submenu Title", isPresented: $askingSubmenuTitle) {
             TextField("Title", text: $newSubmenuTitle)
             Button("Add") {
                 let title = newSubmenuTitle.trimmingCharacters(in: .whitespaces)
-                if !title.isEmpty { entries.append(LayoutEntry(.submenu(title: title, items: []))) }
+                if !title.isEmpty { add(.submenu(title: title, items: [])) }
                 newSubmenuTitle = ""
             }
             Button("Cancel", role: .cancel) { newSubmenuTitle = "" }
@@ -396,7 +510,7 @@ private struct AddItemMenu: View {
         panel.prompt = "Add"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let name = FileManager.default.displayName(atPath: url.path(percentEncoded: false))
-        entries.append(LayoutEntry(.app(AppRef(name: (name as NSString).deletingPathExtension, path: url.path(percentEncoded: false)))))
+        add(.app(AppRef(name: (name as NSString).deletingPathExtension, path: url.path(percentEncoded: false))))
     }
 }
 
@@ -462,7 +576,12 @@ private struct CommandPicker: View {
 private struct ItemList: View {
     @Binding var entries: [LayoutEntry]
     let scripts: [Script]
+    /// The selected item; arrows move it, Delete removes it, and the Rule menu acts on it.
+    @Binding var selection: LayoutEntry.ID?
+    /// The editor model, for named undo; nil inside the submenu sheet.
+    let model: MenuEditorModel?
     @State private var editingSubmenu: LayoutEntry.ID?
+    @FocusState private var focused: LayoutEntry.ID?
 
     var body: some View {
         if entries.isEmpty {
@@ -470,19 +589,36 @@ private struct ItemList: View {
         }
         ForEach($entries) { $entry in
             ItemRow(entry: $entry,
+                    isSelected: selection == entry.id,
                     editSubmenu: { editingSubmenu = entry.id },
                     move: { move(entry.id, by: $0) },
-                    remove: { entries.removeAll { $0.id == entry.id } })
+                    toggleIcon: { toggleIcon(entry.id) },
+                    remove: { remove(entry.id) })
+                .focusable()
+                .focused($focused, equals: entry.id)
+                .onTapGesture { select(entry.id) }
+                .onMoveCommand { direction in
+                    guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+                    let next = direction == .up ? index - 1 : direction == .down ? index + 1 : index
+                    if entries.indices.contains(next) { select(entries[next].id) }
+                }
+                .onDeleteCommand { remove(entry.id) }
+                .onKeyPress(.return) {
+                    guard case .submenu = entry.item else { return .ignored }
+                    editingSubmenu = entry.id
+                    return .handled
+                }
                 .draggable(entry.id.uuidString)
                 .dropDestination(for: String.self) { ids, _ in
                     guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
                     return drop(id, onto: entry.id)
                 }
         }
+        .onChange(of: focused) { if let focused { selection = focused } }
         .sheet(item: Binding(get: { editingSubmenu.map(SubmenuID.init) }, set: { editingSubmenu = $0?.id })) { submenu in
             if let index = entries.firstIndex(where: { $0.id == submenu.id }), case let .submenu(title, items) = entries[index].item {
-                SubmenuEditor(title: title, items: items, scripts: scripts) { newTitle, newItems in
-                    entries[index].item = .submenu(title: newTitle, items: newItems)
+                SubmenuEditor(title: title, items: items, scripts: scripts, cancel: { editingSubmenu = nil }) { newTitle, newItems in
+                    change("Edit Submenu") { entries[index].item = .submenu(title: newTitle, items: newItems) }
                     editingSubmenu = nil
                 }
             }
@@ -491,27 +627,51 @@ private struct ItemList: View {
 
     private struct SubmenuID: Identifiable { let id: LayoutEntry.ID }
 
+    private func select(_ id: LayoutEntry.ID) {
+        selection = id
+        focused = id
+    }
+
+    /// Named for Edit ▸ Undo when this is the rule's own list.
+    private func change(_ name: String, _ body: () -> Void) {
+        if let model { model.perform(name, body) } else { body() }
+    }
+
     private func move(_ id: LayoutEntry.ID, by offset: Int) {
         guard let index = entries.firstIndex(where: { $0.id == id }), entries.indices.contains(index + offset) else { return }
-        entries.swapAt(index, index + offset)
+        change(offset < 0 ? "Move Item Up" : "Move Item Down") { entries.swapAt(index, index + offset) }
+    }
+
+    private func toggleIcon(_ id: LayoutEntry.ID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        change(entries[index].hideIcon ? "Show Icon" : "Hide Icon") { entries[index].hideIcon.toggle() }
+    }
+
+    private func remove(_ id: LayoutEntry.ID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        change("Remove \(title(of: entries[index].item))") { entries.remove(at: index) }
+        if selection == id { selection = entries.indices.contains(index) ? entries[index].id : entries.last?.id }
     }
 
     /// Moves the dragged item to where `target` is.
     private func drop(_ id: LayoutEntry.ID, onto target: LayoutEntry.ID) -> Bool {
         guard id != target, let from = entries.firstIndex(where: { $0.id == id }),
               let to = entries.firstIndex(where: { $0.id == target }) else { return false }
-        let entry = entries.remove(at: from)
-        entries.insert(entry, at: to)
+        change("Move Item") {
+            let entry = entries.remove(at: from)
+            entries.insert(entry, at: to)
+        }
         return true
     }
 }
 
 private struct ItemRow: View {
     @Binding var entry: LayoutEntry
+    let isSelected: Bool
     let editSubmenu: () -> Void
     let move: (Int) -> Void
+    let toggleIcon: () -> Void
     let remove: () -> Void
-    @State private var hovering = false
     @State private var explaining = false
 
     var body: some View {
@@ -525,6 +685,12 @@ private struct ItemRow: View {
                     .frame(width: 18)
                     .foregroundStyle(entry.hideIcon ? .tertiary : .secondary)
                 Text(title(of: entry.item))
+                if entry.hideIcon {
+                    Image(systemName: "eye.slash")
+                        .foregroundStyle(.secondary)
+                        .help("The icon is hidden in Finder's menu")
+                        .accessibilityLabel("Icon hidden")
+                }
                 if case .submenu = entry.item {
                     Button("Edit…", action: editSubmenu).buttonStyle(.borderless)
                 }
@@ -537,13 +703,6 @@ private struct ItemRow: View {
                         .accessibilityLabel("About \(command.plainTitle)")
                         .popover(isPresented: $explaining, arrowEdge: .trailing) { CommandInfoPopover(command: command) }
                 }
-                Button { entry.hideIcon.toggle() } label: {
-                    Image(systemName: entry.hideIcon ? "eye.slash" : "eye")
-                }
-                .buttonStyle(.borderless)
-                .opacity(hovering || entry.hideIcon ? 1 : 0)
-                .help(entry.hideIcon ? "Show the icon in Finder's menu" : "Hide the icon in Finder's menu")
-                .accessibilityLabel(entry.hideIcon ? "Show icon" : "Hide icon")
             }
             Button(action: remove) { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless)
@@ -551,11 +710,18 @@ private struct ItemRow: View {
                 .help("Remove from the menu")
                 .accessibilityLabel("Remove \(title(of: entry.item))")
         }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(isSelected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button("Move Up") { move(-1) }
             Button("Move Down") { move(1) }
+            if entry.item != .separator {
+                Button(entry.hideIcon ? "Show Icon in Finder's Menu" : "Hide Icon in Finder's Menu", action: toggleIcon)
+            }
             Divider()
             Button("Remove", action: remove)
         }
@@ -603,13 +769,17 @@ struct CommandInfoPopover: View {
 private struct SubmenuEditor: View {
     @State var title: String
     @State var entries: [LayoutEntry]
+    @State private var selectedItem: LayoutEntry.ID?
     let scripts: [Script]
+    let cancel: () -> Void
     let done: (String, [LayoutItem]) -> Void
 
-    init(title: String, items: [LayoutItem], scripts: [Script], done: @escaping (String, [LayoutItem]) -> Void) {
+    init(title: String, items: [LayoutItem], scripts: [Script], cancel: @escaping () -> Void,
+         done: @escaping (String, [LayoutItem]) -> Void) {
         _title = State(initialValue: title)
         _entries = State(initialValue: items.map { LayoutEntry($0) })
         self.scripts = scripts
+        self.cancel = cancel
         self.done = done
     }
 
@@ -617,15 +787,15 @@ private struct SubmenuEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section {
-                    TextField("Submenu title", text: $title).font(.headline)
+                    TextField("Title", text: $title)
                 }
                 Section {
-                    ItemList(entries: $entries, scripts: scripts)
+                    ItemList(entries: $entries, scripts: scripts, selection: $selectedItem, model: nil)
                 } header: {
                     HStack {
                         Text("Items")
                         Spacer()
-                        AddItemMenu(entries: $entries, scripts: scripts)
+                        AddItemMenu(scripts: scripts, request: .constant(nil)) { entries.append(LayoutEntry($0)) }
                     }
                 }
             }
@@ -633,6 +803,7 @@ private struct SubmenuEditor: View {
             Divider()
             HStack {
                 Spacer()
+                Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
                 Button("Done") { done(title, entries.map(\.item)) }.keyboardShortcut(.defaultAction)
             }
             .padding(14)

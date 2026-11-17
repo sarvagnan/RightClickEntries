@@ -11,14 +11,21 @@ import UniformTypeIdentifiers
 struct TemplatesPane: View {
     let app: AppModel
     @State private var names: [String] = []
-    @State private var selection: String?
     @State private var renaming: String?
+    @State private var columns = 1
+    @FocusState private var gridFocused: Bool
     @State private var newName = ""
     @State private var importing = false
     @State private var dropTargeted = false
     @State private var error: String?
 
     private var folder: URL { MenuConfigStore.templatesURL }
+
+    /// Kept in the app model so the File menu can act on it.
+    private var selection: String? {
+        get { app.templateSelection }
+        nonmutating set { app.templateSelection = newValue }
+    }
 
     var body: some View {
         ScrollView {
@@ -29,6 +36,9 @@ struct TemplatesPane: View {
                 addTile
             }
             .padding(20)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                columns = max(1, Int((width - 40 + 14) / (116 + 14)))
+            }
             Text(error ?? "Choosing a template under New File in Finder puts a copy of it in that folder. The file's name is the menu title.")
                 .font(.callout)
                 .foregroundStyle(error == nil ? Color.secondary : .red)
@@ -37,6 +47,17 @@ struct TemplatesPane: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { selection = nil; commitRename() }
+        // Keyboard: arrows move the selection, Return renames, Delete moves to the Trash, and
+        // File ▸ Open in <editor> (⌘O) edits.
+        .focusable()
+        .focused($gridFocused)
+        .onMoveCommand { moveSelection($0) }
+        .onKeyPress(.return) {
+            guard renaming == nil, let selection else { return .ignored }
+            startRename(selection)
+            return .handled
+        }
+        .onDeleteCommand { if renaming == nil, let selection { trash(selection) } }
         .dropDestination(for: URL.self) { urls, _ in
             add(urls)
             return true
@@ -48,7 +69,7 @@ struct TemplatesPane: View {
         }
         .toolbar {
             PaneTitle("Templates")
-            ToolbarItemGroup {
+            ToolbarItemGroup(placement: .primaryAction) {
                 Button { importing = true } label: { Label("Add Files…", systemImage: "plus") }
                     .help("Add files as templates")
                 Button { app.openTemplatesFolder() } label: { Label("Open Templates Folder", systemImage: "folder") }
@@ -59,11 +80,35 @@ struct TemplatesPane: View {
         .onChange(of: app.publisher.revision) { reload() }
     }
 
-    /// File ▸ Add Template Files…, from the menu bar.
+    /// File-menu commands, from the menu bar.
     private func handle(_ request: AppModel.PaneRequest?) {
-        guard request == .addTemplates else { return }
+        switch request {
+        case .addTemplates: importing = true
+        case .editSelected: if let selection { Editing.open(folder.appending(path: selection)) }
+        case .revealSelected: if let selection { NSWorkspace.shared.activateFileViewerSelecting([folder.appending(path: selection)]) }
+        case .renameSelected: if let selection { startRename(selection) }
+        case .duplicateSelected: if let selection { duplicate(selection) }
+        case .trashSelected: if let selection { trash(selection) }
+        default: return
+        }
         app.paneRequest = nil
-        importing = true
+    }
+
+    private func moveSelection(_ direction: MoveCommandDirection) {
+        guard !names.isEmpty, renaming == nil else { return }
+        guard let current = selection.flatMap(names.firstIndex(of:)) else {
+            selection = names.first
+            return
+        }
+        let step = switch direction {
+        case .left: -1
+        case .right: 1
+        case .up: -columns
+        case .down: columns
+        @unknown default: 0
+        }
+        let next = current + step
+        if names.indices.contains(next) { selection = names[next] }
     }
 
     private func tile(_ name: String) -> some View {
@@ -95,7 +140,10 @@ struct TemplatesPane: View {
         .onTapGesture {
             commitRename()
             selection = name
+            gridFocused = true
         }
+        // Drag a template out to put a copy of it in Finder or another app.
+        .draggable(url)
         .contextMenu {
             Button("Edit") { Editing.open(url) }
             Button("Rename") { startRename(name) }
@@ -128,7 +176,7 @@ struct TemplatesPane: View {
 
     private func add(_ urls: [URL]) {
         do {
-            for source in urls {
+            for source in urls where source.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
                 let name = UniqueName.make(source.lastPathComponent, in: folder)
                 try FileManager.default.copyItem(at: source, to: folder.appending(path: name))
                 selection = name
@@ -170,7 +218,15 @@ struct TemplatesPane: View {
     }
 
     private func duplicate(_ name: String) {
-        add([folder.appending(path: name)])
+        do {
+            let copy = UniqueName.make(name, in: folder)
+            try FileManager.default.copyItem(at: folder.appending(path: name), to: folder.appending(path: copy))
+            selection = copy
+            error = nil
+            reload()
+        } catch {
+            self.error = "Couldn't duplicate \(name): \(error.localizedDescription)"
+        }
     }
 
     private func trash(_ name: String) {

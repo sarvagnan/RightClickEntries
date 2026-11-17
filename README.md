@@ -45,11 +45,14 @@ Open Finder Tools from /Applications or Spotlight, or choose **Open Finder Tools
 - **Command Guide:** what each command does, how it does it, whether it can be undone and when it asks for an administrator. The ⓘ next to items in Finder Menu, the descriptions in its Add Command picker and the **?** button in every command window open it.
 - **General:** open at login, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
 
-While the window is open, the app's menu bar has its commands:
-- **File:** New Rule ⌘N, New Script, Add Template Files…, and the Scripts and Templates folders.
-- **Edit:** Duplicate Rule ⌘D, Delete Rule, and Reset Finder Menu to Standard…, which asks first because it can't be undone.
-- **View:** Show/Hide Sidebar ⌃⌘S, and each section on ⌘1–⌘8.
-- **Help:** Finder Tools Help ⌘? opens the Command Guide.
+While a Finder Tools window is open, the app's menu bar has every command the windows have:
+- **File:** New Rule ⌘N, New Script, Add Template Files… ⌥⌘N; for the selected script or template, Open in <editor> ⌘O, Show in Finder ⇧⌘R, Rename, Duplicate and Move to Trash; and the Scripts and Templates folders.
+- **Edit:** Undo and Redo for text and for changes in Finder Menu; Undo <operation> in Finder ⌥⌘Z for the latest file operation, Undo History… and Clear Undo History; Find Command… ⌘F (the Command Guide's search); Spelling and Grammar, Substitutions, Transformations and Speech for text fields.
+- **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘8, and Check Setup Again ⌘R.
+- **Rule** (the Finder Menu editor): Add Command… ⇧⌘K, Add App…, Add Script, Add Submenu…, Add Separator, Add Condition; Move Item Up/Down ⌥⌘↑/↓, Hide Item's Icon, Remove Item; Turn Rule On/Off, Duplicate Rule ⌘D, Delete Rule; Reset Finder Menu to Standard…, which asks first.
+- **Help:** Finder Tools Help opens the Command Guide.
+
+In lists and grids, arrows move the selection, Return renames a template or opens a folder in Show Sizes, and Delete removes the selected item. Templates and files in Show Sizes can be dragged out to Finder.
 
 Every window reopens at the size and place you last left it.
 

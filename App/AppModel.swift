@@ -54,7 +54,15 @@ final class AppModel {
     enum PaneRequest: Equatable {
         case newScript(String)
         case addTemplates
+        /// File-menu commands for the script or template selected in its section.
+        case editSelected, revealSelected, renameSelected, duplicateSelected, trashSelected
+        /// Edit ▸ Find in the Command Guide.
+        case focusSearch
     }
+
+    /// The script selected in Scripts and the template selected in Templates, for the File menu.
+    var scriptSelection: URL?
+    var templateSelection: String?
 
     var paneRequest: PaneRequest?
 

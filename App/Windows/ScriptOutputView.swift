@@ -27,6 +27,7 @@ final class ScriptOutputModel {
 
 struct ScriptOutputView: View {
     let model: ScriptOutputModel
+    @FocusState private var outputFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,6 +41,10 @@ struct ScriptOutputView: View {
                         .id("end")
                 }
                 .onChange(of: model.text) { proxy.scrollTo("end", anchor: .bottom) }
+                // The output takes focus, so arrows and Page Up/Down scroll it straight away.
+                .focusable()
+                .focused($outputFocused)
+                .onAppear { DispatchQueue.main.async { outputFocused = true } }
             }
             .background(Color(nsColor: .textBackgroundColor))
             .accessibilityIdentifier("script-output")

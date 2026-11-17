@@ -36,7 +36,7 @@ struct SetupView: View {
         .overlay { if app.health.checks.isEmpty { ProgressView("Checking…") } }
         .toolbar {
             PaneTitle("Setup")
-            ToolbarItem {
+            ToolbarItem(placement: .primaryAction) {
                 Button { Task { await app.health.refresh() } } label: {
                     Label("Check Again", systemImage: "arrow.clockwise")
                 }

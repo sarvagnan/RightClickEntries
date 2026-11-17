@@ -38,12 +38,17 @@ enum Editing {
 struct ScriptsPane: View {
     let app: AppModel
     @State private var scripts: [Script] = []
-    @State private var selection: URL?
     @State private var error: String?
+
+    /// Kept in the app model so the File menu can act on it.
+    private var selection: URL? {
+        get { app.scriptSelection }
+        nonmutating set { app.scriptSelection = newValue }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            List(selection: $selection) {
+            List(selection: Binding(get: { app.scriptSelection }, set: { app.scriptSelection = $0 })) {
                 ForEach(scripts, id: \.url) { script in
                     HStack(spacing: 9) {
                         SymbolTile(symbol: script.manifest.symbol ?? ScriptEditor.defaultSymbol, color: script.kind.tint, size: 24)
@@ -54,8 +59,18 @@ struct ScriptsPane: View {
                     }
                     .padding(.vertical, 2)
                     .tag(script.url)
+                    .contextMenu {
+                        Button("Edit in \(Editing.editorName)") { Editing.open(script.url) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
+                        Divider()
+                        Button("Move to Trash") {
+                            selection = script.url
+                            trashSelected()
+                        }
+                    }
                 }
             }
+            .onDeleteCommand(perform: trashSelected)
             .overlay {
                 if scripts.isEmpty {
                     ContentUnavailableView("No Scripts", systemImage: "chevron.left.forwardslash.chevron.right",
@@ -82,7 +97,7 @@ struct ScriptsPane: View {
         }
         .toolbar {
             PaneTitle("Scripts")
-            ToolbarItemGroup {
+            ToolbarItemGroup(placement: .primaryAction) {
                 Menu {
                     Button("Shell Script") { create("sh") }
                     Button("Python Script") { create("py") }
@@ -120,11 +135,16 @@ struct ScriptsPane: View {
 
     private var selected: Script? { scripts.first { $0.url == selection } }
 
-    /// File ▸ New Script, from the menu bar.
+    /// File-menu commands, from the menu bar.
     private func handle(_ request: AppModel.PaneRequest?) {
-        guard case let .newScript(ext) = request else { return }
+        switch request {
+        case let .newScript(ext): create(ext)
+        case .editSelected: if let selected { Editing.open(selected.url) }
+        case .revealSelected: if let selected { NSWorkspace.shared.activateFileViewerSelecting([selected.url]) }
+        case .trashSelected: trashSelected()
+        default: return
+        }
         app.paneRequest = nil
-        create(ext)
     }
 
     private func reload() {
