@@ -155,6 +155,8 @@ struct PermissionsView: View {
     private var currentGroup: String { Set(infos.map(\.group)).count == 1 ? infos[0].group : "Mixed" }
     private var hasFolders: Bool { infos.contains(where: \.isDirectory) }
     private var isMixed: Bool { Set(infos.map(\.permissions)).count > 1 }
+    /// The octal field holds something that isn't a mode; Apply waits until it's fixed.
+    private var octalInvalid: Bool { FileAttributes.parseOctal(octal) == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -201,6 +203,11 @@ struct PermissionsView: View {
                             .accessibilityLabel("Octal mode")
                             .accessibilityIdentifier("octal")
                     }
+                    if octalInvalid {
+                        Label("Use three or four digits from 0 to 7, such as 644 or 0755.", systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                            .font(.callout)
+                    }
                     if hasFolders {
                         Toggle(isOn: $recursive) {
                             Text("Also change items inside")
@@ -234,6 +241,7 @@ struct PermissionsView: View {
                     .keyboardShortcut(.cancelAction)
                 Button(needsAdmin ? "Apply as Administrator…" : "Apply") { onApply(.init(mode: mode, recursive: recursive), owner, group) }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(octalInvalid)
                     .accessibilityIdentifier("permissions-apply")
             }
         }

@@ -5,9 +5,12 @@ import SwiftUI
 @main
 struct FinderToolsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    /// General ▸ Show in menu bar. When it's off, the app opens from Applications, Spotlight or
+    /// its Open Finder Tools shortcut, and long jobs still show the progress window.
+    @AppStorage("showsMenuBarItem") private var showsMenuBarItem = true
 
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra(isInserted: $showsMenuBarItem) {
             StatusMenu(app: appDelegate.app)
         } label: {
             Image(systemName: appDelegate.app.needsAttention ? "exclamationmark.triangle"
@@ -106,11 +109,17 @@ struct StatusMenu: View {
             Button("Undo \(last.title)") { Task { await app.jobs.undoLast() } }
                 .keyboardShortcut("z")
         }
+        if let redo = app.jobs.redoable {
+            Button("Redo \(redo.title)") { Task { await app.jobs.redoLast() } }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
         Button("Undo History…") { app.showMain(.undo) }
         Divider()
         Button("Open Finder Tools…") { app.showMain() }
-            .keyboardShortcut(",")
+            .keyboardShortcut("o")
         Button("Command Guide") { app.showGuide() }
+        Button("Settings…") { app.showSettings() }
+            .keyboardShortcut(",")
         Divider()
         Button("Quit Finder Tools") { NSApp.terminate(nil) }
             .keyboardShortcut("q")

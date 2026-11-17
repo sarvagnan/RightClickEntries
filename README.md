@@ -34,27 +34,31 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 
 ## The Finder Tools window
 
-Open Finder Tools from /Applications or Spotlight, or choose **Open Finder Tools…** (⌘,) from its menu bar item. While the window is open the app has a Dock icon; closing it leaves just the menu bar item. The sidebar has:
+Open Finder Tools from /Applications or Spotlight, with its own global shortcut, or with **Open Finder Tools…** in its menu bar item. While the window is open the app has a Dock icon; closing it leaves just the menu bar item. The sidebar has:
 
 - **Finder Menu:** the rules editor described below.
 - **Scripts:** the scripts in the Scripts folder. Create one (shell, Python or AppleScript), then set its menu title, its icon (picked from a grid), which selections, file types and menus it shows for, and whether its output window opens always or only when it fails. These options are saved in the script's `.json` file.
 - **Templates:** the files listed under New File, as a grid of icons. Drop files in to add them; right-click to edit, rename, duplicate or remove one.
-- **Shortcuts:** global keyboard shortcuts for Finder Tools commands.
 - **Undo:** the operations you can still undo (see Undo below).
 - **Setup:** the health checks below, with a summary at the top.
 - **Command Guide:** what each command does, how it does it, whether it can be undone and when it asks for an administrator. The ⓘ next to items in Finder Menu, the descriptions in its Add Command picker and the **?** button in every command window open it.
-- **General:** open at login, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
 
 While a Finder Tools window is open, the app's menu bar has every command the windows have:
 - **File:** New Rule ⌘N, New Script, Add Template Files… ⌥⌘N; for the selected script or template, Open in <editor> ⌘O, Show in Finder ⇧⌘R, Rename, Duplicate and Move to Trash; and the Scripts and Templates folders.
-- **Edit:** Undo and Redo for text and for changes in Finder Menu; Undo <operation> in Finder ⌥⌘Z for the latest file operation, Undo History… and Clear Undo History; Find Command… ⌘F (the Command Guide's search); Spelling and Grammar, Substitutions, Transformations and Speech for text fields.
-- **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘8, and Check Setup Again ⌘R.
+- **Edit:** Undo and Redo for text and for changes in Finder Menu; Undo <operation> in Finder ⌥⌘Z and Redo ⇧⌥⌘Z for file operations, Undo History… and Clear Undo History; Find Command… ⌘F (the Command Guide's search); Spelling and Grammar, Substitutions, Transformations and Speech for text fields.
+- **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘6, and Check Setup Again ⌘R.
 - **Rule** (the Finder Menu editor): Add Command… ⇧⌘K, Add App…, Add Script, Add Submenu…, Add Separator, Add Condition; Move Item Up/Down ⌥⌘↑/↓, Hide Item's Icon, Remove Item; Turn Rule On/Off, Duplicate Rule ⌘D, Delete Rule; Reset Finder Menu to Standard…, which asks first.
 - **Help:** Finder Tools Help opens the Command Guide.
 
 In lists and grids, arrows move the selection, Return renames a template or opens a folder in Show Sizes, and Delete removes the selected item. Templates and files in Show Sizes can be dragged out to Finder.
 
 Every window reopens at the size and place you last left it.
+
+**Settings…** (⌘,) opens a separate Settings window with two tabs:
+- **General:** open at login, whether the menu bar item shows, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
+- **Shortcuts:** global keyboard shortcuts for Finder Tools commands, and one that opens Finder Tools.
+
+The app remembers its section, sidebar, selected rule, Guide page and selections between launches.
 
 Launching it again while it's running, from Finder, Spotlight or the Dock, brings the window back. When a Finder command starts the app, or it opens at login, no window appears.
 
@@ -101,7 +105,7 @@ Renames, date and permission changes, archives, copies and moves can be undone u
 - created items go to the Trash rather than being deleted;
 - items a copy or move replaced come back out of the Trash.
 
-Long jobs show progress in the menu bar, with Cancel. If a job is cancelled or fails partway, Undo reverses whatever it had already done.
+Long jobs show progress in the menu bar and, after a second, in a small progress window, each with Cancel. Undone operations can be redone (Edit ▸ Redo <operation> in Finder, or the menu bar item) until something new is done. If a job is cancelled or fails partway, Undo reverses whatever it had already done.
 
 7z support uses `7zz` from Homebrew (`brew install sevenzip`), or a copy bundled in the app's Resources.
 

@@ -64,6 +64,60 @@ struct JournalTests {
         #expect(f.exists("Gone"))
     }
 
+    @Test func redoReappliesEveryKindOfStep() throws {
+        let f = try Fixture()
+        let created = try f.file("created.txt", "made")
+        let moved = try f.file("Dest/moved.txt", "moved")
+        let original = try f.file("replaced.txt", "old")
+        var trashedAt: NSURL?
+        try f.fm.trashItem(at: original, resultingItemURL: &trashedAt)
+        try f.file("replaced.txt", "new")
+        let dated = try f.file("dated.txt")
+        let newDate = Date(timeIntervalSince1970: 1_500_000_000)
+        try FileAttributes.restore(SavedAttributes(modified: newDate, permissions: 0o640), on: dated)
+        let oldDate = Date(timeIntervalSince1970: 1_000_000_000)
+        let entry = JournalEntry(title: "test", steps: [
+            .created(path: created.path(percentEncoded: false)),
+            .moved(from: f.root.appending(path: "moved.txt").path(percentEncoded: false), to: moved.path(percentEncoded: false)),
+            .trashed(original: original.path(percentEncoded: false), trashedAt: (trashedAt! as URL).path(percentEncoded: false)),
+            .attributes(path: dated.path(percentEncoded: false), saved: SavedAttributes(modified: oldDate, permissions: 0o600)),
+        ])
+        let (redo, failures) = Undo.reverse(entry)
+        #expect(failures.isEmpty)
+        #expect(!f.exists("created.txt") && f.exists("moved.txt") && f.read("replaced.txt") == "old")
+        let redone = try #require(redo)
+        #expect(redone.title == "test")
+
+        // Redo: the reversal of the reversal puts everything back as the operation left it.
+        let (again, redoFailures) = Undo.reverse(redone)
+        #expect(redoFailures.isEmpty)
+        #expect(f.read("created.txt") == "made")
+        #expect(f.read("Dest/moved.txt") == "moved" && !f.exists("moved.txt"))
+        #expect(f.read("replaced.txt") == "new")
+        let info = try FileAttributes.read(dated)
+        #expect(info.modified == newDate && info.permissions == 0o640)
+        // And it can be undone once more.
+        #expect(Undo.reverse(try #require(again)).failures.isEmpty)
+        #expect(!f.exists("created.txt") && f.read("replaced.txt") == "old")
+    }
+
+    @Test func redoOfABatchRenameSwapsBack() throws {
+        let f = try Fixture()
+        let a = try f.file("a.txt", "A")
+        let b = try f.file("b.txt", "B")
+        let rules: [RenameRule] = [
+            .regex(pattern: "^a$", template: "TMP", caseSensitive: true, target: .name),
+            .regex(pattern: "^b$", template: "a", caseSensitive: true, target: .name),
+            .regex(pattern: "^TMP$", template: "b", caseSensitive: true, target: .name),
+        ]
+        let plan = Renamer.plan([a, b].map { RenameInput.read($0) }, rules: rules) { f.fm.fileExists(atPath: $0.path) }
+        let entry = try Renamer.apply(plan)
+        let redo = try #require(Undo.reverse(entry).redo)
+        #expect(f.read("a.txt") == "A" && f.read("b.txt") == "B")
+        #expect(Undo.reverse(redo).failures.isEmpty)
+        #expect(f.read("a.txt") == "B" && f.read("b.txt") == "A")
+    }
+
     @Test func undoReportsWhatItCouldNotReverse() throws {
         let f = try Fixture()
         try f.file("back.txt")  // occupies the place the move would return to

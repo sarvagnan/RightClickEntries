@@ -120,3 +120,108 @@ extension BuiltIn {
         }
     }
 }
+
+// MARK: Problems
+
+/// An error said plainly, with what to do about it. Used where a window can't show its result.
+struct Problem: Equatable {
+    enum Recovery: Equatable {
+        /// Something transient: trying again may work.
+        case retry
+        /// macOS kept Finder Tools out: Full Disk Access fixes it.
+        case permission
+        /// The item isn't where it was.
+        case missing
+        /// The person stopped it.
+        case stopped
+    }
+
+    var message: String
+    var recovery: Recovery
+
+    init(_ error: Error) {
+        let ns = error as NSError
+        let posix = (ns.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap { $0.domain == NSPOSIXErrorDomain ? $0.code : nil }
+            ?? (ns.domain == NSPOSIXErrorDomain ? ns.code : nil)
+        if error is CancellationError {
+            recovery = .stopped
+        } else if [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(ns.code) || [Int(EACCES), Int(EPERM)].contains(posix) {
+            recovery = .permission
+        } else if [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(ns.code) || posix == Int(ENOENT) {
+            recovery = .missing
+        } else {
+            recovery = .retry
+        }
+        message = ns.localizedDescription
+    }
+
+    /// The next step, in a sentence.
+    var advice: String {
+        switch recovery {
+        case .retry: "Try again. If it keeps happening, check that the disk is still connected."
+        case .permission: "macOS didn't let Finder Tools read it. Turn on Full Disk Access for Finder Tools in System Settings ▸ Privacy & Security, then try again."
+        case .missing: "It may have been moved, renamed or deleted. Choose it again in Finder."
+        case .stopped: "Nothing was changed."
+        }
+    }
+}
+
+/// A problem in place of a window's result, with buttons for the next step.
+struct ProblemView: View {
+    let title: String
+    let problem: Problem
+    let retryTitle: String
+    let retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: problem.recovery == .stopped ? "stop.circle" : "exclamationmark.triangle")
+        } description: {
+            Text(problem.recovery == .stopped ? problem.advice : "\(problem.message) \(problem.advice)")
+        } actions: {
+            if problem.recovery == .permission {
+                Button("Open Privacy Settings") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                }
+            }
+            if problem.recovery != .missing {
+                Button(retryTitle, action: retry)
+            }
+        }
+    }
+}
+
+// MARK: Progress
+
+/// Every operation still running, with its progress and a Cancel button. Closes itself when
+/// the last one finishes.
+struct ProgressWindow: View {
+    let jobs: JobCenter
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(jobs.jobs) { job in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(job.title).lineLimit(1).truncationMode(.middle)
+                        if let fraction = job.fraction {
+                            ProgressView(value: fraction)
+                            Text("\(Int(fraction * 100))% done").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ProgressView().progressViewStyle(.linear)
+                        }
+                    }
+                    Button { job.cancel.cancel() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Stop \(job.title)")
+                        .accessibilityLabel("Stop \(job.title)")
+                }
+            }
+        }
+        .padding(18)
+        .frame(minWidth: 400, alignment: .topLeading)
+        .onChange(of: jobs.jobs.isEmpty) { if jobs.jobs.isEmpty { close() } }
+    }
+}

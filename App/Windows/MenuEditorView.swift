@@ -12,8 +12,12 @@ final class MenuEditorModel {
             registerUndo(of: oldValue)
         }
     }
+    /// The selected rule, restored at the next launch.
     var selection: MenuRule.ID? {
-        didSet { if selection != oldValue { selectedItem = nil } }
+        didSet {
+            if selection != oldValue { selectedItem = nil }
+            UserDefaults.standard.set(selection?.uuidString, forKey: "selectedRule")
+        }
     }
     /// The item selected in the rule's item list, for the Rule menu's item commands.
     var selectedItem: LayoutEntry.ID?
@@ -34,7 +38,8 @@ final class MenuEditorModel {
     init(publisher: ConfigPublisher) {
         self.publisher = publisher
         layout = MenuLayout.load()
-        selection = layout.rules.first?.id
+        let saved = UserDefaults.standard.string(forKey: "selectedRule").flatMap(UUID.init(uuidString:))
+        selection = layout.rules.contains { $0.id == saved } ? saved : layout.rules.first?.id
     }
 
     var selectedIndex: Int? { layout.rules.firstIndex { $0.id == selection } }
@@ -117,6 +122,8 @@ final class MenuEditorModel {
         let on = layout.rules[rule].enabled
         perform(on ? "Turn Rule Off" : "Turn Rule On") { layout.rules[rule].enabled.toggle() }
     }
+
+    func saveAgain() { save() }
 
     private func save() {
         do {
@@ -231,7 +238,10 @@ struct MenuEditorView: View {
         .onDeleteCommand { model.selection.map(model.remove) }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
-                if let error = model.error { Text(error).foregroundStyle(.red) }
+                if let error = model.error {
+                    Text("Couldn't save the menu: \(error) Your changes are still here.").foregroundStyle(.red)
+                    Button("Try Saving Again") { model.saveAgain() }
+                }
                 Text("Drag rules to change their order in Finder's menu.").foregroundStyle(.secondary)
             }
             .font(.caption)

@@ -23,6 +23,9 @@ final class ChecksumModel {
     }
 
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The hashing of the current file, which runs detached and is cancelled with the window.
+    @ObservationIgnored private var hashing: Task<Result<[ChecksumAlgorithm: String], any Error>, Never>?
+    private(set) var stopped = false
 
     init(files: [URL]) {
         rows = files.map { Row(url: $0) }
@@ -44,25 +47,46 @@ final class ChecksumModel {
                         try? await Task.sleep(for: .milliseconds(100))
                     }
                 }
-                let result = await Task.detached(priority: .userInitiated) {
+                let hashing = Task.detached(priority: .userInitiated) {
                     Result { try Checksum.compute(url, algorithms: ChecksumAlgorithm.allCases,
                                                   progress: { progress.value = $0 },
                                                   isCancelled: { Task.isCancelled }) }
-                }.value
+                }
+                self.hashing = hashing
+                let result = await withTaskCancellationHandler {
+                    await hashing.value
+                } onCancel: {
+                    hashing.cancel()
+                }
+                self.hashing = nil
                 poll.cancel()
                 switch result {
                 case let .success(digests):
                     rows[index].digests = digests
                     rows[index].bytesRead = rows[index].size
                 case let .failure(error):
-                    rows[index].error = error is Checksum.Cancelled ? "Cancelled" : error.localizedDescription
+                    if error is Checksum.Cancelled {
+                        rows[index].error = "Stopped before it finished."
+                    } else {
+                        let problem = Problem(error)
+                        rows[index].error = "\(problem.message) \(problem.advice)"
+                    }
                 }
                 if Task.isCancelled { break }
             }
         }
     }
 
-    func cancel() { task?.cancel() }
+    /// Stops hashing, including the file in progress (closing the window does this too).
+    func cancel() {
+        task?.cancel()
+        hashing?.cancel()
+        if isHashing { stopped = true }
+    }
+
+    var isHashing: Bool {
+        !stopped && rows.contains { $0.digests.isEmpty && $0.error == nil }
+    }
 
     /// Which file and algorithm the pasted value matches, if any.
     var matchDescription: (matched: Bool, text: String)? {
@@ -135,7 +159,10 @@ struct ChecksumView: View {
             WindowFooter(command: .checksums) {
                 Text("MD5 and SHA-1 catch corruption; use SHA-256 to check a file hasn't been tampered with.")
             } buttons: {
-                EmptyView()
+                if model.isHashing {
+                    Button("Stop") { model.cancel() }
+                        .keyboardShortcut(.cancelAction)
+                }
             }
         }
         .frame(minWidth: 600, minHeight: 320)

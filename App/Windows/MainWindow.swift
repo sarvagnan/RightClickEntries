@@ -6,6 +6,10 @@ import SwiftUI
 enum MainSection: String, CaseIterable, Identifiable {
     case menu, scripts, templates, shortcuts, undo, setup, guide, general
 
+    /// The sections in the main window's sidebar, in order. General and Shortcuts are tabs of
+    /// the Settings window.
+    static let sidebar: [MainSection] = [.menu, .scripts, .templates, .undo, .setup, .guide]
+
     var id: String { rawValue }
 
     var title: String {
@@ -59,7 +63,6 @@ struct MainWindowView: View {
                     row(.menu)
                     row(.scripts)
                     row(.templates)
-                    row(.shortcuts)
                 }
                 Section("Status") {
                     row(.undo)
@@ -67,9 +70,6 @@ struct MainWindowView: View {
                 }
                 Section("Help") {
                     row(.guide)
-                }
-                Section {
-                    row(.general)
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
@@ -108,11 +108,10 @@ struct MainWindowView: View {
         case .menu: MenuEditorView(model: app.menuEditor, onReset: app.confirmResetMenu)
         case .scripts: ScriptsPane(app: app)
         case .templates: TemplatesPane(app: app)
-        case .shortcuts: ShortcutsPane(app: app)
+        case .shortcuts, .general: MenuEditorView(model: app.menuEditor, onReset: app.confirmResetMenu)
         case .undo: UndoPane(jobs: app.jobs)
         case .setup: SetupView(app: app)
         case .guide: CommandGuideView(app: app)
-        case .general: GeneralSettings(app: app)
         }
     }
 }

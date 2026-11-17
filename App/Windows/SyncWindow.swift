@@ -12,7 +12,7 @@ final class SyncModel {
     private(set) var diff: [DiffItem] = []
     var actions: [SyncAction] = []
     private(set) var scanning = false
-    private(set) var error: String?
+    private(set) var problem: Problem?
 
     init(left: URL, right: URL) {
         self.left = left
@@ -27,16 +27,22 @@ final class SyncModel {
     var sameCount: Int { diff.filter { $0.kind == .same }.count }
     var undecided: [DiffItem] { direction == .twoWay ? diff.filter { $0.kind == .different } : [] }
 
+    /// The item at `path` on whichever side has it, left first.
+    func existingURL(_ path: String) -> URL {
+        let onLeft = left.appending(path: path)
+        return FileManager.default.fileExists(atPath: onLeft.path(percentEncoded: false)) ? onLeft : right.appending(path: path)
+    }
+
     func scan() async {
         scanning = true
-        error = nil
+        problem = nil
         defer { scanning = false }
         let (left, right, options) = (left, right, options)
         do {
             diff = try await Task.detached { try FolderCompare.diff(left: left, right: right, options: options) }.value
             replan()
         } catch {
-            self.error = error.localizedDescription
+            problem = Problem(error)
         }
     }
 
@@ -81,19 +87,25 @@ struct SyncView: View {
 
             if model.scanning {
                 ProgressView("Comparing…").frame(maxHeight: .infinity)
-            } else if let error = model.error {
-                ContentUnavailableView(error, systemImage: "exclamationmark.triangle")
+            } else if let problem = model.problem {
+                ProblemView(title: "Couldn't Compare the Folders", problem: problem, retryTitle: "Compare Again") {
+                    Task { await model.scan() }
+                }
             } else {
                 Table(shown) {
                     TableColumn("") { action in
                         Toggle("Include \(action.path)", isOn: enabled(action)).labelsHidden().toggleStyle(.checkbox)
                     }
                     .width(24)
-                    TableColumn("Item") { action in Text(action.path).lineLimit(1).truncationMode(.middle) }
+                    TableColumn("Item") { action in
+                        Text(action.path).lineLimit(1).truncationMode(.middle)
+                            // Drag the item out to Finder or another app (the copy that exists).
+                            .draggable(model.existingURL(action.path))
+                    }
                     TableColumn("Difference") { action in
                         Text(model.kind(of: action.path)?.title ?? "").foregroundStyle(.secondary)
                     }
-                    TableColumn("Will") { action in
+                    TableColumn("Action") { action in
                         Text(action.operation.title)
                             .foregroundStyle(action.operation == .removeFromLeft || action.operation == .removeFromRight ? .red : .primary)
                     }

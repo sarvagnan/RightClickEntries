@@ -40,12 +40,13 @@ final class WindowManager: NSObject, NSWindowDelegate {
     /// for this command); otherwise the window still comes to the front, unfocused.
     /// `hidesTitle` hides the title in the title bar (the main window names its pane in the
     /// toolbar instead); the title still names the window in the Window menu.
-    func show<Content: View>(id: String, title: String, size: CGSize, hidesTitle: Bool = false,
+    /// `takesFocus` false shows the window without bringing the app forward (progress).
+    func show<Content: View>(id: String, title: String, size: CGSize, hidesTitle: Bool = false, takesFocus: Bool = true,
                              @ViewBuilder content: () -> Content) {
         defer { updateActivationPolicy() }
-        NSApp.activate()
+        if takesFocus { NSApp.activate() }
         if let window = windows[id] {
-            window.makeKeyAndOrderFront(nil)
+            if takesFocus { window.makeKeyAndOrderFront(nil) }
             window.orderFrontRegardless()
             return
         }
@@ -67,13 +68,48 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.center()
         restoreFrame(of: window, kind: String(id.prefix { $0 != "-" }))
         windows[id] = window
-        window.makeKeyAndOrderFront(nil)
+        if takesFocus { window.makeKeyAndOrderFront(nil) }
         window.orderFrontRegardless()
         if Measure.enabled {
             window.displayIfNeeded()
             Measure.recordAfterDisplay("command to \(id.prefix { $0 != "-" }) window", since: Measure.commandArrived)
             Measure.commandArrived = nil
         }
+    }
+
+    /// The Settings window: toolbar tabs, a fixed size per tab, no zoom, and the tab's name as
+    /// its title, like other Mac apps' settings.
+    func showSettings(selecting index: Int, tabs: [(title: String, symbol: String, view: AnyView, size: CGSize)]) {
+        defer { updateActivationPolicy() }
+        NSApp.activate()
+        if let window = windows["settings"], let tabs = window.contentViewController as? NSTabViewController {
+            tabs.selectedTabViewItemIndex = index
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+            return
+        }
+        let controller = NSTabViewController()
+        controller.tabStyle = .toolbar
+        for tab in tabs {
+            let host = NSHostingController(rootView: tab.view)
+            host.sceneBridgingOptions = []
+            host.preferredContentSize = tab.size
+            let item = NSTabViewItem(viewController: host)
+            item.label = tab.title
+            item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)
+            controller.addTabViewItem(item)
+        }
+        controller.selectedTabViewItemIndex = index
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.identifier = NSUserInterfaceItemIdentifier("settings")
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        restoreFrame(of: window, kind: "settings")
+        windows["settings"] = window
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
     }
 
     /// Each kind of window (main, rename, checksums, …) reopens where and at the size it was
@@ -141,8 +177,9 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Asks for a password (twice when `confirm` is set). Nil if cancelled.
-    func askPassword(title: String, message: String, confirm: Bool) async -> String? {
+    /// Asks for a password (twice when `confirm` is set). `action` names the button that
+    /// goes ahead, such as "Compress". Nil if cancelled.
+    func askPassword(title: String, message: String, action: String, confirm: Bool) async -> String? {
         while true {
             let alert = NSAlert()
             alert.messageText = title
@@ -160,7 +197,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
                 alert.accessoryView = field
             }
             alert.window.initialFirstResponder = field
-            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: action)
             alert.addButton(withTitle: "Cancel")
             guard await runModal(alert) == .alertFirstButtonReturn else { return nil }
             let password = field.stringValue

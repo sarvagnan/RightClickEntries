@@ -9,7 +9,7 @@ struct MenuBarCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { app.showMain(.general) }
+            Button("Settings…") { app.showSettings() }
                 .keyboardShortcut(",")
         }
 
@@ -56,6 +56,12 @@ struct MenuBarCommands: Commands {
             }
             .keyboardShortcut("z", modifiers: [.command, .option])
             .disabled(last == nil)
+            let redo = app.jobs.redoable
+            Button(redo.map { "Redo \($0.title) in Finder" } ?? "Redo File Change") {
+                Task { await app.jobs.redoLast() }
+            }
+            .keyboardShortcut("z", modifiers: [.command, .option, .shift])
+            .disabled(redo == nil)
             Button("Undo History…") { app.showMain(.undo) }
             Button("Clear Undo History") { app.jobs.clearUndo() }
                 .disabled(last == nil)
@@ -78,7 +84,7 @@ struct MenuBarCommands: Commands {
             }
             .keyboardShortcut("s", modifiers: [.control, .command])
             Divider()
-            ForEach(Array(MainSection.allCases.enumerated()), id: \.element) { index, section in
+            ForEach(Array(MainSection.sidebar.enumerated()), id: \.element) { index, section in
                 Button(section.title) { app.showMain(section) }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
             }

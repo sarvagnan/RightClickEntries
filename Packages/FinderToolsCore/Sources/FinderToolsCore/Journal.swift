@@ -108,6 +108,83 @@ public enum Undo {
         return failures
     }
 
+    /// Reverses an entry like `undo`, and returns the entry that would reverse the reversal
+    /// (Redo), titled like the original. Nil when something failed or the entry is undone as
+    /// an administrator, so there's nothing reliable to redo.
+    public static func reverse(_ entry: JournalEntry, fileManager: FileManager = .default) -> (redo: JournalEntry?, failures: [Failure]) {
+        guard entry.adminUndo == nil else { return (nil, undo(entry, fileManager: fileManager)) }
+        var failures: [Failure] = []
+        var inverse: [UndoStep] = []
+        var steps = entry.steps[...]
+        while let step = steps.popLast() {
+            if case .renamed = step {
+                var renames: [(URL, URL)] = []
+                var current: UndoStep? = step
+                while case let .renamed(from, to)? = current {
+                    renames.append((URL(filePath: to), URL(filePath: from)))
+                    if case .renamed? = steps.last { current = steps.popLast() } else { current = nil }
+                }
+                do {
+                    try BatchMove.apply(renames, fileManager: fileManager)
+                    inverse += renames.map { .renamed(from: $0.0.path(percentEncoded: false), to: $0.1.path(percentEncoded: false)) }
+                } catch {
+                    failures.append(Failure(path: renames.first?.0.path(percentEncoded: false) ?? "", message: describe(error)))
+                }
+                continue
+            }
+            do { inverse += try reverseRecording(step, fileManager: fileManager) } catch {
+                failures.append(Failure(path: step.primaryPath, message: describe(error)))
+            }
+        }
+        guard failures.isEmpty, !inverse.isEmpty else { return (nil, failures) }
+        return (JournalEntry(title: entry.title, steps: inverse), failures)
+    }
+
+    /// Reverses one step and returns, in the order they happened, the steps that undo that.
+    private static func reverseRecording(_ step: UndoStep, fileManager: FileManager) throws -> [UndoStep] {
+        switch step {
+        case .renamed:
+            return []
+        case let .created(path):
+            guard exists(path, fileManager) else { return [] }
+            var trashed: NSURL?
+            try fileManager.trashItem(at: URL(filePath: path), resultingItemURL: &trashed)
+            guard let trashed = trashed as URL? else { return [] }
+            return [.trashed(original: path, trashedAt: trashed.path(percentEncoded: false))]
+        case let .moved(from, to):
+            guard !exists(from, fileManager) else { throw UndoError.occupied(from) }
+            try fileManager.moveItem(at: URL(filePath: to), to: URL(filePath: from))
+            return [.moved(from: to, to: from)]
+        case let .trashed(original, trashedAt):
+            var recorded: [UndoStep] = []
+            if exists(original, fileManager) {
+                var replaced: NSURL?
+                try fileManager.trashItem(at: URL(filePath: original), resultingItemURL: &replaced)
+                if let replaced = replaced as URL? {
+                    recorded.append(.trashed(original: original, trashedAt: replaced.path(percentEncoded: false)))
+                }
+            }
+            try fileManager.moveItem(at: URL(filePath: trashedAt), to: URL(filePath: original))
+            return recorded + [.created(path: original)]
+        case let .attributes(path, saved):
+            let now = try FileAttributes.read(URL(filePath: path), fileManager: fileManager)
+            let current = SavedAttributes(created: saved.created == nil ? nil : now.created,
+                                          modified: saved.modified == nil ? nil : now.modified,
+                                          accessed: saved.accessed == nil ? nil : now.accessed,
+                                          added: saved.added == nil ? nil : now.added,
+                                          permissions: saved.permissions == nil ? nil : now.permissions)
+            try FileAttributes.restore(saved, on: URL(filePath: path))
+            return [.attributes(path: path, saved: current)]
+        case let .removedEmptyFolder(path):
+            try fileManager.createDirectory(atPath: path, withIntermediateDirectories: true)
+            return [.created(path: path)]
+        case let .acl(path, text):
+            let current = ACL.text(URL(filePath: path))
+            try ACL.restore(text: text, on: URL(filePath: path))
+            return [.acl(path: path, text: current)]
+        }
+    }
+
     private static func reverse(_ step: UndoStep, fileManager: FileManager) throws {
         switch step {
         case .renamed:

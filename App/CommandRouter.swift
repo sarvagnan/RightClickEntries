@@ -183,7 +183,7 @@ final class CommandRouter {
         if withPassword {
             password = await app.windows.askPassword(title: "Password for the 7z archive",
                                                      message: "Anyone opening the archive will need this password. File names are encrypted too.",
-                                                     confirm: true)
+                                                     action: "Compress", confirm: true)
             guard password != nil else { return }
         }
         await app.jobs.run("Compress \(count(items, "item"))") { [password] _, cancel in
@@ -212,7 +212,8 @@ final class CommandRouter {
             return
         }
         guard let password = await app.windows.askPassword(title: "\(archive.lastPathComponent) is password-protected",
-                                                           message: "Enter its password to expand it.", confirm: false) else { return }
+                                                           message: "Enter its password to expand it.", action: "Expand",
+                                                           confirm: false) else { return }
         await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
             try Archiver.expand(archive, password: password, isCancelled: { cancel.isCancelled }).1
         }

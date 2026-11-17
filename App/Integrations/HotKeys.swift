@@ -41,9 +41,10 @@ struct KeyCombo: Codable, Equatable, Sendable {
     }
 }
 
-/// Commands that can have a global keyboard shortcut. They act on Finder's selection.
+/// Commands that can have a global keyboard shortcut. All but Open Finder Tools act on
+/// Finder's selection.
 enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
-    case copyPath, batchRename, checksums, showSizes, compressZIP, openInTerminal
+    case copyPath, batchRename, checksums, showSizes, compressZIP, openInTerminal, openWindow
 
     var title: String {
         switch self {
@@ -53,13 +54,16 @@ enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
         case .showSizes: "Show Sizes…"
         case .compressZIP: "Compress to ZIP"
         case .openInTerminal: "Open in Terminal"
+        case .openWindow: "Open Finder Tools"
         }
     }
 
     var id: UInt32 { UInt32(Self.allCases.firstIndex(of: self)! + 1) }
 
-    func action(terminal: AppRef) -> MenuAction {
+    /// What it does to Finder's selection; nil for Open Finder Tools.
+    func action(terminal: AppRef) -> MenuAction? {
         switch self {
+        case .openWindow: nil
         case .copyPath: .copyPath(.posix)
         case .batchRename: .rename
         case .checksums: .checksums
@@ -136,9 +140,12 @@ final class HotKeyCenter {
     }
 
     private func trigger(_ command: HotKeyCommand) {
+        guard let action = command.action(terminal: app.publisher.terminal) else {
+            app.showMain()
+            return
+        }
         do {
             let (selection, folder) = try Self.finderSelection()
-            let action = command.action(terminal: app.publisher.terminal)
             app.router.perform(CommandEnvelope(action: action, menuKind: selection.isEmpty ? .container : .items,
                                                selection: selection, folder: folder))
         } catch {

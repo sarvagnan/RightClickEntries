@@ -263,12 +263,12 @@ struct ShortcutsPane: View {
                                 }
                             }
                         } icon: {
-                            Image(systemName: command.builtIn.symbol).foregroundStyle(.secondary)
+                            Image(systemName: command.builtIn?.symbol ?? "macwindow").foregroundStyle(.secondary)
                         }
                     }
                 }
             } header: {
-                Text("Work in any app, on Finder's selection")
+                Text("Work in any app. All but Open Finder Tools act on Finder's selection.")
             } footer: {
                 Text("The first use asks for permission to control Finder.").foregroundStyle(.secondary)
             }
@@ -282,13 +282,15 @@ struct ShortcutsPane: View {
         }
         .formStyle(.grouped)
         .readableWidth()
-        .toolbar { PaneTitle("Shortcuts") }
+
     }
 }
 
 extension HotKeyCommand {
-    var builtIn: BuiltIn {
+    /// The Finder command it runs; nil for Open Finder Tools.
+    var builtIn: BuiltIn? {
         switch self {
+        case .openWindow: nil
         case .copyPath: .copyPath
         case .batchRename: .rename
         case .checksums: .checksums
@@ -303,6 +305,7 @@ extension HotKeyCommand {
 
 struct GeneralSettings: View {
     let app: AppModel
+    @AppStorage("showsMenuBarItem") private var showsMenuBarItem = true
     @AppStorage(ConfigPublisher.terminalPathKey) private var terminalPath = ""
     @AppStorage(AppModel.verifyCopiesKey) private var verifyCopies = false
     @AppStorage(ConfigPublisher.compareToolKey) private var compareTool = ""
@@ -319,6 +322,10 @@ struct GeneralSettings: View {
                     Text(loginNote ?? "Keeps shortcuts, Services and the menu bar item ready. Otherwise Finder Tools starts the first time you use its Finder menu.")
                 }
                 .onChange(of: opensAtLogin) { setOpensAtLogin(opensAtLogin) }
+                Toggle(isOn: $showsMenuBarItem) {
+                    Text("Show in menu bar")
+                    Text("Undo, progress and the Command Guide are one click away there. Without it, open Finder Tools from Applications, Spotlight or its shortcut; long operations still show their progress in a window.")
+                }
             }
             Section("Apps") {
                 Picker("Open in Terminal uses", selection: $terminalPath) {
@@ -379,7 +386,7 @@ struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .readableWidth()
-        .toolbar { PaneTitle("General") }
+
         .onAppear {
             if terminalPath.isEmpty { terminalPath = app.publisher.terminal.path }
             if compareTool.isEmpty { compareTool = app.publisher.compareTool?.rawValue ?? "" }

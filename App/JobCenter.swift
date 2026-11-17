@@ -16,11 +16,18 @@ final class JobCenter {
     }
 
     private(set) var jobs: [Job] = []
+    /// Called when a job is still running after a second, to show the progress window.
+    @ObservationIgnored var onLongJob: (() -> Void)?
     private var journal = Journal()
+    /// Operations just undone, newest last, each as the entry that re-applies it.
+    private var redoStack: [JournalEntry] = []
     @ObservationIgnored private let log = Logger(subsystem: "local.findertools.FinderTools", category: "JobCenter")
 
     /// Operations that can be undone, newest last.
     var undoable: [JournalEntry] { journal.entries }
+
+    /// The operation Redo would re-apply.
+    var redoable: JournalEntry? { redoStack.last }
 
     /// Runs `work` off the main thread. `work` gets a progress reporter (0…1) and a cancel
     /// check, and returns what undo needs (nil when there's nothing to undo).
@@ -32,6 +39,10 @@ final class JobCenter {
         let job = Job(title: title, fraction: nil, cancel: flag)
         jobs.append(job)
         defer { jobs.removeAll { $0.id == job.id } }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if self?.jobs.contains(where: { $0.id == job.id }) == true { self?.onLongJob?() }
+        }
         let id = job.id
         let report: @Sendable (Double) -> Void = { [weak self] fraction in
             Task { @MainActor in
@@ -60,10 +71,12 @@ final class JobCenter {
     /// Adds an operation done outside a job (App Intents) to the undo history.
     func record(_ entry: JournalEntry) {
         journal.append(entry)
+        redoStack.removeAll()
     }
 
     func clearUndo() {
         journal.removeAll()
+        redoStack.removeAll()
     }
 
     func undoLast() async {
@@ -79,10 +92,22 @@ final class JobCenter {
             }
             return
         }
-        let failures = await Task.detached { Undo.undo(entry) }.value
+        let (redo, failures) = await Task.detached { Undo.reverse(entry) }.value
         journal.remove(entry.id)
+        if let redo { redoStack.append(redo) }
         if !failures.isEmpty {
             fail("Couldn't fully undo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
+                .joined(separator: "; "))
+        }
+    }
+
+    /// Re-applies the operation undone last, which can then be undone again.
+    func redoLast() async {
+        guard let entry = redoStack.popLast() else { return }
+        let (again, failures) = await Task.detached { Undo.reverse(entry) }.value
+        if let again { journal.append(again) }
+        if !failures.isEmpty {
+            fail("Couldn't fully redo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
                 .joined(separator: "; "))
         }
     }

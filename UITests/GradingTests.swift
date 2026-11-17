@@ -61,7 +61,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         sleep(2)
         let typical = main.frame
         note("main window opens at \(describe(typical))")
-        let sections = ["menu", "scripts", "templates", "shortcuts", "undo", "setup", "guide", "general"]
+        let sections = ["menu", "scripts", "templates", "undo", "setup", "guide"]
         for section in sections {
             selectSection(section, in: main)
             sleep(1)
@@ -97,6 +97,24 @@ final class GradingTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
+    /// The Settings window's two tabs.
+    func testG08_settingsWindow() throws {
+        let main = openMain("menu")
+        sleep(1)
+        main.typeKey(",", modifierFlags: .command)
+        let general = hostWindow("General")
+        sleep(1)
+        note("settings General: \(describe(general.frame))")
+        capture(general, "settings-general")
+        general.toolbars.buttons["Shortcuts"].click()
+        let shortcuts = hostWindow("Shortcuts")
+        sleep(1)
+        note("settings Shortcuts: \(describe(shortcuts.frame))")
+        capture(shortcuts, "settings-shortcuts")
+        shortcuts.typeKey("w", modifierFlags: .command)
+        main.typeKey("w", modifierFlags: .command)
+    }
+
     /// The Finder Menu editor's states: a selected rule, the Add menu, the command picker, a
     /// submenu row, the More menu, and an item's ⓘ popover.
     func testG02_menuEditorStates() throws {
@@ -128,7 +146,7 @@ final class GradingTests: XCTestCase, FinderDriving {
 
     /// The app's menu bar, each menu open, and the menu bar extra.
     func testG03_menus() throws {
-        let main = openMain("general")
+        let main = openMain("setup")
         sleep(1)
         attach(host.menuBars.firstMatch.debugDescription, named: "\(appearance)-tree-menu-bar.txt")
         let items = host.menuBars.firstMatch.menuBarItems.allElementsBoundByIndex.map(\.title)
@@ -546,7 +564,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         for (setting, name) in [("Increase contrast", "increase-contrast"), ("Reduce transparency", "both-settings")] {
             guard toggleDisplaySetting(setting) else { continue }
             host.activate()
-            for section in ["menu", "general", "setup"] {
+            for section in ["menu", "scripts", "setup"] {
                 selectSection(section, in: main)
                 sleep(1)
                 capture(main, "\(name)-main-\(section)")

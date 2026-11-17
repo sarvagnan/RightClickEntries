@@ -28,6 +28,7 @@ final class AppModel {
         jobs = JobCenter()
         menuEditor = MenuEditorModel(publisher: publisher)
         AppModel.current = self
+        jobs.onLongJob = { [weak self] in self?.showProgress() }
     }
 
     /// Remembers a Copy To / Move To destination for the menu (newest first, five kept).
@@ -44,11 +45,17 @@ final class AppModel {
     var needsAttention: Bool { health.hasFailures }
     var isBusy: Bool { !jobs.jobs.isEmpty }
 
-    /// The main window's current section.
-    var section: MainSection? = .menu
+    /// The main window's current section, restored at the next launch.
+    var section: MainSection? = UserDefaults.standard.string(forKey: "mainSection").flatMap(MainSection.init(rawValue:))
+        .flatMap { MainSection.sidebar.contains($0) ? $0 : nil } ?? .menu {
+        didSet { UserDefaults.standard.set(section?.rawValue, forKey: "mainSection") }
+    }
 
-    /// Whether the main window's sidebar shows (View ▸ Show/Hide Sidebar).
-    var sidebarVisibility: NavigationSplitViewVisibility = .all
+    /// Whether the main window's sidebar shows (View ▸ Show/Hide Sidebar), restored at launch.
+    var sidebarVisibility: NavigationSplitViewVisibility =
+        UserDefaults.standard.bool(forKey: "sidebarHidden") ? .detailOnly : .all {
+        didSet { UserDefaults.standard.set(sidebarVisibility == .detailOnly, forKey: "sidebarHidden") }
+    }
 
     /// Something a menu bar command asked a section to do; the section performs it and clears it.
     enum PaneRequest: Equatable {
@@ -60,9 +67,14 @@ final class AppModel {
         case focusSearch
     }
 
-    /// The script selected in Scripts and the template selected in Templates, for the File menu.
-    var scriptSelection: URL?
-    var templateSelection: String?
+    /// The script selected in Scripts and the template selected in Templates, for the File
+    /// menu; both come back at the next launch.
+    var scriptSelection: URL? = UserDefaults.standard.url(forKey: "scriptSelection") {
+        didSet { UserDefaults.standard.set(scriptSelection, forKey: "scriptSelection") }
+    }
+    var templateSelection: String? = UserDefaults.standard.string(forKey: "templateSelection") {
+        didSet { UserDefaults.standard.set(templateSelection, forKey: "templateSelection") }
+    }
 
     var paneRequest: PaneRequest?
 
@@ -86,16 +98,40 @@ final class AppModel {
         }
     }
 
-    /// Opens the main window, switching to `section` if one is given.
+    /// Opens the main window, switching to `section` if one is given. General and Shortcuts
+    /// live in the Settings window, so they open that instead.
     func showMain(_ section: MainSection? = nil) {
+        if let section, let tab = SettingsTab(section) { return showSettings(tab) }
         if let section { self.section = section }
         windows.show(id: "main", title: "Finder Tools", size: CGSize(width: 1200, height: 740), hidesTitle: true) {
             MainWindowView(app: self)
         }
     }
 
-    /// The command the Command Guide shows.
-    var guideCommand: BuiltIn? = .copyPath
+    enum SettingsTab: Int {
+        case general, shortcuts
+
+        init?(_ section: MainSection) {
+            switch section {
+            case .general: self = .general
+            case .shortcuts: self = .shortcuts
+            default: return nil
+            }
+        }
+    }
+
+    /// Finder Tools ▸ Settings… (⌘,): General and Shortcuts.
+    func showSettings(_ tab: SettingsTab = .general) {
+        windows.showSettings(selecting: tab.rawValue, tabs: [
+            ("General", "gearshape", AnyView(GeneralSettings(app: self).frame(width: 620, height: 600)), CGSize(width: 620, height: 600)),
+            ("Shortcuts", "command", AnyView(ShortcutsPane(app: self).frame(width: 620, height: 480)), CGSize(width: 620, height: 480)),
+        ])
+    }
+
+    /// The command the Command Guide shows, restored at launch.
+    var guideCommand: BuiltIn? = UserDefaults.standard.string(forKey: "guideCommand").flatMap(BuiltIn.init(rawValue:)) ?? .copyPath {
+        didSet { UserDefaults.standard.set(guideCommand?.rawValue, forKey: "guideCommand") }
+    }
 
     /// Opens the Command Guide, at `command` if one is given.
     func showGuide(_ command: BuiltIn? = nil) {
@@ -106,6 +142,14 @@ final class AppModel {
     func showSetup() {
         showMain(.setup)
         Task { await health.refresh() }
+    }
+
+    /// Long operations show their progress and Cancel in a small window, as Finder does for
+    /// copies, so they're visible even when the menu bar item is hidden.
+    func showProgress() {
+        windows.show(id: "progress", title: "Finder Tools Progress", size: CGSize(width: 440, height: 120), takesFocus: false) {
+            ProgressWindow(jobs: jobs) { [weak self] in self?.windows.close("progress") }
+        }
     }
 
     func openTemplatesFolder() {

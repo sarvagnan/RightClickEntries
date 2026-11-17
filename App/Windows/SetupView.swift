@@ -102,7 +102,9 @@ extension HealthMonitor.Fix {
         switch self {
         case .manageExtension: "Manage Extensions…"
         case .openFullDiskAccess: "Open Privacy Settings…"
-        case .republishConfig: "Rewrite Config"
+        case .republishConfig: "Rewrite Menu"
+        case .registerExtension: "Register Extension"
+        case .revealApp: "Show in Finder"
         }
     }
 }

@@ -11,7 +11,7 @@ final class SizeBrowserModel {
     var path: [SizeNode] = []
     private(set) var scanning = false
     private(set) var scanned = SizeScanner.Progress(items: 0, bytes: 0)
-    private(set) var error: String?
+    private(set) var problem: Problem?
     /// Bumped after a removal so the list redraws (nodes are reference types).
     private(set) var revision = 0
     let cancel = CancelFlag()
@@ -22,7 +22,7 @@ final class SizeBrowserModel {
 
     func scan() async {
         scanning = true
-        error = nil
+        problem = nil
         defer { scanning = false }
         let root = root
         let cancel = cancel
@@ -35,10 +35,8 @@ final class SizeBrowserModel {
             }.value
             self.tree = tree
             path = [tree]
-        } catch is CancellationError {
-            error = "Scan stopped."
         } catch {
-            self.error = error.localizedDescription
+            problem = Problem(error)
         }
     }
 
@@ -92,8 +90,9 @@ struct SizeBrowserView: View {
                     Button("Stop") { model.cancel.cancel() }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = model.error {
-                ContentUnavailableView(error, systemImage: "exclamationmark.triangle")
+            } else if let problem = model.problem {
+                ProblemView(title: problem.recovery == .stopped ? "Scan Stopped" : "Couldn't Measure \(model.root.lastPathComponent)",
+                            problem: problem, retryTitle: "Scan Again") { Task { await model.scan() } }
             } else if let current = model.current {
                 let _ = model.revision
                 List(current.children, selection: $selection) { node in

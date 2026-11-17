@@ -460,7 +460,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
 
     /// The app's own commands are in its menu bar while the main window is open.
     func test92_menuBarCommands() throws {
-        let main = openMain("general")
+        let main = openMain("setup")
         let bar = host.menuBars.firstMatch
         for title in ["File", "Edit", "View", "Rule", "Window", "Help"] {
             XCTAssertTrue(bar.menuBarItems[title].exists, "No \(title) menu")
@@ -486,6 +486,13 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset didn't ask first")
         confirm.click()
         XCTAssertTrue(main.staticTexts["New Rule"].waitForNonExistence(timeout: 5), "Reset didn't remove the new rule")
+        // Settings is its own window, with General and Shortcuts tabs.
+        main.typeKey(",", modifierFlags: .command)
+        let settings = hostWindow("General")
+        XCTAssertTrue(settings.staticTexts["Open at login"].waitForExistence(timeout: 5), "Settings didn't open at General")
+        settings.toolbars.buttons["Shortcuts"].click()
+        XCTAssertTrue(host.windows["Shortcuts"].waitForExistence(timeout: 5), "No Shortcuts tab")
+        host.windows["Shortcuts"].typeKey("w", modifierFlags: .command)
         main.typeKey("w", modifierFlags: .command)
     }
 
@@ -504,7 +511,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         extensions.click()
         extensions.typeText("txt")
         screenshot(main, "Scripts")
-        for section in ["templates", "shortcuts", "undo", "setup", "guide", "general", "menu"] {
+        for section in ["templates", "undo", "setup", "guide", "menu"] {
             selectSection(section, in: main)
             sleep(1)
             screenshot(main, section)

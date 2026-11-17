@@ -9,7 +9,7 @@ final class HealthMonitor {
     enum Status: Comparable { case ok, info, warning, failure }
 
     enum Fix {
-        case manageExtension, openFullDiskAccess, republishConfig
+        case manageExtension, openFullDiskAccess, republishConfig, registerExtension, revealApp
     }
 
     struct Check: Identifiable {
@@ -59,6 +59,14 @@ final class HealthMonitor {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
         case .republishConfig:
             publisher.publish()
+        case .registerExtension:
+            let path = embeddedExtension.path(percentEncoded: false)
+            Task.detached {
+                Self.pluginkit(["-a", path])
+                Self.pluginkit(["-e", "use", "-i", Self.extensionID])
+            }
+        case .revealApp:
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         }
         Task {
             try? await Task.sleep(for: .seconds(1))
@@ -86,11 +94,13 @@ final class HealthMonitor {
         let appPath = PathFormat.posixPath(Bundle.main.bundleURL)
         if normalized.isEmpty {
             return Check(id: "copy", title: title, status: .failure,
-                         detail: "macOS hasn't registered the extension. Reinstall with scripts/install.sh.")
+                         detail: "macOS hasn't registered the Finder extension in this copy of Finder Tools. Register it, then turn it on if Finder still doesn't show the menu.",
+                         fix: .registerExtension)
         }
         if !normalized.contains(expected) {
             return Check(id: "copy", title: title, status: .failure,
-                         detail: "macOS is loading another copy: \(registrations.joined(separator: ", ")). Reinstall with scripts/install.sh.")
+                         detail: "macOS is using the extension in another copy: \(registrations.joined(separator: ", ")). Register this copy instead, and delete the other one.",
+                         fix: .registerExtension)
         }
         if normalized.count > 1 {
             return Check(id: "copy", title: title, status: .warning,
@@ -98,7 +108,8 @@ final class HealthMonitor {
         }
         if !appPath.hasPrefix("/Applications/") {
             return Check(id: "copy", title: title, status: .warning,
-                         detail: "Running from \(appPath). Install to /Applications with scripts/install.sh.")
+                         detail: "Running from \(appPath). Move Finder Tools to the Applications folder and open it from there, so macOS keeps loading the same copy.",
+                         fix: .revealApp)
         }
         return Check(id: "copy", title: title, status: .ok, detail: appPath)
     }
@@ -152,6 +163,17 @@ final class HealthMonitor {
         let short = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "\(short) (\(build))"
+    }
+
+    /// Runs pluginkit, for registering and enabling this copy's extension.
+    nonisolated static func pluginkit(_ arguments: [String]) {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/pluginkit")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        process.waitUntilExit()
     }
 
     /// Paths of every registered copy of the extension, from `pluginkit -mAvvv`.
