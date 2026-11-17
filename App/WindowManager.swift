@@ -97,6 +97,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
         controller.tabStyle = .toolbar
         for tab in tabs {
             let host = NSHostingController(rootView: tab.view)
+            // The tab view controller shows the selected tab's title as the window's.
+            host.title = tab.title
             host.sceneBridgingOptions = []
             host.preferredContentSize = tab.size
             let item = NSTabViewItem(viewController: host)

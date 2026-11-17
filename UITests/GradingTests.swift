@@ -73,8 +73,10 @@ final class GradingTests: XCTestCase, FinderDriving {
         for section in ["menu", "guide"] {
             selectSection(section, in: main)
             sleep(1)
-            let scrollable = main.scrollViews.allElementsBoundByIndex.max { $0.frame.height < $1.frame.height }
-            scrollable?.scroll(byDeltaX: 0, deltaY: -240)
+            // Scroll the pane's content (right of the sidebar) by pointing at it.
+            let content = main.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.6))
+            content.hover()
+            content.scroll(byDeltaX: 0, deltaY: -400)
             sleep(1)
             capture(main, "main-\(section)-scrolled")
         }
@@ -289,6 +291,8 @@ final class GradingTests: XCTestCase, FinderDriving {
         choose("Copy To", "Choose Folder…")
         let panel = host.sheets.firstMatch.exists ? host.sheets.firstMatch : host.windows.firstMatch
         if panel.waitForExistence(timeout: 10) {
+            _ = host.buttons["Copy"].firstMatch.waitForExistence(timeout: 10)
+            sleep(1)
             capture(XCUIScreen.main, "copy-to-folder-picker")
             panel.typeKey("g", modifierFlags: [.command, .shift])
             let path = host.textFields.matching(NSPredicate(format: "value BEGINSWITH '/' OR placeholderValue != nil")).firstMatch
