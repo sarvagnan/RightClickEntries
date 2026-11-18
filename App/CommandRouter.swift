@@ -145,7 +145,7 @@ final class CommandRouter {
 
     private func showDates(_ items: [URL]) {
         let id = "dates-\(UUID().uuidString)"
-        app.windows.show(id: id, title: items.count == 1 ? "Dates: \(items[0].lastPathComponent)" : "Dates: \(items.count) Items",
+        app.windows.show(id: id, title: items.count == 1 ? "Change Dates: \(items[0].lastPathComponent)" : "Change Dates: \(items.count) Items",
                          size: CGSize(width: 620, height: 380)) {
             DatesView(files: items, onApply: { [app] change in
                 app.windows.close(id)
@@ -347,7 +347,7 @@ final class CommandRouter {
     private func showSizes(_ folder: URL) {
         let id = "sizes-\(PathFormat.posixPath(folder))"
         let model = SizeBrowserModel(root: folder)
-        app.windows.show(id: id, title: "Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560)) {
+        app.windows.show(id: id, title: "Show Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560)) {
             SizeBrowserView(model: model, onTrash: { [app] node in
                 Task {
                     let ok = await app.jobs.run("Move \(node.name) to the Trash") { _, _ in

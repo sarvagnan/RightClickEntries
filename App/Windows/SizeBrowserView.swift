@@ -157,10 +157,8 @@ struct SizeBrowserView: View {
             WindowFooter(command: .showSizes) {
                 Text("Double-click a folder to look inside. Right-click for more.")
             } buttons: {
-                Button("Show in Finder") { selected.map { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) } }
-                    .disabled(selected == nil)
-                Button("Move to Trash") { selected.map(onTrash) }
-                    .disabled(selected == nil)
+                // Status only: the window stays open, so its actions are in the toolbar.
+                EmptyView()
             }
         }
         .frame(minWidth: 600, minHeight: 440)
@@ -192,6 +190,19 @@ struct SizeBrowserView: View {
                     .disabled(model.scanning)
                     .help("Measure the folder again")
                     .accessibilityLabel("Scan again")
+            }
+            ToolbarSpacer(.fixed)
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { selected.map { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) } } label: {
+                    Label("Show in Finder", systemImage: "folder")
+                }
+                .disabled(selected == nil)
+                .help("Show the selected item in Finder")
+                .accessibilityIdentifier("sizes-show")
+                Button { selected.map(onTrash) } label: { Label("Move to Trash", systemImage: "trash") }
+                    .disabled(selected == nil)
+                    .help("Move the selected item to the Trash")
+                    .accessibilityIdentifier("sizes-trash")
             }
         }
         .task { if model.tree == nil { await model.scan() } }

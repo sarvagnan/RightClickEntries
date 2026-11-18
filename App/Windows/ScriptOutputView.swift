@@ -51,14 +51,8 @@ struct ScriptOutputView: View {
             WindowFooter(command: .scripts) {
                 statusLabel
             } buttons: {
-                Button("Copy Output") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(model.text, forType: .string)
-                }
-                .disabled(model.text.isEmpty)
-                if model.status == nil {
-                    Button("Stop") { model.cancel.cancel() }
-                }
+                // Status only: the window stays open, so its actions are in the toolbar.
+                EmptyView()
             }
         }
         .frame(minWidth: 520, minHeight: 300)
@@ -69,6 +63,21 @@ struct ScriptOutputView: View {
             },
             .button("Stop Script", key: ".", enabled: model.status == nil) { model.cancel.cancel() },
         ])
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { model.cancel.cancel() } label: { Label("Stop Script", systemImage: "stop.circle") }
+                    .disabled(model.status != nil)
+                    .help("Stop the script")
+                    .accessibilityIdentifier("script-stop")
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(model.text, forType: .string)
+                } label: { Label("Copy Output", systemImage: "doc.on.doc") }
+                    .disabled(model.text.isEmpty)
+                    .help("Copy everything the script printed")
+                    .accessibilityIdentifier("script-copy")
+            }
+        }
     }
 
     @ViewBuilder private var statusLabel: some View {

@@ -241,7 +241,7 @@ final class GradingTests: XCTestCase, FinderDriving {
     }
 
     func testG05_attributeWindows() throws {
-        let dates = both("dates", "dates") { openCommand(["dates.txt"], "Change Dates…", title: "Dates: dates.txt") }
+        let dates = both("dates", "dates") { openCommand(["dates.txt"], "Change Dates…", title: "Change Dates: dates.txt") }
         dates.checkBoxes["Modified"].click()
         capture(dates, "dates-editing")
         dates.typeKey(.escape, modifierFlags: [])
@@ -275,7 +275,7 @@ final class GradingTests: XCTestCase, FinderDriving {
             let roomy = openFolder(FinderMenuTests.roomy)
             rightClick(emptySpace(in: roomy), until: "Show Sizes…")
             choose("Show Sizes…")
-            let window = hostWindow("Sizes: Roomy")
+            let window = hostWindow("Show Sizes: Roomy")
             _ = window.descendants(matching: .any)["size-list"].waitForExistence(timeout: 20)
             return window
         }
@@ -468,7 +468,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         rightClick(folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Show Sizes…")
         let started = Date()
         choose("Show Sizes…")
-        let sizes = hostWindow("Sizes: SyncPair")
+        let sizes = hostWindow("Show Sizes: SyncPair")
         flow.timing("open window", ms: Date().timeIntervalSince(started) * 1000)
         let list = sizes.descendants(matching: .any)["size-list"].firstMatch
         let core: [String: XCUIElement] = ["window": sizes, "list": list]
@@ -658,7 +658,7 @@ final class GradingTests: XCTestCase, FinderDriving {
 
     func testG50_minimumSizesAttributes() throws {
         relaunchWithTinyFrames()
-        minimum("dates", openCommand(["dates.txt"], "Change Dates…", title: "Dates: dates.txt"))
+        minimum("dates", openCommand(["dates.txt"], "Change Dates…", title: "Change Dates: dates.txt"))
         minimum("permissions", openCommand(["perms.txt"], "Permissions…", title: "Permissions: perms.txt"))
         minimum("access-control", openCommand(["acl.txt"], "Access Control…", title: "Access Control: acl.txt"))
         minimum("checksums", openCommand(["abc.txt", "alpha.txt"], "Checksums…", title: "Checksums: 2 files"))
@@ -673,7 +673,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         let roomy = openFolder(FinderMenuTests.roomy)
         rightClick(emptySpace(in: roomy), until: "Show Sizes…")
         choose("Show Sizes…")
-        let sizes = hostWindow("Sizes: Roomy")
+        let sizes = hostWindow("Show Sizes: Roomy")
         _ = sizes.descendants(matching: .any)["size-list"].waitForExistence(timeout: 20)
         minimum("sizes", sizes)
         let pair = openFolder("\(Self.fixtures)/SyncPair")

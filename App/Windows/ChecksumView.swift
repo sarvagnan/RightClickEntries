@@ -172,10 +172,8 @@ struct ChecksumView: View {
             WindowFooter(command: .checksums) {
                 Text("MD5 and SHA-1 catch corruption; use SHA-256 to check a file hasn’t been tampered with.")
             } buttons: {
-                if model.isHashing {
-                    Button("Stop") { model.cancel() }
-                        .keyboardShortcut(.cancelAction)
-                }
+                // Status only: the window stays open, so Stop is in the toolbar.
+                EmptyView()
             }
         }
         .frame(minWidth: 600, minHeight: 320)
@@ -203,6 +201,14 @@ struct ChecksumView: View {
                     Text(ChecksumAlgorithm.allCases.filter(model.shown.contains).map(\.title).joined(separator: " · "))
                 }
                 .help("Choose which checksums to show")
+            }
+            // Always present (dimmed when idle) so the toolbar doesn't shift when hashing ends.
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.cancel() } label: { Label("Stop", systemImage: "stop.circle") }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(!model.isHashing)
+                    .help("Stop reading the files")
+                    .accessibilityIdentifier("checksums-stop")
             }
         }
         .onAppear { model.start() }

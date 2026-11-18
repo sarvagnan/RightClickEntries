@@ -188,7 +188,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         file.click()
         file.rightClick()
         choose("Change Dates…")
-        var dates = hostWindow("Dates: dates.txt")
+        var dates = hostWindow("Change Dates: dates.txt")
         dates.checkBoxes["Modified"].click()
         let unix = dates.textFields["unix-modified"]
         unix.doubleClick()
@@ -201,7 +201,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         finder.activate()
         file.rightClick()
         choose("Change Dates…")
-        dates = hostWindow("Dates: dates.txt")
+        dates = hostWindow("Change Dates: dates.txt")
         let current = dates.staticTexts["current-modified"]
         XCTAssertTrue(current.waitForExistence(timeout: 5))
         XCTAssertTrue((current.value as? String ?? current.label).contains("2000"), "Modified is \(current.label)")
@@ -329,7 +329,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let window = openFolder(Self.roomy)
         emptySpace(in: window).rightClick()
         choose("Show Sizes…")
-        let sizes = hostWindow("Sizes: Roomy")
+        let sizes = hostWindow("Show Sizes: Roomy")
         let list = sizes.descendants(matching: .any)["size-list"]
         XCTAssertTrue(list.waitForExistence(timeout: 20), "The scan didn’t finish")
         // Rows combine their children for VoiceOver, so the name can be in the label or the value.
