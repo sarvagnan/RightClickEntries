@@ -48,16 +48,17 @@ struct MenuBarCommands: Commands {
 
         // MARK: Edit
 
-        CommandGroup(after: .undoRedo) {
+        CommandGroup(replacing: .undoRedo) {
+            UndoCommands(app: app, editing: app.textEditing)
             Divider()
             let last = app.jobs.undoable.last
-            Button(last.map { "Undo \($0.title) in Finder" } ?? "Undo File Change") {
+            Button(last.map { $0.undoTitle(" in Finder") } ?? "Undo File Change") {
                 Task { await app.jobs.undoLast() }
             }
             .keyboardShortcut("z", modifiers: [.command, .option])
             .disabled(last == nil)
             let redo = app.jobs.redoable
-            Button(redo.map { "Redo \($0.title) in Finder" } ?? "Redo File Change") {
+            Button(redo.map { $0.redoTitle(" in Finder") } ?? "Redo File Change") {
                 Task { await app.jobs.redoLast() }
             }
             .keyboardShortcut("z", modifiers: [.command, .option, .shift])
@@ -164,6 +165,32 @@ struct MenuBarCommands: Commands {
     private func fileRequest(_ request: AppModel.PaneRequest) {
         guard let section = app.section else { return }
         app.request(request, in: section)
+    }
+}
+
+/// Edit ▸ Undo and Redo (⌘Z, ⇧⌘Z). The front window comes first: typing, and changes made in
+/// the editors. When it has nothing to undo, they undo and redo the last change to files, so
+/// ⌘Z reaches a rename or a sync too. Never while a field is being edited, where one ⌘Z too
+/// many would otherwise reverse files instead of text.
+private struct UndoCommands: View {
+    let app: AppModel
+    let editing: TextEditingState
+
+    var body: some View {
+        let window = editing.windowUndo
+        let typing = editing.settings != nil
+        let file = window.undo == nil && !typing ? app.jobs.undoable.last : nil
+        Button(window.undo ?? file?.undoTitle() ?? "Undo") {
+            if window.undo != nil { TextEditingState.send(Selector(("undo:"))) } else { Task { await app.jobs.undoLast() } }
+        }
+        .keyboardShortcut("z")
+        .disabled(window.undo == nil && file == nil)
+        let fileRedo = window.redo == nil && window.undo == nil && !typing ? app.jobs.redoable : nil
+        Button(window.redo ?? fileRedo?.redoTitle() ?? "Redo") {
+            if window.redo != nil { TextEditingState.send(Selector(("redo:"))) } else { Task { await app.jobs.redoLast() } }
+        }
+        .keyboardShortcut("z", modifiers: [.command, .shift])
+        .disabled(window.redo == nil && fileRedo == nil)
     }
 }
 

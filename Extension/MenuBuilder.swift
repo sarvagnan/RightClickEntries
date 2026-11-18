@@ -35,10 +35,58 @@ enum MenuBuilder {
         }
     }
 
+    /// The entry index that stands for Finder Tools' Undo item rather than a config entry.
+    private static let undoIndex = kindStride - 1
+
+    /// Adds "Undo <operation>" at the end of the menu, where Finder Tools' other items are.
+    static func addUndo(_ state: UndoAnnouncement.State, to menu: NSMenu, kind: MenuKind, action: Selector) {
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        let item = NSMenuItem(title: state.title, action: action, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
+        item.tag = kind.rawValue * kindStride + undoIndex
+        menu.addItem(item)
+    }
+
+    /// The menu kind, when `tag` is the Undo item's.
+    static func undoKind(tag: Int) -> MenuKind? {
+        tag % kindStride == undoIndex ? MenuKind(rawValue: tag / kindStride) : nil
+    }
+
     static func decode(tag: Int, config: MenuConfig) -> (MenuEntry, MenuKind)? {
         let entries = config.entries
         guard let kind = MenuKind(rawValue: tag / kindStride), entries.indices.contains(tag % kindStride) else { return nil }
         return (entries[tag % kindStride], kind)
+    }
+}
+
+/// What the host says Undo would reverse, kept up to date by its notifications. Undo lives
+/// only in the host's memory, so nothing about it is on disk.
+final class UndoCache: Sendable {
+    static let shared = UndoCache()
+    static let hostID = "local.findertools.FinderTools"
+
+    private let state = Mutex<UndoAnnouncement.State?>(nil)
+    private let observer = Mutex<NSObjectProtocol?>(nil)
+
+    /// The operation to offer, or nil when there's none or the host isn't running (it can
+    /// quit without a chance to say so).
+    var current: UndoAnnouncement.State? {
+        guard let state = state.withLock({ $0 }),
+              !NSRunningApplication.runningApplications(withBundleIdentifier: Self.hostID).isEmpty else { return nil }
+        return state
+    }
+
+    /// Starts listening, once per process, and asks the host for the current state.
+    func start() {
+        let center = DistributedNotificationCenter.default()
+        observer.withLock { observer in
+            guard observer == nil else { return }
+            observer = center.addObserver(forName: UndoAnnouncement.changed, object: nil, queue: .main) { note in
+                let decoded = UndoAnnouncement.decode(note.object as? String)
+                self.state.withLock { $0 = decoded }
+            }
+        }
+        center.postNotificationName(UndoAnnouncement.request, object: nil, userInfo: nil, deliverImmediately: true)
     }
 }
 

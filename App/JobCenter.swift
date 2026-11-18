@@ -18,10 +18,34 @@ final class JobCenter {
     private(set) var jobs: [Job] = []
     /// Called when a job is still running after a second, to show the progress window.
     @ObservationIgnored var onLongJob: (() -> Void)?
-    private var journal = Journal()
+    private var journal = Journal() { didSet { announceUndo() } }
     /// Operations just undone, newest last, each as the entry that re-applies it.
     private var redoStack: [JournalEntry] = []
     @ObservationIgnored private let log = Logger(subsystem: "local.findertools.FinderTools", category: "JobCenter")
+
+    @ObservationIgnored private var undoRequests: NSObjectProtocol?
+
+    init() {
+        // The Finder extension asks when it starts, to offer Undo in Finder's menu.
+        undoRequests = DistributedNotificationCenter.default().addObserver(forName: UndoAnnouncement.request, object: nil,
+                                                                            queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.announceUndo() }
+        }
+        announceUndo()
+    }
+
+    /// Tells the Finder extension what Undo would reverse now, so Finder's menu can offer it.
+    func announceUndo() {
+        let state = journal.entries.last.map { UndoAnnouncement.State(id: $0.id, title: $0.undoTitle()) }
+        DistributedNotificationCenter.default().postNotificationName(UndoAnnouncement.changed, object: UndoAnnouncement.encode(state),
+                                                                     userInfo: nil, deliverImmediately: true)
+    }
+
+    /// Withdraws Finder's Undo item: undo history goes when the app quits.
+    func withdrawUndo() {
+        DistributedNotificationCenter.default().postNotificationName(UndoAnnouncement.changed, object: UndoAnnouncement.encode(nil),
+                                                                     userInfo: nil, deliverImmediately: true)
+    }
 
     /// Operations that can be undone, newest last.
     var undoable: [JournalEntry] { journal.entries }
@@ -85,6 +109,7 @@ final class JobCenter {
             do {
                 try await Task.detached { try Admin.run(commands, reason: "Finder Tools needs to undo “\(entry.title)”.") }.value
                 journal.remove(entry.id)
+                if let redo = entry.adminReversal { redoStack.append(redo) }
             } catch let failure as Admin.Failure where failure.cancelled {
                 // Dismissed the password prompt: leave it undoable.
             } catch {
@@ -103,7 +128,21 @@ final class JobCenter {
 
     /// Re-applies the operation undone last, which can then be undone again.
     func redoLast() async {
-        guard let entry = redoStack.popLast() else { return }
+        guard let entry = redoStack.last else { return }
+        if let commands = entry.adminUndo, !commands.isEmpty {
+            do {
+                try await Task.detached { try Admin.run(commands, reason: "Finder Tools needs to redo “\(entry.title)”.") }.value
+                redoStack.removeLast()
+                if let again = entry.adminReversal { journal.append(again) }
+            } catch let failure as Admin.Failure where failure.cancelled {
+                // Dismissed the password prompt: leave it redoable.
+            } catch {
+                redoStack.removeLast()
+                fail("Couldn’t redo \(entry.title): \(describe(error)) \(Problem(error).advice)")
+            }
+            return
+        }
+        redoStack.removeLast()
         let (again, failures) = await Task.detached { Undo.reverse(entry) }.value
         if let again { journal.append(again) }
         if !failures.isEmpty {
@@ -127,6 +166,13 @@ final class JobCenter {
         default: error.localizedDescription
         }
     }
+}
+
+extension JournalEntry {
+    /// "Undo Rename 2 items", with an ellipsis when undoing it asks for an administrator's password.
+    func undoTitle(_ suffix: String = "") -> String { "Undo \(title)\(suffix)" + (adminUndo == nil ? "" : "…") }
+    /// The same for an entry on the redo stack, which re-applies the change.
+    func redoTitle(_ suffix: String = "") -> String { "Redo \(title)\(suffix)" + (adminUndo == nil ? "" : "…") }
 }
 
 /// Set from the menu bar’s Cancel; read by the job’s worker thread.

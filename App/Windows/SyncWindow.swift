@@ -73,7 +73,6 @@ final class SyncModel {
 struct SyncView: View {
     @State var model: SyncModel
     let onApply: (SyncModel) -> Void
-    let onClose: () -> Void
     @State private var filter: DiffKind?
     @State private var selectedRow: SyncAction.ID?
 
@@ -174,11 +173,9 @@ struct SyncView: View {
                     }
                 }
             } buttons: {
-                Button("Close", role: .cancel) { onClose() }.keyboardShortcut(.cancelAction)
-                Button("Sync") { onApply(model) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.scanning || !model.actions.contains(where: \.enabled))
-                    .accessibilityIdentifier("sync-apply")
+                // Sync is in the toolbar: this window stays open to compare again, so its
+                // bottom edge may be off-screen. The footer only describes the plan.
+                EmptyView()
             }
         }
         .frame(minWidth: 760, minHeight: 500)
@@ -216,6 +213,16 @@ struct SyncView: View {
                     .labelStyle(.titleAndIcon)
                     .disabled(model.scanning)
                     .help("Compare the folders again")
+            }
+            ToolbarSpacer(.fixed)
+            ToolbarItem(placement: .primaryAction) {
+                Button { onApply(model) } label: { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(.glassProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.scanning || !model.actions.contains(where: \.enabled))
+                    .help("Make the changes listed")
+                    .accessibilityIdentifier("sync-apply")
             }
         }
         .task { await model.scan() }

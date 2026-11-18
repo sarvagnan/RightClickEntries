@@ -173,6 +173,13 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCTAssertTrue(waitForDisappearance(of: "ren-a.txt", in: window))
         XCTAssertTrue(item(named: "done-a.txt", in: window).exists)
         XCTAssertTrue(item(named: "done-b.txt", in: window).exists)
+
+        // Finder's menu offers Undo for the rename, and it puts the names back.
+        item(named: "done-b.txt", in: window).rightClick()
+        choose("Undo Rename 2 items")
+        XCTAssertTrue(waitForDisappearance(of: "done-a.txt", in: window))
+        XCTAssertTrue(item(named: "ren-a.txt", in: window).exists)
+        XCTAssertTrue(item(named: "ren-b.txt", in: window).exists)
     }
 
     func test13_changeDates() throws {

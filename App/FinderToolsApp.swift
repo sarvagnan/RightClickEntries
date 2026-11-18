@@ -79,6 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        app.jobs.withdrawUndo()
+    }
+
     /// Opening the app again (from /Applications, Spotlight or the Dock) shows its window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         app.showMain()
@@ -112,11 +116,11 @@ struct StatusMenu: View {
         }
         if let last = app.jobs.undoable.last {
             // The same shortcuts as Edit ▸ Undo/Redo … in Finder, so one action has one shortcut.
-            Button("Undo \(last.title)") { Task { await app.jobs.undoLast() } }
+            Button(last.undoTitle()) { Task { await app.jobs.undoLast() } }
                 .keyboardShortcut("z", modifiers: [.command, .option])
         }
         if let redo = app.jobs.redoable {
-            Button("Redo \(redo.title)") { Task { await app.jobs.redoLast() } }
+            Button(redo.redoTitle()) { Task { await app.jobs.redoLast() } }
                 .keyboardShortcut("z", modifiers: [.command, .option, .shift])
         }
         Button("Undo History") { app.showMain(.undo) }

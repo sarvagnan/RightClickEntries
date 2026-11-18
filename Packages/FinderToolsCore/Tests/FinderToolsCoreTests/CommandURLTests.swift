@@ -17,7 +17,8 @@ struct CommandURLTests {
 
     @Test(arguments: [MenuAction.copyPath(.hfs), .toggleFlag(.locked), .openWith(appPath: "/Applications/Ä.app"),
                       .checksums, .makeSymlink, .openInTerminal(appPath: "/x"),
-                      .rename, .compress(.tarXz, withPassword: true), .expand, .copyTo(folder: nil), .moveTo(folder: "/V/x")])
+                      .rename, .compress(.tarXz, withPassword: true), .expand, .copyTo(folder: nil), .moveTo(folder: "/V/x"),
+                      .undo(id: UUID())])
     func everyActionRoundTrips(_ action: MenuAction) throws {
         let envelope = CommandEnvelope(action: action, menuKind: .toolbar, selection: [], folder: nil)
         #expect(try CommandURL.decode(CommandURL.encode(envelope)) == envelope)

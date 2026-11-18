@@ -4,7 +4,7 @@ import Foundation
 public struct CommandEnvelope: Codable, Equatable, Sendable {
     /// Bump whenever the envelope or action meanings change, so a stale extension and a
     /// new host (or the reverse) fail loudly instead of doing the wrong thing.
-    public static let currentProtocolVersion = 4
+    public static let currentProtocolVersion = 5
 
     public var protocolVersion: Int
     public var action: MenuAction

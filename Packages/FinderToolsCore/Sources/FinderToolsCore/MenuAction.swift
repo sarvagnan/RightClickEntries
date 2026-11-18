@@ -1,3 +1,5 @@
+import Foundation
+
 /// What a menu item does. The extension sends the action itself to the host, so the host
 /// never needs to look anything up in the menu config.
 public enum MenuAction: Codable, Hashable, Sendable {
@@ -23,6 +25,9 @@ public enum MenuAction: Codable, Hashable, Sendable {
     case runScript(path: String, showsOutput: Bool)
     case showSizes
     case editACL
+    /// Undo the host's last file operation, offered in Finder's menu while it can be undone.
+    /// `id` is the operation's journal entry, so a stale menu never undoes something else.
+    case undo(id: UUID)
 }
 
 /// Which Finder menu a command came from. Raw values match `FIMenuKind`.

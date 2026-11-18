@@ -110,6 +110,13 @@ final class CommandRouter {
             case .editACL:
                 guard let item = items.first else { throw Failure("Nothing selected.") }
                 showACL(item)
+
+            case let .undo(id):
+                // Finder's menu offers the operation it last heard about; undo only that one.
+                guard let last = app.jobs.undoable.last, last.id == id else {
+                    throw Failure("That change can no longer be undone. Undo History in Finder Tools lists what can.")
+                }
+                await app.jobs.undoLast()
             }
         } catch {
             fail((error as? Failure)?.message ?? (error as? PathFormat.FormatError)?.description ?? error.localizedDescription)
@@ -169,7 +176,7 @@ final class CommandRouter {
                     await app.jobs.run("Change permissions") { _, _ in
                         let (commands, undo) = try FileAttributes.adminPermissionCommands(change, owner: owner, group: group, on: items)
                         try Admin.run(commands, reason: "Finder Tools needs to change the owner or permissions of \(what).")
-                        return JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo)
+                        return JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo, adminRedo: commands)
                     }
                 }
             }, onCancel: { [app] in app.windows.close(id) })
@@ -298,7 +305,7 @@ final class CommandRouter {
                     // Says what happened, rather than an empty list that looks as if nothing did.
                     if done { model.synced = actions.count }
                 }
-            }, onClose: { [app] in app.windows.close(id) })
+            })
         }
     }
 
@@ -376,15 +383,15 @@ final class CommandRouter {
                     if denied.isCancelled {
                         let path = PathFormat.posixPath(url)
                         await app.jobs.run("Change ACL as administrator") { _, _ in
-                            try Admin.run(Admin.replaceACL(entries, path: path),
-                                          reason: "Finder Tools needs to change the access control list of \(url.lastPathComponent).")
+                            let apply = Admin.replaceACL(entries, path: path)
+                            try Admin.run(apply, reason: "Finder Tools needs to change the access control list of \(url.lastPathComponent).")
                             return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [],
-                                                 adminUndo: Admin.replaceACL(previous, path: path))
+                                                 adminUndo: Admin.replaceACL(previous, path: path), adminRedo: apply)
                         }
                     }
                     model.reload()
                 }
-            }, onClose: { [app] in app.windows.close(id) })
+            })
         }
     }
 

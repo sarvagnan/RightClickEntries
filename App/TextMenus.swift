@@ -13,12 +13,25 @@ final class TextEditingState {
         var smartCopyPaste = false, quotes = false, dashes = false, links = false, replacement = false
     }
 
+    /// What the front window's own Undo and Redo would do, as their menu titles ("Undo
+    /// Typing"), or nil when it has nothing to undo or redo.
+    struct WindowUndo: Equatable {
+        var undo: String?
+        var redo: String?
+    }
+
     /// The settings of the field being edited, or nil when no text is being edited.
     private(set) var settings: Settings?
+    private(set) var windowUndo = WindowUndo()
 
     /// Called as the app updates its windows; cheap when nothing changed.
     func refresh() {
-        guard let view = NSApp.keyWindow?.firstResponder as? NSTextView, view.isEditable else {
+        let window = NSApp.keyWindow
+        let manager = window?.firstResponder?.undoManager ?? window?.undoManager
+        let undo = WindowUndo(undo: manager?.canUndo == true ? manager?.undoMenuItemTitle : nil,
+                              redo: manager?.canRedo == true ? manager?.redoMenuItemTitle : nil)
+        if windowUndo != undo { windowUndo = undo }
+        guard let view = window?.firstResponder as? NSTextView, view.isEditable else {
             if settings != nil { settings = nil }
             return
         }

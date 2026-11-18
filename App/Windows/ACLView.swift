@@ -77,7 +77,6 @@ final class ACLModel {
 struct ACLView: View {
     @State var model: ACLModel
     let onApply: (ACLModel) -> Void
-    let onClose: () -> Void
     @State private var showingAccess = false
 
     var body: some View {
@@ -93,11 +92,9 @@ struct ACLView: View {
                     Text("Earlier entries win. Apply asks for an administrator if the item isn’t yours.")
                 }
             } buttons: {
-                Button("Close", role: .cancel) { onClose() }.keyboardShortcut(.cancelAction)
-                Button("Apply") { onApply(model) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!model.hasChanges)
-                    .accessibilityIdentifier("acl-apply")
+                // Apply is in the toolbar: this window stays open after applying, so its bottom
+                // edge may be off-screen. The footer only explains.
+                EmptyView()
             }
         }
         .frame(minWidth: 720, minHeight: 520)
@@ -128,6 +125,15 @@ struct ACLView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+            }
+            ToolbarSpacer(.flexible)
+            ToolbarItem(placement: .primaryAction) {
+                Button("Apply") { onApply(model) }
+                    .buttonStyle(.glassProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.hasChanges)
+                    .help("Save the entries to the item")
+                    .accessibilityIdentifier("acl-apply")
             }
         }
     }

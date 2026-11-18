@@ -44,11 +44,22 @@ public struct JournalEntry: Codable, Hashable, Identifiable, Sendable {
     /// For operations done as an administrator: commands that reverse them, run behind the
     /// administrator prompt instead of `steps`.
     public var adminUndo: [Admin.Command]?
+    /// For operations done as an administrator: the commands that made the change, which Redo
+    /// runs again behind a new administrator prompt.
+    public var adminRedo: [Admin.Command]?
 
-    public init(title: String, steps: [UndoStep], adminUndo: [Admin.Command]? = nil) {
+    public init(title: String, steps: [UndoStep], adminUndo: [Admin.Command]? = nil, adminRedo: [Admin.Command]? = nil) {
         self.title = title
         self.steps = steps
         self.adminUndo = adminUndo
+        self.adminRedo = adminRedo
+    }
+
+    /// For an administrator entry: the entry that re-applies it once it's undone (its undo and
+    /// redo commands swapped), or nil when it can't be redone.
+    public var adminReversal: JournalEntry? {
+        guard let undo = adminUndo, let redo = adminRedo, !undo.isEmpty, !redo.isEmpty else { return nil }
+        return JournalEntry(title: title, steps: [], adminUndo: redo, adminRedo: undo)
     }
 }
 

@@ -338,7 +338,7 @@ final class GradingTests: XCTestCase, FinderDriving {
     // MARK: Flows
 
     /// Batch Rename: open → type the find text one key at a time → type the replacement →
-    /// Rename → the window closes → Undo from the menu bar.
+    /// Rename → the window closes → Undo from Finder's menu.
     func testG10_flowBatchRename() throws {
         let flow = FlowRecorder(task: "batch-rename", appearance: appearance)
         let window = openFolder(Self.fixtures)
@@ -384,15 +384,15 @@ final class GradingTests: XCTestCase, FinderDriving {
         let renamed = item(named: "done-a.txt", in: window).exists
         flow.event("Finder shows done-a.txt: \(renamed)")
 
-        let status = host.statusItems.firstMatch
-        if status.waitForExistence(timeout: 5) {
-            status.click()
-            sleep(1)
-            capture(XCUIScreen.main, "flow-rename-05-undo-menu")
-            let undo = status.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Undo '")).firstMatch
-            flow.event("menu bar extra offers: \(undo.exists ? undo.title : "no Undo item")")
-            if undo.exists { undo.click() } else { host.typeKey(.escape, modifierFlags: []) }
-        }
+        // Undo from where the change was made: Finder's menu offers it while it can be undone.
+        let renamedItem = item(named: "done-b.txt", in: window)
+        renamedItem.click()
+        rightClick(renamedItem.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Undo Rename 2 items")
+        sleep(1)
+        capture(XCUIScreen.main, "flow-rename-05-finder-undo")
+        let undo = finder.menuItems.matching(NSPredicate(format: "identifier == 'executePlugInCommand:' AND title BEGINSWITH 'Undo '")).firstMatch
+        flow.event("Finder's menu offers: \(undo.exists ? undo.title : "no Undo item")")
+        if undo.exists { undo.click() } else { finder.typeKey(.escape, modifierFlags: []) }
         let back = openFolder(Self.fixtures)
         flow.event("after Undo, ren-a.txt is back: \(itemQuery(named: "ren-a.txt", in: back).waitForExistence(timeout: 10))")
         flow.save(into: self)

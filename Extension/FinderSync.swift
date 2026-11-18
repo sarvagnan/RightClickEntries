@@ -16,6 +16,7 @@ final class FinderSync: FIFinderSync {
     override init() {
         super.init()
         Self.updateMonitoredDirectories()
+        UndoCache.shared.start()
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
@@ -48,11 +49,21 @@ final class FinderSync: FIFinderSync {
         let selection = selection(for: kind)
         let config = ConfigCache.shared.config
         let menu = MenuBuilder.menu(for: kind, selection: selection, config: config, action: #selector(runCommand(_:)))
+        // Undo the last Finder Tools change from where it was made. Not in the sidebar's menu,
+        // which is about the item clicked.
+        if kind != .sidebar, let undo = UndoCache.shared.current {
+            MenuBuilder.addUndo(undo, to: menu, kind: kind, action: #selector(runCommand(_:)))
+        }
         log.debug("Menu \(String(describing: kind), privacy: .public): \(selection.count) selected (\(selection.map(\.pathExtension).joined(separator: ","), privacy: .public)), \(config.entries.count) entries, \(menu.items.count) shown")
         return menu
     }
 
     @objc func runCommand(_ sender: AnyObject?) {
+        if let tag = (sender as? NSMenuItem)?.tag, let kind = MenuBuilder.undoKind(tag: tag) {
+            guard let undo = UndoCache.shared.current else { return }
+            Forwarder.send(CommandEnvelope(action: .undo(id: undo.id), menuKind: kind, selection: [], folder: nil))
+            return
+        }
         guard let tag = (sender as? NSMenuItem)?.tag,
               let (entry, kind) = MenuBuilder.decode(tag: tag, config: ConfigCache.shared.config) else {
             log.error("Menu action with an unknown tag")
