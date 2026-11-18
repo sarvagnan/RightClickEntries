@@ -14,7 +14,8 @@ final class SizeBrowserModel {
     private(set) var problem: Problem?
     /// Bumped after a removal so the list redraws (nodes are reference types).
     private(set) var revision = 0
-    let cancel = CancelFlag()
+    /// Replaced by each scan, so Scan Again works after Stop.
+    private(set) var cancel = CancelFlag()
 
     init(root: URL) { self.root = root }
 
@@ -25,6 +26,7 @@ final class SizeBrowserModel {
         problem = nil
         defer { scanning = false }
         let root = root
+        cancel = CancelFlag()
         let cancel = cancel
         let progress: @Sendable (SizeScanner.Progress) -> Void = { [weak self] value in
             Task { @MainActor in self?.scanned = value }
@@ -45,16 +47,16 @@ final class SizeBrowserModel {
         path.append(node)
     }
 
-    func removed(_ node: SizeNode) {
-        node.parent?.remove(node)
+    func removed(_ nodes: [SizeNode]) {
+        for node in nodes { node.parent?.remove(node) }
         revision += 1
     }
 }
 
 struct SizeBrowserView: View {
     @State var model: SizeBrowserModel
-    let onTrash: (SizeNode) -> Void
-    @State private var selection: SizeNode.ID?
+    let onTrash: ([SizeNode]) -> Void
+    @State private var selection: Set<SizeNode.ID> = []
 
     @FocusState private var listFocused: Bool
 
@@ -106,8 +108,9 @@ struct SizeBrowserView: View {
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
                             }
                         }
-                        // Drag an item out to Finder or another app.
-                        .draggable(node.url)
+                        // Drag items out to Finder or another app; dragging a selected row
+                        // drags the whole selection.
+                        .draggable(containerItemID: node.url.absoluteString)
                     }
                     .width(min: 180, ideal: 240)
                     TableColumn("Share") { node in
@@ -130,16 +133,20 @@ struct SizeBrowserView: View {
                     .width(min: 54, ideal: 64)
                     .alignment(.numeric)
                 }
+                .dragContainer(for: URL.self, itemID: \.absoluteString) { ids in ids.compactMap(URL.init(string:)) }
+                .dragContainerSelection(selectedNodes.map(\.url.absoluteString))
                 .contextMenu(forSelectionType: SizeNode.ID.self) { ids in
-                    if let id = ids.first, let node = current.children.first(where: { $0.id == id }) { menu(for: node) }
+                    let nodes = current.children.filter { ids.contains($0.id) }
+                    if !nodes.isEmpty { menu(for: nodes) }
                 } primaryAction: { ids in
-                    if let id = ids.first, let node = current.children.first(where: { $0.id == id }) { model.open(node) }
+                    if ids.count == 1, let node = current.children.first(where: { ids.contains($0.id) }) { model.open(node) }
                 }
+                .accessibilityLabel("Items in \(current.name), largest first")
                 .alternatingRowBackgrounds(.disabled)
                 .focused($listFocused)
                 // Edit ▸ Copy copies the selected item (and its path as text); Delete moves it to the Trash.
-                .onCopyCommand { selected.map { [.file(URL(filePath: $0.path))] } ?? [] }
-                .onDeleteCommand { selected.map(onTrash) }
+                .onCopyCommand { selectedNodes.map { .file($0.url) } }
+                .onDeleteCommand { if !selectedNodes.isEmpty { onTrash(selectedNodes) } }
                 .defaultFocus($listFocused, true)
                 // The table, not the footer's ? button, has focus when the window opens.
                 .task {
@@ -166,15 +173,12 @@ struct SizeBrowserView: View {
             .button("Enclosing Folder", key: .upArrow, enabled: model.path.count > 1) { model.path.removeLast() },
             .button("Open Folder", key: .downArrow, enabled: selected?.isDirectory == true) { selected.map(model.open) },
             .divider("open"),
-            .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: selected != nil) {
-                selected.map { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
+            .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: !selectedNodes.isEmpty) {
+                showInFinder(selectedNodes)
             },
-            .button("Copy Path", key: "c", modifiers: [.command, .option], enabled: selected != nil) {
-                guard let node = selected else { return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(node.path, forType: .string)
-            },
-            .button("Move to Trash", key: .delete, enabled: selected != nil) { selected.map(onTrash) },
+            .button(selectedNodes.count > 1 ? "Copy Paths" : "Copy Path", key: "c", modifiers: [.command, .option],
+                    enabled: !selectedNodes.isEmpty) { copyPaths(selectedNodes) },
+            .button("Move to Trash", key: .delete, enabled: !selectedNodes.isEmpty) { onTrash(selectedNodes) },
             .divider("scan"),
             .button("Scan Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
             .button("Stop Scanning", key: ".", enabled: model.scanning) { model.cancel.cancel() },
@@ -193,32 +197,40 @@ struct SizeBrowserView: View {
             }
             ToolbarSpacer(.fixed)
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { selected.map { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) } } label: {
+                Button { showInFinder(selectedNodes) } label: {
                     Label("Show in Finder", systemImage: "folder")
                 }
-                .disabled(selected == nil)
-                .help("Show the selected item in Finder")
+                .disabled(selectedNodes.isEmpty)
+                .help("Show the selected items in Finder")
                 .accessibilityIdentifier("sizes-show")
-                Button { selected.map(onTrash) } label: { Label("Move to Trash", systemImage: "trash") }
-                    .disabled(selected == nil)
-                    .help("Move the selected item to the Trash")
+                Button { onTrash(selectedNodes) } label: { Label("Move to Trash", systemImage: "trash") }
+                    .disabled(selectedNodes.isEmpty)
+                    .help("Move the selected items to the Trash")
                     .accessibilityIdentifier("sizes-trash")
             }
         }
         .task { if model.tree == nil { await model.scan() } }
     }
 
-    private var selected: SizeNode? { model.current?.children.first { $0.id == selection } }
+    private var selectedNodes: [SizeNode] { model.current?.children.filter { selection.contains($0.id) } ?? [] }
+    /// The one selected item, for commands that act on a single folder.
+    private var selected: SizeNode? { selectedNodes.count == 1 ? selectedNodes[0] : nil }
 
-    @ViewBuilder private func menu(for node: SizeNode) -> some View {
-        if node.isDirectory, !node.children.isEmpty { Button("Open") { model.open(node) } }
-        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
-        Button("Copy Path") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(node.path, forType: .string)
-        }
+    private func showInFinder(_ nodes: [SizeNode]) {
+        NSWorkspace.shared.activateFileViewerSelecting(nodes.map(\.url))
+    }
+
+    private func copyPaths(_ nodes: [SizeNode]) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(nodes.map(\.path).joined(separator: "\n"), forType: .string)
+    }
+
+    @ViewBuilder private func menu(for nodes: [SizeNode]) -> some View {
+        if nodes.count == 1, nodes[0].isDirectory, !nodes[0].children.isEmpty { Button("Open") { model.open(nodes[0]) } }
+        Button("Show in Finder") { showInFinder(nodes) }
+        Button(nodes.count > 1 ? "Copy Paths" : "Copy Path") { copyPaths(nodes) }
         Divider()
-        Button("Move to Trash") { onTrash(node) }
+        Button("Move to Trash") { onTrash(nodes) }
     }
 }
 

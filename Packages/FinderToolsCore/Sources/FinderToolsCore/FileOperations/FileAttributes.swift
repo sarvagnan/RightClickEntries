@@ -202,5 +202,10 @@ public struct PartialFailure: Error, Sendable {
     public var entry: JournalEntry
     public var underlying: any Error
 
+    public init(entry: JournalEntry, underlying: any Error) {
+        self.entry = entry
+        self.underlying = underlying
+    }
+
     public var message: String { (underlying as NSError).localizedDescription }
 }

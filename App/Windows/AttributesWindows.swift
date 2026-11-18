@@ -30,11 +30,13 @@ struct DateField: Identifiable {
 
 struct DatesView: View {
     let files: [URL]
-    let onApply: (FileAttributes.DateChange) -> Void
+    /// Applies the change; true when it succeeded (the window then closes).
+    let onApply: (FileAttributes.DateChange) async -> Bool
     let onCancel: () -> Void
     @State private var fields: [DateField]
+    @State private var applying = false
 
-    init(files: [URL], onApply: @escaping (FileAttributes.DateChange) -> Void, onCancel: @escaping () -> Void) {
+    init(files: [URL], onApply: @escaping (FileAttributes.DateChange) async -> Bool, onCancel: @escaping () -> Void) {
         self.files = files
         self.onApply = onApply
         self.onCancel = onCancel
@@ -63,22 +65,35 @@ struct DatesView: View {
             }
             .formStyle(.grouped)
             WindowFooter(command: .dates) {
-                Button("Set to Now") { onApply(.touch()) }
+                Button("Set to Now") { commit(.touch()) }
+                    .disabled(applying)
                     .help("Set Modified and Last Opened to now, like the touch command in Terminal")
             } buttons: {
+                if applying { ProgressView().controlSize(.small) }
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
-                Button("Apply") { onApply(change) }
+                Button("Apply") { commit(change) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(change.isEmpty)
+                    .disabled(change.isEmpty || applying)
                     .accessibilityIdentifier("dates-apply")
             }
         }
         .frame(minWidth: 580, minHeight: 360)
         .windowMenu("Dates", [
-            .button("Set to Now") { onApply(.touch()) },
-            .button("Apply", key: "s", enabled: !change.isEmpty) { onApply(change) },
+            .button("Set to Now", enabled: !applying) { commit(.touch()) },
+            .button("Apply", key: "s", enabled: !change.isEmpty && !applying) { commit(change) },
         ])
+    }
+
+    /// Keeps the window and its edits until the change succeeds; a failure or a dismissed
+    /// prompt leaves everything as it was, ready to try again.
+    private func commit(_ change: FileAttributes.DateChange) {
+        guard !applying else { return }
+        applying = true
+        Task {
+            _ = await onApply(change)
+            applying = false
+        }
     }
 
     private var change: FileAttributes.DateChange {
@@ -156,8 +171,10 @@ private struct DateRow: View {
 struct PermissionsView: View {
     let files: [URL]
     /// The new mode, plus a new owner and group (nil leaves them unchanged).
-    let onApply: (FileAttributes.PermissionChange, String?, String?) -> Void
+    /// Applies the change; true when it succeeded (the window then closes).
+    let onApply: (FileAttributes.PermissionChange, String?, String?) async -> Bool
     let onCancel: () -> Void
+    @State private var applying = false
     private let infos: [FileAttributes.Info]
     private let users: [String]
     private let groups: [String]
@@ -168,7 +185,8 @@ struct PermissionsView: View {
     @State private var group: String?
     @AppStorage("showsSpecialBits") private var showsSpecialBits = false
 
-    init(files: [URL], onApply: @escaping (FileAttributes.PermissionChange, String?, String?) -> Void, onCancel: @escaping () -> Void) {
+    init(files: [URL], onApply: @escaping (FileAttributes.PermissionChange, String?, String?) async -> Bool,
+         onCancel: @escaping () -> Void) {
         self.files = files
         self.onApply = onApply
         self.onCancel = onCancel
@@ -273,20 +291,31 @@ struct PermissionsView: View {
                     Text(files.count == 1 ? "" : "\(files.count) items get the same permissions.")
                 }
             } buttons: {
+                if applying { ProgressView().controlSize(.small) }
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
-                Button(needsAdmin ? "Apply as Administrator…" : "Apply") { onApply(.init(mode: mode, recursive: recursive), owner, group) }
+                Button(needsAdmin ? "Apply as Administrator…" : "Apply") { commit() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(octalInvalid)
+                    .disabled(octalInvalid || applying)
                     .accessibilityIdentifier("permissions-apply")
             }
         }
         .frame(minWidth: 520, minHeight: 400)
         .windowMenu("Permissions", [
-            .button(needsAdmin ? "Apply as Administrator…" : "Apply", key: "s", enabled: !octalInvalid) {
-                onApply(.init(mode: mode, recursive: recursive), owner, group)
-            },
+            .button(needsAdmin ? "Apply as Administrator…" : "Apply", key: "s", enabled: !octalInvalid && !applying) { commit() },
         ])
+    }
+
+    /// Keeps the window and its edits through the administrator prompt and the change; a
+    /// dismissed prompt or a failure leaves everything as it was, ready to try again.
+    private func commit() {
+        guard !applying else { return }
+        applying = true
+        let change = FileAttributes.PermissionChange(mode: mode, recursive: recursive)
+        Task {
+            _ = await onApply(change, owner, group)
+            applying = false
+        }
     }
 
     private func row<Who: View>(_ title: String, shift: Int, @ViewBuilder who: () -> Who) -> some View {

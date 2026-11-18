@@ -18,9 +18,15 @@ final class ACLModel {
         self.url = url
         isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? url.hasDirectoryPath
         principals = ACL.principals()
+        needsAdmin = (try? FileAttributes.read(url))?.isOwnedByCurrentUser == false
         accessUser = ACL.user(named: NSUserName())
         reload()
     }
+
+    /// True while Apply is running (and asking for an administrator).
+    var applying = false
+    /// The item isn't the person's own, so Apply asks for an administrator.
+    let needsAdmin: Bool
 
     var hasChanges: Bool { entries.map(comparable) != original.map(comparable) }
 
@@ -79,6 +85,9 @@ struct ACLView: View {
     let onApply: (ACLModel) -> Void
     @State private var showingAccess = false
 
+    /// Apply asks for an administrator when the item isn't the person's own; the title says so.
+    private var applyTitle: String { model.needsAdmin ? "Apply as Administrator…" : "Apply" }
+
     var body: some View {
         VStack(spacing: 0) {
             Group {
@@ -113,7 +122,7 @@ struct ACLView: View {
             .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
             .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },
             .divider("apply"),
-            .button("Apply", key: "s", enabled: model.hasChanges) { onApply(model) },
+            .button(applyTitle, key: "s", enabled: model.hasChanges && !model.applying) { onApply(model) },
         ])
         .toolbar {
             ToolbarItem {
@@ -128,10 +137,10 @@ struct ACLView: View {
             }
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .primaryAction) {
-                Button("Apply") { onApply(model) }
+                Button(applyTitle) { onApply(model) }
                     .buttonStyle(.glassProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!model.hasChanges)
+                    .disabled(!model.hasChanges || model.applying)
                     .help("Save the entries to the item")
                     .accessibilityIdentifier("acl-apply")
             }

@@ -7,6 +7,11 @@ import SwiftUI
 struct MenuBarCommands: Commands {
     let app: AppModel
 
+    /// The Finder Menu editor's preview is on screen, so its controls apply.
+    private var previewShown: Bool {
+        app.section == .menu && app.keyWindowMenu == nil && app.showsMenuPreview && app.menuEditor.previewFits
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { app.showSettings() }
@@ -93,6 +98,21 @@ struct MenuBarCommands: Commands {
             Button(app.showsMenuPreview && app.menuEditor.previewFits ? "Hide Menu Preview" : "Show Menu Preview") { app.showsMenuPreview.toggle() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(app.section != .menu || app.keyWindowMenu != nil || !app.menuEditor.previewFits)
+            // The preview's own controls, so they can be found from the menu bar too.
+            Menu("Preview Selection") {
+                ForEach(MenuEditorModel.builtInSamples, id: \.self) { path in
+                    Toggle((path as NSString).lastPathComponent, isOn: Binding(
+                        get: { app.menuEditor.previewSamples.map { $0.path(percentEncoded: false) } == [path] },
+                        set: { _ in app.menuEditor.previewSample(path) }))
+                }
+                Divider()
+                Button("Choose Files…") { app.menuEditor.choosePreviewFiles() }
+            }
+            .disabled(!previewShown)
+            Picker("Preview Menu", selection: Binding(get: { app.menuEditor.previewKind }, set: { app.menuEditor.previewKind = $0 })) {
+                ForEach(MenuKind.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .disabled(!previewShown)
             Divider()
             Button("Make Text Bigger") { app.textScaleStep += 1 }
                 .keyboardShortcut("+")

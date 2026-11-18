@@ -3,8 +3,10 @@ import SwiftUI
 
 struct TransferConflictView: View {
     @State var plan: TransferPlan
-    let onStart: (TransferPlan) -> Void
+    /// Runs the transfer; true when it succeeded (the window then closes).
+    let onStart: (TransferPlan) async -> Bool
     let onCancel: () -> Void
+    @State private var running = false
 
     private var conflicts: [TransferPlan.Item] { plan.conflicts }
     private var anyMerge: Bool { plan.items.contains { $0.hasConflict && $0.choice == .merge } }
@@ -65,8 +67,10 @@ struct TransferConflictView: View {
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
-                Button(plan.mode.verb) { onStart(plan) }
+                if running { ProgressView().controlSize(.small) }
+                Button(plan.mode.verb) { start() }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(running)
                     .accessibilityIdentifier("transfer-start")
             }
         }
@@ -80,8 +84,18 @@ struct TransferConflictView: View {
             }),
             .toggle("Verify Copies", isOn: plan.verify) { plan.verify.toggle() },
             .divider("go"),
-            .button(plan.mode.verb, key: .return) { onStart(plan) },
+            .button(plan.mode.verb, key: .return, enabled: !running) { start() },
         ])
+    }
+
+    /// Keeps the window and its choices until the transfer succeeds.
+    private func start() {
+        guard !running else { return }
+        running = true
+        Task {
+            _ = await onStart(plan)
+            running = false
+        }
     }
 
     /// How the incoming item compares with the one in the way: newer or older, and size.

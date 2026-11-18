@@ -193,6 +193,7 @@ struct SyncView: View {
                 NSPasteboard.general.setString(url.path(percentEncoded: false), forType: .string)
             },
             .divider("side"),
+            .button("Comparison Options…") { showingOptions = true },
             .button("Swap Sides") { model.swap() },
             .toggle("Compare Contents", isOn: model.compareContents) { model.compareContents.toggle() },
             .button("Compare Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
@@ -205,6 +206,7 @@ struct SyncView: View {
             ToolbarItem {
                 Button { showingOptions = true } label: { Label("Options", systemImage: "line.3.horizontal.decrease.circle") }
                     .labelStyle(.titleAndIcon)
+                    .help("Choose names to skip, and whether to compare file contents")
                     .popover(isPresented: $showingOptions, arrowEdge: .bottom) { options }
             }
             ToolbarSpacer(.fixed)

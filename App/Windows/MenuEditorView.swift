@@ -8,6 +8,34 @@ import UniformTypeIdentifiers
 final class MenuEditorModel {
     /// Whether the editor is wide enough to show the menu preview beside the rule.
     var previewFits = true
+    /// What the preview shows: Finder's menu for these items, in this kind of menu. Set from
+    /// the preview's controls and from View ▸ Preview Selection / Preview Menu.
+    var previewSamples: [URL] = [URL(filePath: "/Users/Shared/photo.jpg")]
+    var previewKind = MenuKind.items
+
+    static let builtInSamples = ["/Users/Shared/photo.jpg", "/Users/Shared/notes.txt", "/Users/Shared/report.pdf",
+                                 "/Users/Shared/archive.zip", "/Users/Shared/Folder/", "/Applications/Safari.app/"]
+
+    func previewSample(_ path: String) {
+        previewSamples = [URL(filePath: path, directoryHint: path.hasSuffix("/") ? .isDirectory : .notDirectory)]
+    }
+
+    func setPreviewSamples(_ urls: [URL]) {
+        previewSamples = urls.map { url in
+            let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            return URL(filePath: url.path(percentEncoded: false), directoryHint: isFolder ? .isDirectory : .notDirectory)
+        }
+    }
+
+    func choosePreviewFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Preview"
+        panel.message = "Choose files or folders to see the menu Finder would show for them."
+        guard panel.runModal() == .OK else { return }
+        setPreviewSamples(panel.urls)
+    }
 
     var layout: MenuLayout {
         didSet {
@@ -229,7 +257,7 @@ struct MenuEditorView: View {
             // The preview needs room beside the editor; in a narrow window it steps aside.
             if showsPreview, model.previewFits {
                 Divider()
-                MenuPreview(layout: model.layout, context: model.context)
+                MenuPreview(model: model, layout: model.layout, context: model.context)
                     .frame(width: 260)
             }
         }
@@ -954,27 +982,26 @@ func title(of item: LayoutItem) -> String {
 
 /// The menu Finder would show for a sample selection, drawn like a menu.
 private struct MenuPreview: View {
+    @Bindable var model: MenuEditorModel
     let layout: MenuLayout
     let context: MenuContext
-    @State private var samples: [URL] = [URL(filePath: "/Users/Shared/photo.jpg")]
-    @State private var kind = MenuKind.items
     @State private var dropTargeted = false
+    private var samples: [URL] { model.previewSamples }
+    private var kind: MenuKind { model.previewKind }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Preview").font(.headline)
             HStack(spacing: 6) {
                 Menu(sampleTitle) {
-                    ForEach(Self.builtInSamples, id: \.self) { path in
-                        Button((path as NSString).lastPathComponent) {
-                            samples = [URL(filePath: path, directoryHint: path.hasSuffix("/") ? .isDirectory : .notDirectory)]
-                        }
+                    ForEach(MenuEditorModel.builtInSamples, id: \.self) { path in
+                        Button((path as NSString).lastPathComponent) { model.previewSample(path) }
                     }
                     Divider()
-                    Button("Choose Files…") { choose() }
+                    Button("Choose Files…") { model.choosePreviewFiles() }
                 }
                 .fixedSize()
-                Picker("Menu", selection: $kind) {
+                Picker("Menu", selection: $model.previewKind) {
                     ForEach(MenuKind.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
@@ -994,10 +1021,7 @@ private struct MenuPreview: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(dropTargeted ? Color.accentColor.opacity(0.08) : Color(nsColor: .windowBackgroundColor))
         .dropDestination(for: URL.self) { urls, _ in
-            samples = urls.map { url in
-                let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                return URL(filePath: url.path(percentEncoded: false), directoryHint: isFolder ? .isDirectory : .notDirectory)
-            }
+            model.setPreviewSamples(urls)
             return true
         } isTargeted: { dropTargeted = $0 }
     }
@@ -1032,9 +1056,6 @@ private struct MenuPreview: View {
 
     private enum Line { case item(String, String?, submenu: Bool), separator }
 
-    static let builtInSamples = ["/Users/Shared/photo.jpg", "/Users/Shared/notes.txt", "/Users/Shared/report.pdf",
-                                 "/Users/Shared/archive.zip", "/Users/Shared/Folder/", "/Applications/Safari.app/"]
-
     private var sampleTitle: String {
         switch samples.count {
         case 0: "No selection"
@@ -1058,15 +1079,4 @@ private struct MenuPreview: View {
         }
     }
 
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Preview"
-        guard panel.runModal() == .OK else { return }
-        samples = panel.urls.map { url in
-            let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            return URL(filePath: url.path(percentEncoded: false), directoryHint: isFolder ? .isDirectory : .notDirectory)
-        }
-    }
 }

@@ -9,6 +9,9 @@ import SwiftUI
 @MainActor
 final class WindowManager: NSObject, NSWindowDelegate {
     private var windows: [String: NSWindow] = [:]
+    /// For windows that hold unapplied edits: returns the question to ask before closing
+    /// (⌘W or the close button), or nil when there's nothing to lose.
+    var unappliedChanges: [String: @MainActor () -> String?] = [:]
     private var alerts = 0
 
     /// Runs a modal alert as a regular, frontmost app, without blocking other commands.
@@ -237,8 +240,25 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
     }
 
+    /// A window with unapplied edits asks first; Keep Editing is the default.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let id = sender.identifier?.rawValue, let question = unappliedChanges[id]?() else { return true }
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = "Your changes haven’t been applied. If you close the window, they’re lost."
+        alert.addButton(withTitle: "Keep Editing")
+        alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+        alert.beginSheetModal(for: sender) { [weak self] response in
+            guard response == .alertSecondButtonReturn else { return }
+            self?.unappliedChanges[id] = nil
+            sender.close()
+        }
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
+        unappliedChanges[id] = nil
         if let tabs = window.contentViewController as? NSTabViewController {
             UserDefaults.standard.set(tabs.selectedTabViewItemIndex, forKey: "settingsTab")
         }
