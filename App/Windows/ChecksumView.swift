@@ -93,16 +93,27 @@ final class ChecksumModel {
         !stopped && rows.contains { $0.digests.isEmpty && $0.error == nil }
     }
 
-    /// Which file and algorithm the pasted value matches, if any.
-    var matchDescription: (matched: Bool, text: String)? {
-        guard !Checksum.normalize(pasted).isEmpty else { return nil }
-        for row in rows {
-            if let algorithm = Checksum.matches(pasted, in: row.digests).first {
-                return (true, "Matches the \(algorithm.title) of \(row.url.lastPathComponent)")
+    enum MatchState { case matched, mismatch, invalid, pending }
+
+    /// Which file and algorithm the pasted value matches; or that it doesn't; or that it isn't
+    /// a checksum at all (told apart, so a typo never reads as a failed integrity check).
+    var matchDescription: (state: MatchState, text: String)? {
+        switch Checksum.parse(pasted) {
+        case .empty:
+            return nil
+        case .notHex:
+            return (.invalid, "Not a checksum: checksums use only the digits 0–9 and the letters a–f")
+        case let .wrongLength(count):
+            return (.invalid, "\(count) characters so far. MD5 has 32, SHA-1 40, SHA-256 64")
+        case .digest:
+            for row in rows {
+                if let algorithm = Checksum.matches(pasted, in: row.digests).first {
+                    return (.matched, "Matches the \(algorithm.title) of \(row.url.lastPathComponent)")
+                }
             }
+            let done = rows.allSatisfy { !$0.digests.isEmpty || $0.error != nil }
+            return done ? (.mismatch, "Doesn’t match any checksum") : (.pending, "No match yet…")
         }
-        let done = rows.allSatisfy { !$0.digests.isEmpty || $0.error != nil }
-        return (false, done ? "Doesn’t match any checksum" : "No match yet…")
     }
 }
 
@@ -239,13 +250,22 @@ struct ChecksumView: View {
     }
 
     private var matchColor: Color {
-        guard let match = model.matchDescription else { return .secondaryText }
-        return match.matched ? .successText : .dangerText
+        switch model.matchDescription?.state {
+        case nil, .pending: .secondaryText
+        case .matched: .successText
+        case .mismatch: .dangerText
+        case .invalid: .warningText
+        }
     }
 
     private var matchSymbol: String {
-        guard let match = model.matchDescription else { return "doc.on.clipboard" }
-        return match.matched ? "checkmark.circle.fill" : "xmark.circle.fill"
+        switch model.matchDescription?.state {
+        case nil: "doc.on.clipboard"
+        case .pending: "hourglass"
+        case .matched: "checkmark.circle.fill"
+        case .mismatch: "xmark.circle.fill"
+        case .invalid: "exclamationmark.triangle.fill"
+        }
     }
 }
 

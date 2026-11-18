@@ -7,6 +7,9 @@ struct CommandGuideView: View {
     @Bindable var app: AppModel
     /// Kept between launches, like the rest of the window's state.
     @AppStorage("guideSearch") private var search = ""
+    /// How far the list was scrolled, kept between launches.
+    @AppStorage("guideScrollOffset") private var savedOffset = -1.0
+    @State private var position = ScrollPosition()
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -26,7 +29,11 @@ struct CommandGuideView: View {
                     }
                 }
             }
-            .onAppear { if let command = app.guideCommand { proxy.scrollTo(command, anchor: .center) } }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in savedOffset = y }
+            // Back where it was left; or, when a ? button opened it at a command, at that command.
+            .onAppear { restoreScroll(proxy) }
+            .onChange(of: app.guideRevealsCommand) { if app.guideRevealsCommand { restoreScroll(proxy) } }
             .overlay {
                 if matching.isEmpty {
                     EmptyState("No Matches", systemImage: "magnifyingglass",
@@ -53,6 +60,15 @@ struct CommandGuideView: View {
         .toolbar { PaneTitle("Command Guide") }
         .onAppear { handle(app.paneRequest) }
         .onChange(of: app.paneRequest) { handle(app.paneRequest) }
+    }
+
+    private func restoreScroll(_ proxy: ScrollViewProxy) {
+        if !app.guideRevealsCommand, savedOffset >= 0 {
+            position.scrollTo(y: savedOffset)
+        } else if let command = app.guideCommand {
+            proxy.scrollTo(command, anchor: .center)
+        }
+        app.guideRevealsCommand = false
     }
 
     /// Edit ▸ Find ▸ Find Command…

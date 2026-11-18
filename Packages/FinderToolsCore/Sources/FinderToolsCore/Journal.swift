@@ -16,6 +16,8 @@ public enum UndoStep: Codable, Hashable, Sendable {
     case removedEmptyFolder(path: String)
     /// The ACL before a change, as `acl_to_text` wrote it (nil: there was none).
     case acl(path: String, text: String?)
+    /// A Finder flag (Hidden, Locked …) as it was before; undo sets it back.
+    case flag(path: String, flag: FileFlag, was: Bool)
 }
 
 public struct SavedAttributes: Codable, Hashable, Sendable {
@@ -193,6 +195,10 @@ public enum Undo {
             let current = ACL.text(URL(filePath: path))
             try ACL.restore(text: text, on: URL(filePath: path))
             return [.acl(path: path, text: current)]
+        case let .flag(path, flag, was):
+            let current = try Flags.value(flag, of: URL(filePath: path))
+            try Flags.set(flag, to: was, on: URL(filePath: path))
+            return [.flag(path: path, flag: flag, was: current)]
         }
     }
 
@@ -218,6 +224,8 @@ public enum Undo {
             try fileManager.createDirectory(atPath: path, withIntermediateDirectories: true)
         case let .acl(path, text):
             try ACL.restore(text: text, on: URL(filePath: path))
+        case let .flag(path, flag, was):
+            try Flags.set(flag, to: was, on: URL(filePath: path))
         }
     }
 
@@ -251,17 +259,21 @@ extension UndoStep {
         case let .attributes(path, _): path
         case let .removedEmptyFolder(path): path
         case let .acl(path, _): path
+        case let .flag(path, _, _): path
         }
     }
 }
 
 /// Moves several items at once in two phases (each to a temporary name, then to its final
-/// name), so swaps, cycles and case-only renames work. Rolls back on failure.
+/// name), so swaps, cycles and case-only renames work. Rolls back on failure, and on Stop
+/// (`isCancelled`, checked before each move), so it's all or nothing.
 public enum BatchMove {
-    public static func apply(_ moves: [(from: URL, to: URL)], fileManager: FileManager = .default) throws {
+    public static func apply(_ moves: [(from: URL, to: URL)], fileManager: FileManager = .default,
+                             isCancelled: () -> Bool = { false }) throws {
         var staged: [(temp: URL, from: URL, to: URL)] = []
         do {
             for (index, move) in moves.enumerated() {
+                if isCancelled() { throw CancellationError() }
                 let from = URL(filePath: PathFormat.posixPath(move.from))
                 let temp = from.deletingLastPathComponent().appending(path: ".ft-move-\(UUID().uuidString)-\(index)")
                 try fileManager.moveItem(at: from, to: temp)
@@ -274,6 +286,7 @@ public enum BatchMove {
         var done: [(temp: URL, from: URL, to: URL)] = []
         do {
             for item in staged {
+                if isCancelled() { throw CancellationError() }
                 if (try? fileManager.attributesOfItem(atPath: item.to.path(percentEncoded: false))) != nil {
                     throw UndoError.occupied(item.to.path(percentEncoded: false))
                 }

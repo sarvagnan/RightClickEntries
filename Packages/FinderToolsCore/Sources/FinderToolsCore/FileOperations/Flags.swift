@@ -30,10 +30,28 @@ public enum Flags {
     /// mixed selection ends up consistent. Returns the value that was set.
     @discardableResult
     public static func toggle(_ flag: FileFlag, on urls: [URL]) throws -> Bool {
-        guard let first = urls.first else { return false }
+        try toggleRecording(flag, on: urls).value
+    }
+
+    /// Toggles like `toggle`, and returns the journal entry that undoes it. A failure partway
+    /// throws `PartialFailure` with what was changed so far.
+    public static func toggleRecording(_ flag: FileFlag, on urls: [URL]) throws -> (value: Bool, entry: JournalEntry) {
+        guard let first = urls.first else { return (false, JournalEntry(title: "", steps: [])) }
         let newValue = try !value(flag, of: first)
-        for url in urls { try set(flag, to: newValue, on: url) }
-        return newValue
+        let what = urls.count == 1 ? "“\(first.lastPathComponent)”" : "\(urls.count) Items"
+        let title = "\(flag.verb(newValue)) \(what)"
+        var steps: [UndoStep] = []
+        for url in urls {
+            let was = try value(flag, of: url)
+            do {
+                try set(flag, to: newValue, on: url)
+            } catch {
+                guard !steps.isEmpty else { throw error }
+                throw PartialFailure(entry: JournalEntry(title: title, steps: steps), underlying: error)
+            }
+            if was != newValue { steps.append(.flag(path: PathFormat.posixPath(url), flag: flag, was: was)) }
+        }
+        return (newValue, JournalEntry(title: title, steps: steps))
     }
 }
 

@@ -519,7 +519,9 @@ extension Text {
 }
 
 /// Asks for a name in a popover: a labelled field, a line on what happens, and a warning when
-/// the name is already taken (then the button says Replace). Return saves, Escape cancels.
+/// the name is already taken. Return saves a new name; a taken name is replaced only by
+/// clicking Replace, never by Return. Escape cancels. A name typed and then left (the popover
+/// closes when you click elsewhere) comes back the next time the popover opens.
 struct NamePopover: View {
     let title: String
     let label: String
@@ -532,6 +534,8 @@ struct NamePopover: View {
     let cancel: () -> Void
     @State private var name = ""
     @FocusState private var focused: Bool
+    /// Unfinished names, by popover title, until saved or cancelled.
+    @MainActor private static var drafts: [String: String] = [:]
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
     private var taken: Bool { existing.contains(trimmed) }
@@ -544,7 +548,8 @@ struct NamePopover: View {
                     .labelsHidden()
                     .frame(width: 200)
                     .focused($focused)
-                    .onSubmit { if !trimmed.isEmpty { save(trimmed) } }
+                    .onSubmit { if !trimmed.isEmpty, !taken { finish(save, trimmed) } }
+                    .onChange(of: name) { Self.drafts[title] = name }
             }
             Text(taken ? existingNote(trimmed) : note)
                 .font(.callout)
@@ -552,14 +557,27 @@ struct NamePopover: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button(taken ? "Replace" : actionTitle) { save(trimmed) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(trimmed.isEmpty)
+                Button("Cancel") { Self.drafts[title] = nil; cancel() }.keyboardShortcut(.cancelAction)
+                if taken {
+                    // Not the default button: replacing takes a deliberate click.
+                    Button("Replace") { finish(save, trimmed) }
+                } else {
+                    Button(actionTitle) { finish(save, trimmed) }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(trimmed.isEmpty)
+                }
             }
         }
         .padding(16)
         .frame(width: 340)
-        .onAppear { focused = true }
+        .onAppear {
+            name = Self.drafts[title] ?? ""
+            focused = true
+        }
+    }
+
+    private func finish(_ save: (String) -> Void, _ name: String) {
+        Self.drafts[title] = nil
+        save(name)
     }
 }

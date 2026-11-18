@@ -166,9 +166,16 @@ final class AppModel {
 
     /// Opens the Command Guide, at `command` if one is given.
     func showGuide(_ command: BuiltIn? = nil) {
-        if let command { guideCommand = command }
+        if let command {
+            guideCommand = command
+            guideRevealsCommand = true
+        }
         showMain(.guide)
     }
+
+    /// Set when the Guide was opened at a command (a ? button), so its list scrolls to that
+    /// command instead of back to where it was left.
+    var guideRevealsCommand = false
 
     func showSetup() {
         showMain(.setup)

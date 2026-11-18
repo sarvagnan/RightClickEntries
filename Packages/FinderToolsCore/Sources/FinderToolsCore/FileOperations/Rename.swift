@@ -320,11 +320,13 @@ public enum Renamer {
     // MARK: Applying
 
     /// Renames every changed item (two-phase, so swaps and case-only changes work) and
-    /// returns the journal entry. Refuses a plan that still has issues.
-    public static func apply(_ plan: RenamePlan, fileManager: FileManager = .default) throws -> JournalEntry {
+    /// returns the journal entry. Refuses a plan that still has issues. Stop (`isCancelled`)
+    /// puts back every name already changed.
+    public static func apply(_ plan: RenamePlan, fileManager: FileManager = .default,
+                             isCancelled: () -> Bool = { false }) throws -> JournalEntry {
         guard plan.canApply else { throw RenamePlanNotReady() }
         let changes = plan.changes
-        try BatchMove.apply(changes.map { ($0.source, $0.destination) }, fileManager: fileManager)
+        try BatchMove.apply(changes.map { ($0.source, $0.destination) }, fileManager: fileManager, isCancelled: isCancelled)
         let title = changes.count == 1 ? "Rename \(changes[0].source.lastPathComponent)" : "Rename \(changes.count) Items"
         return JournalEntry(title: title, steps: changes.map {
             .renamed(from: $0.source.path(percentEncoded: false), to: $0.destination.path(percentEncoded: false))

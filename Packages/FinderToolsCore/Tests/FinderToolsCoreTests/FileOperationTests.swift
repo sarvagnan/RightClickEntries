@@ -148,3 +148,54 @@ struct ChecksumTests {
         #expect(Checksum.matches("", in: digests).isEmpty)
     }
 }
+
+@Suite struct PastedChecksumTests {
+    private let md5 = "d41d8cd98f00b204e9800998ecf8427e"
+
+    @Test func readsDigestsAndSeparators() {
+        #expect(Checksum.parse(md5.uppercased()) == .digest(md5))
+        #expect(Checksum.parse("d4:1d:8c:d9:8f:00:b2:04:e9:80:09:98:ec:f8:42:7e") == .digest(md5))
+        #expect(Checksum.parse("\(md5)  empty.txt") == .digest(md5))
+        #expect(Checksum.parse("MD5 (empty.txt) = \(md5)") == .digest(md5))
+    }
+
+    @Test func tellsMalformedFromPartial() {
+        #expect(Checksum.parse("") == .empty)
+        #expect(Checksum.parse("  ") == .empty)
+        #expect(Checksum.parse("d41d8") == .wrongLength(5))
+        #expect(Checksum.parse("d41d8x") == .notHex)
+        #expect(Checksum.matches("d41d8x", in: [.md5: md5]).isEmpty)
+        #expect(Checksum.matches(md5, in: [.md5: md5]) == [.md5])
+    }
+}
+
+@Suite struct BatchMoveStopTests {
+    @Test func stopPutsEveryNameBack() throws {
+        let fixture = try Fixture()
+        let a = try fixture.file("a.txt"), b = try fixture.file("b.txt")
+        var checks = 0
+        #expect(throws: CancellationError.self) {
+            try BatchMove.apply([(a, fixture.root.appending(path: "x.txt")), (b, fixture.root.appending(path: "y.txt"))],
+                                isCancelled: { checks += 1; return checks > 3 })
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: fixture.root.path(percentEncoded: false)).sorted()
+        #expect(names == ["a.txt", "b.txt"])
+    }
+}
+
+@Suite struct FlagUndoTests {
+    @Test func toggledFlagUndoesAndRedoes() throws {
+        let fixture = try Fixture()
+        let a = try fixture.file("a.txt"), b = try fixture.file("b.txt")
+        let (value, entry) = try Flags.toggleRecording(.hidden, on: [a, b])
+        #expect(value == true)
+        #expect(entry.title == "Hide 2 Items")
+        #expect(try Flags.value(.hidden, of: a) && Flags.value(.hidden, of: b))
+        let (redo, failures) = Undo.reverse(entry)
+        #expect(failures.isEmpty)
+        #expect(try !Flags.value(.hidden, of: a) && !Flags.value(.hidden, of: b))
+        _ = try #require(redo).steps.isEmpty == false
+        _ = Undo.reverse(try #require(redo))
+        #expect(try Flags.value(.hidden, of: a))
+    }
+}

@@ -67,6 +67,7 @@ struct UndoPane: View {
         case .trashed?: return "trash"
         case let .attributes(_, saved)?: return saved.permissions != nil ? "lock.shield" : "calendar"
         case .acl?: return "person.2.badge.key"
+        case .flag?: return "flag"
         case .removedEmptyFolder?, nil: return "arrow.uturn.backward"
         }
     }
@@ -83,6 +84,7 @@ struct UndoPane: View {
             case .attributes: "changed"
             case .removedEmptyFolder: "folder removed"
             case .acl: "ACL changed"
+            case .flag: "flag changed"
             }
             counts[kind, default: 0] += 1
         }

@@ -59,6 +59,16 @@ public enum PathStyle: String, Codable, CaseIterable, Sendable {
 public enum FileFlag: String, Codable, CaseIterable, Sendable {
     case hidden, extensionHidden, locked, excludedFromBackup
 
+    /// The operation's name, for Undo: "Lock", "Show Extension of" …
+    public func verb(_ on: Bool) -> String {
+        switch self {
+        case .hidden: on ? "Hide" : "Unhide"
+        case .extensionHidden: on ? "Hide Extension of" : "Show Extension of"
+        case .locked: on ? "Lock" : "Unlock"
+        case .excludedFromBackup: on ? "Exclude from Time Machine" : "Include in Time Machine"
+        }
+    }
+
     public var title: String {
         switch self {
         case .hidden: "Hidden"

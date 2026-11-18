@@ -48,13 +48,23 @@ final class CommandRouter {
                 guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else {
                     throw Failure("The template “\(template)” is gone. Add it again in Finder Tools ▸ Templates.")
                 }
-                _ = try NewFile.create(from: source, in: folder)
+                let file = try NewFile.create(from: source, in: folder)
+                app.jobs.record(JournalEntry(title: "New File “\(file.lastPathComponent)”",
+                                             steps: [.created(path: PathFormat.posixPath(file))]))
 
             case .makeSymlink:
-                _ = try Symlink.create(for: items)
+                let links = try Symlink.create(for: items)
+                app.jobs.record(JournalEntry(title: links.count == 1 ? "Make Symlink “\(links[0].lastPathComponent)”" : "Make \(links.count) Symlinks",
+                                             steps: links.map { .created(path: PathFormat.posixPath($0)) }))
 
             case let .toggleFlag(flag):
-                _ = try Flags.toggle(flag, on: items)
+                do {
+                    let (_, entry) = try Flags.toggleRecording(flag, on: items)
+                    if !entry.steps.isEmpty { app.jobs.record(entry) }
+                } catch let partial as PartialFailure {
+                    app.jobs.record(partial.entry)
+                    throw partial.underlying
+                }
 
             case .checksums:
                 let files = items.filter { !$0.hasDirectoryPath }
@@ -133,8 +143,8 @@ final class CommandRouter {
             RenameView(model: model, onRename: { [app] plan in
                 model.isRenaming = true
                 Task {
-                    let renamed = await app.jobs.run(plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items") { _, _ in
-                        try Renamer.apply(plan)
+                    let renamed = await app.jobs.run(plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items") { _, cancel in
+                        try Renamer.apply(plan, isCancelled: { cancel.isCancelled })
                     }
                     model.isRenaming = false
                     if renamed { app.windows.close(id) } else { model.updatePlan() }

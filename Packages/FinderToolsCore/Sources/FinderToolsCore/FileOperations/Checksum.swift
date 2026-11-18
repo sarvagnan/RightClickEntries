@@ -59,10 +59,34 @@ public enum Checksum {
         pasted.lowercased().filter { $0.isHexDigit }
     }
 
+    /// What a pasted value is: a digest to compare, or why it can't be one.
+    public enum Pasted: Equatable, Sendable {
+        case empty
+        /// Lowercase hex of a length some algorithm produces.
+        case digest(String)
+        /// Characters other than hex digits and separators, and no digest among them.
+        case notHex
+        /// Only hex digits, but a length no algorithm produces (often a partial paste).
+        case wrongLength(Int)
+    }
+
+    /// Reads a pasted checksum. Spaces, colons and dashes between digits are ignored; a digest
+    /// inside other text (`sha256sum` output, "SHA256 (file) = …") is found.
+    public static func parse(_ pasted: String) -> Pasted {
+        let lengths = Set(ChecksumAlgorithm.allCases.map(\.hexLength))
+        let compact = pasted.lowercased().filter { !$0.isWhitespace && $0 != ":" && $0 != "-" }
+        if compact.isEmpty { return .empty }
+        if compact.allSatisfy(\.isHexDigit) {
+            return lengths.contains(compact.count) ? .digest(compact) : .wrongLength(compact.count)
+        }
+        let tokens = pasted.lowercased().split { !$0.isHexDigit }
+        if let token = tokens.first(where: { lengths.contains($0.count) }) { return .digest(String(token)) }
+        return .notHex
+    }
+
     /// The algorithms whose digest equals the pasted value.
     public static func matches(_ pasted: String, in digests: [ChecksumAlgorithm: String]) -> [ChecksumAlgorithm] {
-        let value = normalize(pasted)
-        guard !value.isEmpty else { return [] }
+        guard case let .digest(value) = parse(pasted) else { return [] }
         return ChecksumAlgorithm.allCases.filter { digests[$0] == value }
     }
 }
