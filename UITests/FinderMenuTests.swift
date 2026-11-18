@@ -176,7 +176,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
 
         // Finder's menu offers Undo for the rename, and it puts the names back.
         item(named: "done-b.txt", in: window).rightClick()
-        choose("Undo Rename 2 items")
+        choose("Undo Rename 2 Items")
         XCTAssertTrue(waitForDisappearance(of: "done-a.txt", in: window))
         XCTAssertTrue(item(named: "ren-a.txt", in: window).exists)
         XCTAssertTrue(item(named: "ren-b.txt", in: window).exists)

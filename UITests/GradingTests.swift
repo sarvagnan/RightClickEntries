@@ -387,7 +387,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         // Undo from where the change was made: Finder's menu offers it while it can be undone.
         let renamedItem = item(named: "done-b.txt", in: window)
         renamedItem.click()
-        rightClick(renamedItem.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Undo Rename 2 items")
+        rightClick(renamedItem.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Undo Rename 2 Items")
         sleep(1)
         capture(XCUIScreen.main, "flow-rename-05-finder-undo")
         let undo = finder.menuItems.matching(NSPredicate(format: "identifier == 'executePlugInCommand:' AND title BEGINSWITH 'Undo '")).firstMatch
