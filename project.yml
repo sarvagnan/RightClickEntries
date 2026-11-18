@@ -75,6 +75,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # A slightly deeper blue than the system's in Light, so white labels on accent
+        # fills (default buttons, selected segments) reach 4.5:1; Dark keeps the system blue.
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
   FinderToolsExtension:
     type: app-extension

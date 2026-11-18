@@ -266,7 +266,8 @@ struct MenuEditorView: View {
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .toolbar {
             PaneTitle("Finder Menu")
-            ToolbarItemGroup(placement: .primaryAction) {
+            // Showing the preview is a view setting, so it sits apart from the rule commands.
+            ToolbarItem(placement: .primaryAction) {
                 // Brings the menu preview back (or hides it); the same as View ▸ Show Menu Preview.
                 // Off and dimmed when the window is too narrow for it, so it never claims to show
                 // a preview that isn't there.
@@ -276,6 +277,9 @@ struct MenuEditorView: View {
                 .disabled(!model.previewFits)
                 .help(!model.previewFits ? "Make the window wider to show the menu preview"
                       : showsPreview ? "Hide the menu preview" : "Show the menu preview")
+            }
+            ToolbarSpacer(.fixed)
+            ToolbarItemGroup(placement: .primaryAction) {
                 Button { model.addRule() } label: { Label("New Rule", systemImage: "plus") }
                     .labelStyle(.titleAndIcon)
                     .help("Add a rule")
@@ -384,6 +388,11 @@ private struct RuleEditor: View {
                             .labelsHidden()
                             .textFieldStyle(.plain)
                             .font(.title2.weight(.semibold))
+                            // A field's edge, so the name reads as editable before it's clicked.
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
                             .accessibilityIdentifier("rule-name")
                     }
                     Spacer()
@@ -688,9 +697,17 @@ private struct CommandPicker: View {
             .contextMenu(forSelectionType: BuiltIn.self) { _ in } primaryAction: { picked in
                 if let command = picked.first { add(command) }
             }
+            .overlay {
+                if matching.isEmpty {
+                    EmptyState("No Matches", systemImage: "magnifyingglass",
+                               description: Text("No command mentions “\(search)”. Try another word, or clear the search.")) {
+                        Button("Clear Search") { search = "" }
+                    }
+                }
+            }
             Divider()
             HStack {
-                Text("Double-click to add").font(.callout).foregroundStyle(Color.secondaryText)
+                Text(matching.isEmpty ? "No commands to add" : "Double-click to add").font(.callout).foregroundStyle(Color.secondaryText)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add") { selection.map(add) }

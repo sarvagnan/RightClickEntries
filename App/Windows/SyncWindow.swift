@@ -102,6 +102,10 @@ struct SyncView: View {
                     }
                     .pickerStyle(.segmented)
                     .fixedSize()
+                    // With nothing to sync there's nothing to filter: the row keeps its height
+                    // (so the table stays put) but the lone "All (0)" segment isn't shown.
+                    .opacity(model.actions.isEmpty ? 0 : 1)
+                    .accessibilityHidden(model.actions.isEmpty)
                     Spacer()
                 }
                 .padding(.horizontal, 16)
@@ -166,7 +170,9 @@ struct SyncView: View {
             WindowFooter(command: .compareFolders) {
                 VStack(alignment: .leading, spacing: 2) {
                     let actions = model.actions.filter(\.enabled).count
-                    Text("\(actions) change\(actions == 1 ? "" : "s"), \(model.sameCount) item\(model.sameCount == 1 ? "" : "s") already the same. Replaced items go to the Trash.")
+                    let same = "\(model.sameCount) item\(model.sameCount == 1 ? "" : "s") already the same"
+                    Text(actions == 0 ? "Nothing left to change; \(same)."
+                                      : "\(actions) change\(actions == 1 ? "" : "s") to make, \(same). Replaced items go to the Trash.")
                     if !model.undecided.isEmpty {
                         Text("\(model.undecided.count) changed on both sides with the same date are left alone.")
                             .foregroundStyle(Color.warningText)

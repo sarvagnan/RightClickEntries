@@ -28,10 +28,39 @@ struct TemplatesPane: View {
 
     private var folder: URL { MenuConfigStore.templatesURL }
 
-    /// Kept in the app model so the File menu can act on it.
+    /// Kept in the app model so the File menu can act on it. With ⌘- or ⇧-click more
+    /// templates join it (`added`); dragging, copying and Move to Trash take them all.
     private var selection: String? {
         get { app.templateSelection }
-        nonmutating set { app.templateSelection = newValue }
+        nonmutating set {
+            app.templateSelection = newValue
+            added = []
+        }
+    }
+    @State private var added: Set<String> = []
+    /// Every selected template, in grid order.
+    private var selectedNames: [String] { names.filter { $0 == selection || added.contains($0) } }
+
+    /// A click: ⌘ adds or removes the template, ⇧ selects the run from the last one clicked,
+    /// and a plain click selects only it.
+    private func click(_ name: String) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command), let current = selection {
+            if name == current {
+                let rest = selectedNames.filter { $0 != name }
+                app.templateSelection = rest.first
+                added = Set(rest.dropFirst())
+            } else if added.contains(name) {
+                added.remove(name)
+            } else {
+                added.insert(name)
+            }
+        } else if flags.contains(.shift), let current = selection,
+                  let from = names.firstIndex(of: current), let to = names.firstIndex(of: name) {
+            added = Set(names[min(from, to)...max(from, to)]).subtracting([current])
+        } else {
+            selection = name
+        }
     }
 
     var body: some View {
@@ -64,7 +93,7 @@ struct TemplatesPane: View {
             startRename(selection)
             return .handled
         }
-        .onDeleteCommand { if renaming == nil, let selection { trash(selection) } }
+        .onDeleteCommand { if renaming == nil, !selectedNames.isEmpty { trash(selectedNames) } }
         .onKeyPress(characters: .alphanumerics) { press in
             guard renaming == nil,
                   let index = typeSelect.match(press.characters, in: names.map { ($0 as NSString).deletingPathExtension })
@@ -73,9 +102,12 @@ struct TemplatesPane: View {
             return .handled
         }
         .onCopyCommand {
-            guard renaming == nil, let selection else { return [] }
-            return [.file(folder.appending(path: selection))]
+            guard renaming == nil else { return [] }
+            return selectedNames.map { .file(folder.appending(path: $0)) }
         }
+        // Dragging a selected template drags every selected one.
+        .dragContainer(for: URL.self, itemID: \.lastPathComponent) { ids in ids.map { folder.appending(path: $0) } }
+        .dragContainerSelection(selectedNames)
         .dropDestination(for: URL.self) { urls, _ in
             add(urls)
             return true
@@ -117,10 +149,10 @@ struct TemplatesPane: View {
         switch request {
         case .addTemplates: importing = true
         case .editSelected: if let selection { Editing.open(folder.appending(path: selection)) }
-        case .revealSelected: if let selection { NSWorkspace.shared.activateFileViewerSelecting([folder.appending(path: selection)]) }
+        case .revealSelected: if !selectedNames.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(selectedNames.map { folder.appending(path: $0) }) }
         case .renameSelected: if let selection { startRename(selection) }
         case .duplicateSelected: if let selection { duplicate(selection) }
-        case .trashSelected: if let selection { trash(selection) }
+        case .trashSelected: if !selectedNames.isEmpty { trash(selectedNames) }
         default: return
         }
         app.paneRequest = nil
@@ -145,10 +177,12 @@ struct TemplatesPane: View {
 
     private func tile(_ name: String) -> some View {
         let url = folder.appending(path: name)
-        let selected = selection == name
+        let selected = selection == name || added.contains(name)
         return VStack(spacing: 6) {
             FileIcon(url: url, size: 56)
             if renaming == name {
+                // A visible label while the field is filled (the prompt disappears once typed in).
+                Text("Template name").font(.caption).foregroundStyle(Color.secondaryText)
                 TextField("Name", text: $newName, prompt: .hint("Name"))
                     .multilineTextAlignment(.center)
                     .accessibilityLabel("Name of the \((name as NSString).deletingPathExtension) template")
@@ -181,11 +215,11 @@ struct TemplatesPane: View {
         .onTapGesture(count: 2) { Editing.open(url) }
         .onTapGesture {
             guard renaming != name, commitRename() else { return }
-            selection = name
+            click(name)
             gridFocused = true
         }
-        // Drag a template out to put a copy of it in Finder or another app.
-        .draggable(url)
+        // Drag templates out to put copies of them in Finder or another app.
+        .draggable(containerItemID: name)
         // One element for VoiceOver: the template's name, whether it's selected, and its actions.
         // While it's being renamed, its name field is reachable instead.
         .accessibilityElement(children: renaming == name ? .contain : .ignore)
@@ -196,14 +230,18 @@ struct TemplatesPane: View {
         .accessibilityAction(named: "Rename") { startRename(name) }
         .accessibilityAction(named: "Duplicate") { duplicate(name) }
         .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        .accessibilityAction(named: "Move to Trash") { trash(name) }
+        .accessibilityAction(named: "Move to Trash") { trash([name]) }
         .contextMenu {
-            Button("Open in \(Editing.editorName)") { Editing.open(url) }
-            Button("Rename…") { startRename(name) }
-            Button("Duplicate") { duplicate(name) }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            // On a template in a multiple selection, the commands that can act on several do.
+            let group = selected && selectedNames.count > 1 ? selectedNames : [name]
+            if group.count == 1 {
+                Button("Open in \(Editing.editorName)") { Editing.open(url) }
+                Button("Rename…") { startRename(name) }
+                Button("Duplicate") { duplicate(name) }
+            }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(group.map { folder.appending(path: $0) }) }
             Divider()
-            Button("Move to Trash") { trash(name) }
+            Button(group.count == 1 ? "Move to Trash" : "Move \(group.count) Templates to Trash") { trash(group) }
         }
     }
 
@@ -225,6 +263,7 @@ struct TemplatesPane: View {
     private func reload() {
         names = Templates.list(in: folder)
         if let selection, !names.contains(selection) { self.selection = nil }
+        added.formIntersection(names)
     }
 
     private func add(_ urls: [URL]) {
@@ -324,19 +363,27 @@ struct TemplatesPane: View {
         }
     }
 
-    private func trash(_ name: String) {
-        do {
-            var trashed: NSURL?
-            try FileManager.default.trashItem(at: folder.appending(path: name), resultingItemURL: &trashed)
-            if let trashed = trashed as URL? {
-                recordUndo("Move Template to Trash", [.trashed(original: folder.appending(path: name).path(percentEncoded: false),
-                                                               trashedAt: trashed.path(percentEncoded: false))],
-                           select: [name])
+    private func trash(_ group: [String]) {
+        var steps: [UndoStep] = []
+        defer {
+            if !steps.isEmpty {
+                recordUndo(steps.count == 1 ? "Move Template to Trash" : "Move \(steps.count) Templates to Trash", steps, select: group)
             }
-            error = nil
             reload()
-        } catch {
-            show(error, doing: "move \(name) to the Trash")
+        }
+        for name in group {
+            do {
+                var trashed: NSURL?
+                try FileManager.default.trashItem(at: folder.appending(path: name), resultingItemURL: &trashed)
+                if let trashed = trashed as URL? {
+                    steps.append(.trashed(original: folder.appending(path: name).path(percentEncoded: false),
+                                          trashedAt: trashed.path(percentEncoded: false)))
+                }
+                error = nil
+            } catch {
+                show(error, doing: "move \(name) to the Trash")
+                return
+            }
         }
     }
 }

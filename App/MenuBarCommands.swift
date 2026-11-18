@@ -152,6 +152,10 @@ struct MenuBarCommands: Commands {
                 ScriptCommands(app: app)
             } else if app.section == .setup {
                 SetupCommands(app: app)
+            } else if app.section == .templates {
+                TemplateCommands(app: app)
+            } else if app.section == .undo {
+                HistoryCommands(app: app)
             } else {
                 RuleCommands(app: app, editor: app.menuEditor)
             }
@@ -173,6 +177,8 @@ struct MenuBarCommands: Commands {
         case .guide: "Command"
         case .scripts: "Script"
         case .setup: "Setup"
+        case .templates: "Template"
+        case .undo: "History"
         default: "Rule"
         }
     }
@@ -319,6 +325,39 @@ private struct ScriptCommands: View {
         Button("Choose Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
         Divider()
         Button("Move to Trash") { app.request(.trashSelected, in: .scripts) }.disabled(!selected)
+    }
+}
+
+/// The Templates section's commands, for the selected template.
+private struct TemplateCommands: View {
+    let app: AppModel
+
+    var body: some View {
+        let selected = app.templateSelection != nil
+        Button("Add Template Files…") { app.request(.addTemplates, in: .templates) }
+        Divider()
+        Button("Open in \(Editing.editorName)") { app.request(.editSelected, in: .templates) }.disabled(!selected)
+        Button("Show in Finder") { app.request(.revealSelected, in: .templates) }.disabled(!selected)
+        Button("Rename Template…") { app.request(.renameSelected, in: .templates) }.disabled(!selected)
+        Button("Duplicate Template") { app.request(.duplicateSelected, in: .templates) }.disabled(!selected)
+        Divider()
+        Button("Move to Trash") { app.request(.trashSelected, in: .templates) }.disabled(!selected)
+        Divider()
+        Button("Open Templates Folder") { app.openTemplatesFolder() }
+    }
+}
+
+/// The Undo section's commands: the newest change, and clearing the list.
+private struct HistoryCommands: View {
+    let app: AppModel
+
+    var body: some View {
+        let last = app.jobs.undoable.last
+        Button(last.map { $0.undoTitle() } ?? "Undo File Change") { Task { await app.jobs.undoLast() } }
+            .disabled(last == nil)
+        Divider()
+        Button("Clear Undo History") { app.jobs.clearUndo() }
+            .disabled(app.jobs.undoable.isEmpty)
     }
 }
 

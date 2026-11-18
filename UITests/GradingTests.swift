@@ -163,8 +163,8 @@ final class GradingTests: XCTestCase, FinderDriving {
                 host.typeKey(.escape, modifierFlags: [])
             }
         }
-        // The fifth menu follows the section: Setup above, and here Rule and Script.
-        for (section, title) in [("menu", "Rule"), ("scripts", "Script")] {
+        // The fifth menu follows the section: Setup above, and here Rule, Script, Template and History.
+        for (section, title) in [("menu", "Rule"), ("scripts", "Script"), ("templates", "Template"), ("undo", "History")] {
             selectSection(section, in: main)
             sleep(1)
             if openMenuBarItem(title) {
@@ -425,7 +425,15 @@ final class GradingTests: XCTestCase, FinderDriving {
         capture(sums, "flow-checksums-02-done")
         paste.typeText("x")
         flow.step("typed after", caused: true, core, focus: focused(in: host), value: paste.stringValue)
-        capture(sums, "flow-checksums-03-mismatch")
+        // Not a checksum (an x), told apart from a real mismatch.
+        capture(sums, "flow-checksums-03-not-a-checksum")
+        // A well-formed MD5 that matches nothing, pasted over it.
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("0123456789abcdef0123456789abcdef", forType: .string)
+        paste.typeKey("a", modifierFlags: .command)
+        paste.typeKey("v", modifierFlags: .command)
+        flow.step("pasted a digest", caused: true, core, focus: focused(in: host), value: paste.stringValue)
+        capture(sums, "flow-checksums-04-mismatch")
         sums.typeKey("w", modifierFlags: .command)
         flow.save(into: self)
     }
