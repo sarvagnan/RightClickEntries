@@ -135,7 +135,7 @@ struct ACLView: View {
                     Text("Entries").tag(false)
                     Text("Who Can Do What").tag(true)
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.segmented).tint(.accentFill)
                 .labelsHidden()
                 .fixedSize()
             }
@@ -143,7 +143,7 @@ struct ACLView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button(applyTitle) { onApply(model) }
                     .buttonStyle(.glassProminent)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .disabled(!model.hasChanges || model.applying)
                     .help("Save the entries to the item")
                     .accessibilityIdentifier("acl-apply")
@@ -256,7 +256,7 @@ private struct EntryEditor: View {
                         Text("Allow").tag(true)
                         Text("Deny").tag(false)
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.segmented).tint(.accentFill)
                     .labelsHidden()
                     .fixedSize()
                     Picker("User or group", selection: $entry.principal) {

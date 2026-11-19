@@ -36,7 +36,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleName: Finder Tools
-        NSAppleEventsUsageDescription: Finder Tools asks Finder for its current selection when you use one of its keyboard shortcuts.
+        NSAppleEventsUsageDescription: Finder Tools asks Finder which items are selected when you choose a command from its Finder Selection menu or press one of its keyboard shortcuts.
         NSServices:
           - NSMenuItem: { default: "Finder Tools: Copy POSIX Path" }
             NSMessage: copyPOSIXPath

@@ -241,7 +241,7 @@ struct RenameView: View {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
                 Button("Rename") { onRename(model.plan) }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .accessibilityIdentifier("rename-apply")
                     .disabled(!model.plan.canApply || model.isRenaming)
             }
@@ -524,7 +524,7 @@ private struct StepRow: View {
     private var positionPicker: some View {
         Picker("Position", selection: $rule.position) {
             ForEach(RenamePosition.allCases, id: \.self) { Text($0.title.lowercased()).tag($0) }
-        }.labelsHidden().pickerStyle(.segmented).fixedSize()
+        }.labelsHidden().pickerStyle(.segmented).tint(.accentFill).fixedSize()
     }
 }
 

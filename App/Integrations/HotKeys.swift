@@ -35,10 +35,17 @@ struct KeyCombo: Codable, Equatable, Sendable {
         case kVK_RightArrow: "→"
         case kVK_UpArrow: "↑"
         case kVK_DownArrow: "↓"
-        case kVK_F1...kVK_F12: "F\(Int(event.keyCode))"
-        default: (event.charactersIgnoringModifiers ?? "?").uppercased()
+        default:
+            // F-key codes aren't in order (F1 is 0x7A, F12 is 0x6F), so look them up.
+            if let number = Self.functionKeys[Int(event.keyCode)] { "F\(number)" }
+            else { (event.charactersIgnoringModifiers ?? "?").uppercased() }
         }
     }
+
+    private static let functionKeys: [Int: Int] = [
+        kVK_F1: 1, kVK_F2: 2, kVK_F3: 3, kVK_F4: 4, kVK_F5: 5, kVK_F6: 6,
+        kVK_F7: 7, kVK_F8: 8, kVK_F9: 9, kVK_F10: 10, kVK_F11: 11, kVK_F12: 12,
+    ]
 }
 
 /// Commands that can have a global keyboard shortcut. All but Open Finder Tools act on

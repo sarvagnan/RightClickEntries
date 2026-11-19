@@ -510,6 +510,21 @@ extension NSItemProvider {
     }
 }
 
+extension Color {
+    /// The accent as a fill under white text (default buttons, prominent buttons, selected
+    /// segments). In Dark, with the system accent left at Multicolor, it's a deeper blue
+    /// than the app's accent, so white labels reach 4.5:1; the accent itself stays the
+    /// system blue, because macOS also draws text in it (the Settings pane label) that a
+    /// deeper blue would make too faint. A person's own accent choice is always kept.
+    static let accentFill = Color(nsColor: NSColor(name: "accentFill") { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        guard dark, UserDefaults.standard.object(forKey: "AppleAccentColor") == nil else { return .controlAccentColor }
+        let high = appearance.bestMatch(from: [.darkAqua, .accessibilityHighContrastDarkAqua]) == .accessibilityHighContrastDarkAqua
+        return high ? NSColor(srgbRed: 0, green: 0x52 / 255, blue: 0xA8 / 255, alpha: 1)
+                    : NSColor(srgbRed: 0, green: 0x62 / 255, blue: 0xC4 / 255, alpha: 1)
+    })
+}
+
 /// Whether a command window holds edits that haven't been applied, as the question to ask
 /// before closing it (nil when there's nothing to lose). The window's view keeps it current;
 /// the window manager asks it on Close and Quit.
@@ -606,7 +621,7 @@ struct NamePopover: View {
                     Button("Replace") { finish(save, trimmed) }
                 } else {
                     Button(actionTitle) { finish(save, trimmed) }
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.defaultAction).tint(.accentFill)
                         .disabled(trimmed.isEmpty)
                 }
             }

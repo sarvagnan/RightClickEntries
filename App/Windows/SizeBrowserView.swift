@@ -12,6 +12,8 @@ final class SizeBrowserModel {
     private(set) var scanning = false
     private(set) var scanned = SizeScanner.Progress(items: 0, bytes: 0)
     private(set) var problem: Problem?
+    /// Why the last Move to Trash failed, shown in the footer until the next try.
+    var failure: String?
     /// Bumped after a removal so the list redraws (nodes are reference types).
     private(set) var revision = 0
     /// Replaced by each scan, so Scan Again works after Stop.
@@ -162,7 +164,11 @@ struct SizeBrowserView: View {
                 .accessibilityIdentifier("size-list")
             }
             WindowFooter(command: .showSizes) {
-                Text("Double-click a folder to look inside. Right-click for more.")
+                if let failure = model.failure {
+                    FailureNote(failure)
+                } else {
+                    Text("Double-click a folder to look inside. Right-click for more.")
+                }
             } buttons: {
                 // Status only: the window stays open, so its actions are in the toolbar.
                 EmptyView()

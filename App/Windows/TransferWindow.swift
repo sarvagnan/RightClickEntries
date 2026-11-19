@@ -74,7 +74,7 @@ struct TransferConflictView: View {
                     .keyboardShortcut(.cancelAction)
                 if running { ProgressView().controlSize(.small) }
                 Button(plan.mode.verb) { start() }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .disabled(running)
                     .accessibilityIdentifier("transfer-start")
             }

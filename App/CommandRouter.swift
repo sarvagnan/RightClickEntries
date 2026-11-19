@@ -324,13 +324,15 @@ final class CommandRouter {
                          size: CGSize(width: 820, height: 560)) {
             SyncView(model: model, onApply: { [app] model in
                 let (actions, left, right) = (model.actions, model.left, model.right)
+                model.failure = nil
                 Task {
-                    let done = await app.jobs.run("Sync \(left.lastPathComponent) and \(right.lastPathComponent)") { _, cancel in
+                    let outcome = await app.jobs.runReporting("Sync \(left.lastPathComponent) and \(right.lastPathComponent)") { _, cancel in
                         try FolderCompare.apply(actions, left: left, right: right, isCancelled: { cancel.isCancelled })
                     }
                     await model.scan()
                     // Says what happened, rather than an empty list that looks as if nothing did.
-                    if done { model.synced = actions.count }
+                    if outcome.succeeded { model.synced = actions.count }
+                    model.failure = outcome.failure
                 }
             })
         }
@@ -377,8 +379,9 @@ final class CommandRouter {
         app.windows.show(id: id, title: "Show Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560)) {
             SizeBrowserView(model: model, onTrash: { [app] nodes in
                 let title = "Move \(nodes.count == 1 ? nodes[0].name : "\(nodes.count) Items") to the Trash"
+                model.failure = nil
                 Task {
-                    await app.jobs.run(title) { _, _ in
+                    let outcome = await app.jobs.runReporting(title) { _, _ in
                         var steps: [UndoStep] = []
                         for node in nodes {
                             var trashed: NSURL?
@@ -394,6 +397,7 @@ final class CommandRouter {
                         }
                         return JournalEntry(title: title, steps: steps)
                     }
+                    model.failure = outcome.failure
                     // Drop what actually went (all of it, or up to a failure).
                     model.removed(nodes.filter { !FileManager.default.fileExists(atPath: $0.path) })
                 }

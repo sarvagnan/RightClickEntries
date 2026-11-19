@@ -82,7 +82,7 @@ struct DatesView: View {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
                 Button("Apply") { commit(change) }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .disabled(change.isEmpty || applying || hasInvalidField)
                     .accessibilityIdentifier("dates-apply")
             }
@@ -319,7 +319,7 @@ struct PermissionsView: View {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
                 Button(needsAdmin ? "Apply as Administrator…" : "Apply") { commit() }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .disabled(octalInvalid || applying)
                     .accessibilityIdentifier("permissions-apply")
             }

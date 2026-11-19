@@ -18,7 +18,7 @@ enum MainSection: String, CaseIterable, Identifiable {
         case .scripts: "Scripts"
         case .templates: "Templates"
         case .shortcuts: "Shortcuts"
-        case .undo: "Undo"
+        case .undo: "Undo History"
         case .setup: "Setup"
         case .guide: "Command Guide"
         case .general: "General"

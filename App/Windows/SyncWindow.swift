@@ -15,6 +15,8 @@ final class SyncModel {
     private(set) var problem: Problem?
     /// How many changes the last Sync made, until anything else changes the plan.
     var synced: Int?
+    /// Why the last Sync failed, shown in the footer until the next try.
+    var failure: String?
 
     init(left: URL, right: URL) {
         self.left = left
@@ -100,7 +102,7 @@ struct SyncView: View {
                             Text("\(kind.segmentTitle) (\(count(kind)))").tag(DiffKind?.some(kind))
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.segmented).tint(.accentFill)
                     .fixedSize()
                     // With nothing to sync there's nothing to filter: the row keeps its height
                     // (so the table stays put) but the lone "All (0)" segment isn't shown.
@@ -168,14 +170,18 @@ struct SyncView: View {
             }
 
             WindowFooter(command: .compareFolders) {
-                VStack(alignment: .leading, spacing: 2) {
-                    let actions = model.actions.filter(\.enabled).count
-                    let same = "\(model.sameCount) item\(model.sameCount == 1 ? "" : "s") already the same"
-                    Text(actions == 0 ? "Nothing left to change; \(same)."
-                                      : "\(actions) change\(actions == 1 ? "" : "s") to make, \(same). Replaced items go to the Trash.")
-                    if !model.undecided.isEmpty {
-                        Text("\(model.undecided.count) changed on both sides with the same date are left alone.")
-                            .foregroundStyle(Color.warningText)
+                if let failure = model.failure {
+                    FailureNote(failure)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        let actions = model.actions.filter(\.enabled).count
+                        let same = "\(model.sameCount) item\(model.sameCount == 1 ? "" : "s") already the same"
+                        Text(actions == 0 ? "Nothing left to change; \(same)."
+                                          : "\(actions) change\(actions == 1 ? "" : "s") to make, \(same). Replaced items go to the Trash.")
+                        if !model.undecided.isEmpty {
+                            Text("\(model.undecided.count) changed on both sides with the same date are left alone.")
+                                .foregroundStyle(Color.warningText)
+                        }
                     }
                 }
             } buttons: {
@@ -230,7 +236,7 @@ struct SyncView: View {
                 Button { onApply(model) } label: { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
                     .labelStyle(.titleAndIcon)
                     .buttonStyle(.glassProminent)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .disabled(model.scanning || !model.actions.contains(where: \.enabled))
                     .help("Make the changes listed")
                     .accessibilityIdentifier("sync-apply")

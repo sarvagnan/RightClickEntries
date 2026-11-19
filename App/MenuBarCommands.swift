@@ -69,7 +69,7 @@ struct MenuBarCommands: Commands {
             .keyboardShortcut("z", modifiers: [.command, .option, .shift])
             .disabled(redo == nil)
             Button("Undo History") { app.showMain(.undo) }
-            Button("Clear Undo History") { app.jobs.clearUndo() }
+            Button("Clear Undo History…") { app.confirmClearUndo() }
                 .disabled(last == nil)
         }
 
@@ -261,7 +261,7 @@ private struct RuleCommands: View {
         Button("Move Item Down") { editor.moveSelectedItem(by: 1) }
             .keyboardShortcut(.downArrow, modifiers: [.command, .option])
             .disabled(!editor.canMoveSelectedItem(by: 1) || !editing)
-        Button(item?.hideIcon == true ? "Show Item’s Icon" : "Hide Item’s Icon") { editor.toggleSelectedIcon() }
+        Button(item?.hideIcon == true ? "Show Icon in Finder’s Menu" : "Hide Icon in Finder’s Menu") { editor.toggleSelectedIcon() }
             .disabled(item == nil || item?.item == .separator)
         Button("Remove Item") { editor.removeSelectedItem() }
             .disabled(item == nil)
@@ -362,7 +362,7 @@ private struct HistoryCommands: View {
         Button(last.map { $0.undoTitle() } ?? "Undo File Change") { Task { await app.jobs.undoLast() } }
             .disabled(last == nil)
         Divider()
-        Button("Clear Undo History") { app.jobs.clearUndo() }
+        Button("Clear Undo History…") { app.confirmClearUndo() }
             .disabled(app.jobs.undoable.isEmpty)
     }
 }

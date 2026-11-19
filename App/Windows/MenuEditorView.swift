@@ -727,7 +727,7 @@ private struct CommandPicker: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add") { selection.map(add) }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .disabled(selection == nil)
                     .accessibilityIdentifier("add-command")
             }
@@ -994,7 +994,7 @@ private struct SubmenuEditor: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
-                Button("Done") { done(title, entries.map(\.item)) }.keyboardShortcut(.defaultAction)
+                Button("Done") { done(title, entries.map(\.item)) }.keyboardShortcut(.defaultAction).tint(.accentFill)
             }
             .padding(14)
         }

@@ -37,7 +37,7 @@ struct UndoPane: View {
                                 Button("Undo \(entry.title)") { Task { await jobs.undoLast() } }
                                     .disabled(index != 0)
                                 Divider()
-                                Button("Clear Undo History") { jobs.clearUndo() }
+                                Button("Clear Undo History…") { AppModel.current?.confirmClearUndo() }
                             }
                         }
                     } footer: {
@@ -52,9 +52,9 @@ struct UndoPane: View {
             }
         }
         .toolbar {
-            PaneTitle("Undo")
+            PaneTitle("Undo History")
             ToolbarItem(placement: .primaryAction) {
-                Button("Clear Undo History") { jobs.clearUndo() }
+                Button("Clear Undo History…") { AppModel.current?.confirmClearUndo() }
                     .disabled(jobs.undoable.isEmpty)
             }
         }

@@ -292,7 +292,7 @@ private struct ScriptEditor: View {
                         Text("Only on Failure").tag(false)
                         Text("Always").tag(true)
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.segmented).tint(.accentFill)
                 }
                 Section {
                     // Stays open or closed between scripts and launches.
