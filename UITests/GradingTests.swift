@@ -260,6 +260,11 @@ final class GradingTests: XCTestCase, FinderDriving {
         acl.typeKey("w", modifierFlags: .command)
         if host.buttons["Keep Editing"].waitForExistence(timeout: 3) {
             capture(acl, "access-control-close-question")
+            // Esc keeps editing, like Cancel in other alerts.
+            host.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(host.buttons["Keep Editing"].waitForNonExistence(timeout: 3), "Esc didn't dismiss the close question")
+            XCTAssertTrue(acl.exists, "Esc closed the window instead of keeping it")
+            acl.typeKey("w", modifierFlags: .command)
         }
         dismissSaveQuestion()
     }

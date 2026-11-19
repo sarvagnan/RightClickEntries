@@ -94,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Keep Editing")
         alert.addButton(withTitle: "Discard and Quit")
         NSApp.activate()
+        let escape = WindowManager.escapeChoosesFirstButton(of: alert)
+        defer { NSEvent.removeMonitor(escape) }
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 

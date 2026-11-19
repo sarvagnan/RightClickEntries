@@ -267,12 +267,28 @@ final class WindowManager: NSObject, NSWindowDelegate {
         alert.informativeText = "Your changes haven’t been applied. If you close the window, they’re lost."
         alert.addButton(withTitle: "Keep Editing")
         alert.addButton(withTitle: "Discard Changes")
+        let escape = Self.escapeChoosesFirstButton(of: alert)
         alert.beginSheetModal(for: sender) { [weak self] response in
+            NSEvent.removeMonitor(escape)
             guard response == .alertSecondButtonReturn else { return }
             self?.unappliedChanges[id] = nil
             sender.close()
         }
         return false
+    }
+
+    /// Esc and ⌘. choose the alert's first, safe button (Keep Editing), as they choose Cancel
+    /// in other alerts; NSAlert only does that for a button titled Cancel. Return stays on it
+    /// too. Remove the returned monitor when the alert ends.
+    static func escapeChoosesFirstButton(of alert: NSAlert) -> Any {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window === alert.window else { return event }
+            let isEscape = event.keyCode == 53
+            let isCommandPeriod = event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "."
+            guard isEscape || isCommandPeriod else { return event }
+            alert.buttons.first?.performClick(nil)
+            return nil
+        } as Any
     }
 
     func windowWillClose(_ notification: Notification) {

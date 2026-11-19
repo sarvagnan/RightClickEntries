@@ -254,7 +254,9 @@ struct RenameView: View {
                 if let failure = model.failure {
                     FailureNote(failure)
                 } else {
-                    Text(model.summary).foregroundStyle(model.plan.canApply ? Color.secondaryText : Color.dangerText)
+                    // Red only for a real problem: before any step is filled in, "0 of 2" is just
+                    // the starting state.
+                    Text(model.summary).foregroundStyle(model.plan.canApply || !model.stepsEdited ? Color.secondaryText : Color.dangerText)
                 }
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
