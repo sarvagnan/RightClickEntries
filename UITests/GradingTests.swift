@@ -265,7 +265,7 @@ final class GradingTests: XCTestCase, FinderDriving {
     }
 
     func testG06_inspectWindows() throws {
-        let sums = both("checksums", "checksums") { openCommand(["abc.txt", "alpha.txt"], "Checksums…", title: "Checksums: 2 files") }
+        let sums = both("checksums", "checksums") { openCommand(["abc.txt", "alpha.txt"], "Checksums…", title: "Checksums: 2 Items") }
         sums.typeKey("w", modifierFlags: .command)
 
         let script = both("script", "script-output") {
@@ -673,7 +673,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         minimum("dates", openCommand(["dates.txt"], "Change Dates…", title: "Change Dates: dates.txt"))
         minimum("permissions", openCommand(["perms.txt"], "Permissions…", title: "Permissions: perms.txt"))
         minimum("access-control", openCommand(["acl.txt"], "Access Control…", title: "Access Control: acl.txt"))
-        minimum("checksums", openCommand(["abc.txt", "alpha.txt"], "Checksums…", title: "Checksums: 2 files"))
+        minimum("checksums", openCommand(["abc.txt", "alpha.txt"], "Checksums…", title: "Checksums: 2 Items"))
         minimum("rename", openCommand(["ren-a.txt", "ren-b.txt"], "Batch Rename…", title: "Batch Rename: 2 Items"))
     }
 
