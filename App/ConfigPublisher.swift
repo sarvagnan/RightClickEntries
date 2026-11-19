@@ -26,6 +26,7 @@ final class ConfigPublisher {
     /// Goes up on every publish, including when the Templates or Scripts folder changes,
     /// so views listing those folders know to reload.
     private(set) var revision = 0
+    @ObservationIgnored private var cachedContext: (revision: Int, context: MenuContext)?
     private(set) var lastPublished: MenuConfig?
     private(set) var lastError: String?
 
@@ -59,6 +60,16 @@ final class ConfigPublisher {
                            sevenZip: Archiver.sevenZipPath() != nil,
                            compareTool: compareTool.flatMap { tool in tool.executable.map { AppRef(name: tool.title, path: $0) } },
                            scripts: ScriptCatalog.load())
+    }
+
+    /// The context, made once per publish, for menus that are rebuilt often (the Finder
+    /// Selection menu): reading the Templates and Scripts folders and the installed editors
+    /// every time would be wasteful.
+    func currentContext() -> MenuContext {
+        if let cachedContext, cachedContext.revision == revision { return cachedContext.context }
+        let context = makeContext()
+        cachedContext = (revision, context)
+        return context
     }
 
     /// The saved menu layout (or the standard one), compiled for the extension.

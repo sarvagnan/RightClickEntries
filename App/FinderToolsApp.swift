@@ -141,6 +141,8 @@ struct StatusMenu: View {
         }
         Button("Undo History") { app.showMain(.undo) }
         Divider()
+        Menu("Finder Selection") { FinderSelectionMenu(app: app) }
+        Divider()
         Button("Open Finder Tools") { app.showMain() }
             .keyboardShortcut("o")
         Button("Command Guide") { app.showGuide() }

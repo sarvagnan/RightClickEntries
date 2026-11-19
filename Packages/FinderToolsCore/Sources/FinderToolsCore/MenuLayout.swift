@@ -306,7 +306,7 @@ extension MenuLayout {
     }
 
     /// Each built-in, exactly as `MenuConfig.makeDefault` builds it.
-    static func nodes(for builtIn: BuiltIn, _ context: MenuContext) -> [MenuNode] {
+    public static func nodes(for builtIn: BuiltIn, _ context: MenuContext) -> [MenuNode] {
         let config = MenuConfig.makeDefault(templates: context.templates, openWithApps: context.openWithApps,
                                             terminal: context.terminal, recentFolders: context.recentFolders,
                                             sevenZip: context.sevenZip, compareTool: context.compareTool, scripts: context.scripts)

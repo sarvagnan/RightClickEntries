@@ -141,6 +141,12 @@ struct MenuBarCommands: Commands {
             Divider()
         }
 
+        // MARK: Finder Selection
+
+        CommandMenu("Finder Selection") {
+            FinderSelectionMenu(app: app)
+        }
+
         // MARK: Rule, or the frontmost command window's own menu
 
         CommandMenu(app.keyWindowMenu?.title ?? sectionMenuTitle) {

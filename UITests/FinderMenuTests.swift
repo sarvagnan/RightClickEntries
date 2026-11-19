@@ -469,7 +469,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     func test92_menuBarCommands() throws {
         let main = openMain("setup")
         let bar = host.menuBars.firstMatch
-        for title in ["File", "Edit", "View", "Setup", "Window", "Help"] {
+        for title in ["File", "Edit", "View", "Finder Selection", "Setup", "Window", "Help"] {
             XCTAssertTrue(bar.menuBarItems[title].exists, "No \(title) menu")
         }
         bar.menuBarItems["File"].click()
