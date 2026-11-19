@@ -118,7 +118,7 @@ final class ChecksumModel {
             if unread > 0 {
                 return (.invalid, "No match in the checksums read; \(unread == 1 ? "1 file wasn’t" : "\(unread) files weren’t") checked")
             }
-            return (.mismatch, "Doesn’t match any checksum")
+            return (.mismatch, "Doesn’t match any checksum. Check the value and which algorithm it’s for, or download the file again")
         }
     }
 }

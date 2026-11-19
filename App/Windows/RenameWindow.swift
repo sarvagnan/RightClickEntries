@@ -112,8 +112,27 @@ final class RenameModel {
 
     func removeCurrentStep() {
         guard let index = currentStepIndex else { return }
-        rules.remove(at: index)
-        selectedStep = nil
+        removeStep(rules[index].id)
+    }
+
+    /// Edit ▸ Undo for removing a step (typing in a step's fields has the fields' own Undo).
+    @ObservationIgnored weak var undoManager: UndoManager?
+
+    /// Removes a step; Edit ▸ Undo puts it back where it was.
+    func removeStep(_ id: UUID) {
+        guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
+        let removed = rules.remove(at: index)
+        if selectedStep == id { selectedStep = nil }
+        undoManager?.registerUndo(withTarget: UndoBox.shared) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.rules.insert(removed, at: min(index, self.rules.count))
+                self.undoManager?.registerUndo(withTarget: UndoBox.shared) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.removeStep(id) }
+                }
+            }
+        }
+        undoManager?.setActionName("Remove Step")
     }
     private(set) var plan = RenamePlan(items: [])
     var presets: [RenamePreset] = [] { didSet { savePresets() } }
@@ -214,7 +233,7 @@ struct RenameView: View {
                                 canMoveUp: index > 0,
                                 canMoveDown: index < model.rules.count - 1,
                                 move: { offset in move(rule.id, by: offset) },
-                                remove: { model.rules.removeAll { $0.id == rule.id } },
+                                remove: { model.removeStep(rule.id) },
                                 optionsRequested: model.optionsRequest == rule.id,
                                 optionsShown: { model.optionsRequest = nil })
                     }
@@ -268,6 +287,7 @@ struct RenameView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 520)
+        .onAppear { model.undoManager = undoManager }
         .windowMenu("Rename", [
             .menu("Add Step", EditableRule.Kind.allCases.map { kind in
                 .button(kind.title) { model.rules.append(EditableRule(kind: kind)) }

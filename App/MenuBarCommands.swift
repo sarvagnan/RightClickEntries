@@ -76,8 +76,20 @@ struct MenuBarCommands: Commands {
         CommandGroup(after: .pasteboard) {
             Divider()
             Menu("Find") {
-                Button("Find Command…") { app.request(.focusSearch, in: .guide) }
-                    .keyboardShortcut("f")
+                // In script output, Find searches the output; elsewhere it finds a command.
+                if app.keyWindowID?.hasPrefix("script-") == true {
+                    Button("Find in Output…") { Self.findPanel(.showFindInterface) }
+                        .keyboardShortcut("f")
+                    Button("Find Next") { Self.findPanel(.nextMatch) }
+                        .keyboardShortcut("g")
+                    Button("Find Previous") { Self.findPanel(.previousMatch) }
+                        .keyboardShortcut("g", modifiers: [.command, .shift])
+                    Divider()
+                    Button("Find Command…") { app.request(.focusSearch, in: .guide) }
+                } else {
+                    Button("Find Command…") { app.request(.focusSearch, in: .guide) }
+                        .keyboardShortcut("f")
+                }
             }
             TextMenus(state: app.textEditing)
         }
@@ -173,12 +185,22 @@ struct MenuBarCommands: Commands {
             if let command = app.keyWindowID.flatMap({ app.windowCommands[$0] }) {
                 Button("\(command.plainTitle) Help") { app.showGuide(command) }
             }
+            Button("Set Shortcuts for Services…") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+            }
             Button("Keyboard Shortcuts") {
                 app.windows.show(id: "shortcuts-reference", title: "Keyboard Shortcuts", size: CGSize(width: 560, height: 640)) {
                     ShortcutsReference()
                 }
             }
         }
+    }
+
+    /// Sends a find-bar action to the focused text view (script output).
+    private static func findPanel(_ action: NSTextFinder.Action) {
+        let item = NSMenuItem()
+        item.tag = action.rawValue
+        NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: item)
     }
 
     /// The fifth menu's title for the main window's section.

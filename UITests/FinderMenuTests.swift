@@ -319,7 +319,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let output = hostWindow("Count Lines")
         let finished = output.staticTexts["Finished"]
         XCTAssertTrue(finished.waitForExistence(timeout: 15), "The script didn’t finish")
-        let text = output.descendants(matching: .staticText).matching(NSPredicate(format: "value CONTAINS 'abc.txt'")).firstMatch
+        let text = output.textViews.matching(NSPredicate(format: "value CONTAINS 'abc.txt'")).firstMatch
         XCTAssertTrue(text.exists, "No output mentioning abc.txt")
         screenshot(output, "Script output")
         output.typeKey("w", modifierFlags: .command)

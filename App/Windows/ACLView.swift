@@ -136,11 +136,11 @@ struct ACLView: View {
         .frame(minWidth: 720, minHeight: 520)
         .onAppear { model.undoManager = undoManager }
         .windowMenu("Access", [
-            .button("Add Entry", key: "n", modifiers: [.command, .shift]) { model.add() },
-            .button("Remove Entry", enabled: model.selection != nil) { model.removeSelected() },
-            .button("Move Entry Up", key: .upArrow, modifiers: [.command, .option], enabled: model.canMove(by: -1)) { model.move(by: -1) },
-            .button("Move Entry Down", key: .downArrow, modifiers: [.command, .option], enabled: model.canMove(by: 1)) { model.move(by: 1) },
-            .menu("Permissions Preset", enabled: model.selection != nil, [
+            .button("Add Entry", key: "n", modifiers: [.command, .shift], enabled: !model.applying) { model.add() },
+            .button("Remove Entry", enabled: model.selection != nil && !model.applying) { model.removeSelected() },
+            .button("Move Entry Up", key: .upArrow, modifiers: [.command, .option], enabled: model.canMove(by: -1) && !model.applying) { model.move(by: -1) },
+            .button("Move Entry Down", key: .downArrow, modifiers: [.command, .option], enabled: model.canMove(by: 1) && !model.applying) { model.move(by: 1) },
+            .menu("Permissions Preset", enabled: model.selection != nil && !model.applying, [
                 .button("Read Only") { model.setSelectedPermissions(ACLPermission.readOnly) },
                 .button("Read & Write") { model.setSelectedPermissions(ACLPermission.readWrite) },
                 .button("All") { model.setSelectedPermissions(Set(ACLPermission.allCases)) },
@@ -199,6 +199,22 @@ struct ACLView: View {
                         .opacity(entry.inherited ? 0.6 : 1)
                         .padding(.vertical, 2)
                         .tag(entry.id)
+                        .contextMenu {
+                            Button("Move Entry Up") { model.selection = entry.id; model.move(by: -1) }
+                                .disabled(model.entries.first?.id == entry.id || model.applying)
+                            Button("Move Entry Down") { model.selection = entry.id; model.move(by: 1) }
+                                .disabled(model.entries.last?.id == entry.id || model.applying)
+                            Menu("Permissions Preset") {
+                                Button("Read Only") { model.selection = entry.id; model.setSelectedPermissions(ACLPermission.readOnly) }
+                                Button("Read & Write") { model.selection = entry.id; model.setSelectedPermissions(ACLPermission.readWrite) }
+                                Button("All") { model.selection = entry.id; model.setSelectedPermissions(Set(ACLPermission.allCases)) }
+                                Button("None") { model.selection = entry.id; model.setSelectedPermissions([]) }
+                            }
+                            .disabled(model.applying)
+                            Divider()
+                            Button("Remove Entry") { model.selection = entry.id; model.removeSelected() }
+                                .disabled(model.applying)
+                        }
                     }
                 }
                 .overlay {
@@ -252,14 +268,14 @@ struct ACLView: View {
             Text("Combines the saved entries, the Unix permissions and the enclosing folder. Apply changes first to see their effect.")
                 .font(.callout).foregroundStyle(Color.secondaryText)
             Table(model.access) {
-                TableColumn("Permission") { Text($0.permission.title(forFolder: model.isFolder)) }
+                TableColumn("Permission") { Text($0.permission.title(forFolder: model.isFolder)).font(.content()) }
                 TableColumn("Allowed") { access in
                     Image(systemName: access.allowed ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .foregroundStyle(access.allowed ? .green : .red)
                         .accessibilityLabel(access.allowed ? "Allowed" : "Denied")
                 }
                 .width(64)
-                TableColumn("Reason") { Text($0.reason).foregroundStyle(Color.secondaryText) }
+                TableColumn("Reason") { Text($0.reason).font(.content()).foregroundStyle(Color.secondaryText) }
             }
             .alternatingRowBackgrounds(.disabled)
         }

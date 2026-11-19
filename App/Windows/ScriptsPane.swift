@@ -41,6 +41,9 @@ struct ScriptsPane: View {
     @Environment(\.undoManager) private var undoManager
     @State private var scripts: [Script] = []
     @State private var error: String?
+    /// How far the list was scrolled, kept between launches.
+    @AppStorage("scriptsListScrollOffset") private var listOffset = 0.0
+    @State private var listPosition = ScrollPosition()
 
     /// Kept in the app model so the File menu can act on it.
     private var selection: URL? {
@@ -76,6 +79,9 @@ struct ScriptsPane: View {
             } primaryAction: { urls in
                 urls.first.map(Editing.open)
             }
+            .scrollPosition($listPosition)
+            .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in listOffset = y }
+            .onAppear { if listOffset > 0 { listPosition.scrollTo(y: listOffset) } }
             .onDeleteCommand(perform: trashSelected)
             .onKeyPress(.return) {
                 guard let selected else { return .ignored }

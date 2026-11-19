@@ -85,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var titles = app.windows.titlesWithUnappliedChanges()
         // A Finder Menu change that couldn't be saved is lost on quit too.
         if app.menuEditor.error != nil { titles.append("Finder Menu (not saved)") }
+        // A template name still being typed (or kept because it couldn't be used).
+        if app.templateRenaming || app.templateRenameDraft != nil { titles.append("Templates (rename not finished)") }
         guard !titles.isEmpty else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = titles.count == 1 ? "Quit and discard your changes in “\(titles[0])”?"

@@ -11,7 +11,9 @@ import UniformTypeIdentifiers
 struct TemplatesPane: View {
     let app: AppModel
     @State private var names: [String] = []
-    @State private var renaming: String?
+    @State private var renaming: String? {
+        didSet { app.templateRenaming = renaming != nil }
+    }
     @State private var columns = 1
     @Environment(\.undoManager) private var undoManager
     @Environment(\.controlActiveState) private var activeState

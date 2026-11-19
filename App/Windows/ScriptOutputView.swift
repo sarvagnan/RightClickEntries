@@ -27,27 +27,14 @@ final class ScriptOutputModel {
 
 struct ScriptOutputView: View {
     let model: ScriptOutputModel
-    @FocusState private var outputFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Text(model.text.isEmpty ? (model.status == nil ? "Running…" : "(no output)") : model.text)
-                        .font(.content(monospaced: true))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .id("end")
-                }
-                .onChange(of: model.text) { proxy.scrollTo("end", anchor: .bottom) }
-                // The output takes focus, so arrows and Page Up/Down scroll it straight away.
-                .focusable()
-                .focused($outputFocused)
-                .onAppear { DispatchQueue.main.async { outputFocused = true } }
-            }
-            .background(Color(nsColor: .textBackgroundColor))
-            .accessibilityIdentifier("script-output")
+            // A read-only text view: it scrolls with the keyboard, follows new output, and has
+            // the standard find bar (Edit ▸ Find ▸ Find in Output… ⌘F).
+            OutputTextView(text: model.text.isEmpty ? (model.status == nil ? "Running…" : "(no output)") : model.text,
+                           scale: AppModel.current?.textScale ?? 1)
+                .accessibilityIdentifier("script-output")
             WindowFooter(command: .scripts) {
                 statusLabel
             } buttons: {
@@ -91,8 +78,44 @@ struct ScriptOutputView: View {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             }
         case let code?:
-            Label(model.cancelled ? "Stopped" : "Exited with status \(code): the output above says why", systemImage: "xmark.circle.fill")
+            Label(model.cancelled ? "Stopped"
+                  : model.text.isEmpty ? "Exited with status \(code) without printing anything; try it in Terminal"
+                  : "Exited with status \(code): the output above says why", systemImage: "xmark.circle.fill")
                 .foregroundStyle(model.cancelled ? Color.secondaryText : Color.dangerText)
         }
+    }
+}
+
+/// The output as selectable, searchable text.
+private struct OutputTextView: NSViewRepresentable {
+    let text: String
+    let scale: CGFloat
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        let view = scroll.documentView as! NSTextView
+        view.isEditable = false
+        view.isSelectable = true
+        view.usesFindBar = true
+        view.isIncrementalSearchingEnabled = true
+        view.textContainerInset = NSSize(width: 10, height: 12)
+        view.drawsBackground = true
+        view.backgroundColor = .textBackgroundColor
+        view.textColor = .textColor
+        view.setAccessibilityLabel("Script output")
+        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView else { return }
+        let font = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize * scale, weight: .regular)
+        if view.font != font { view.font = font }
+        guard view.string != text else { return }
+        // Follow new output only when already at the end, so reading earlier lines isn't interrupted.
+        let atEnd = scroll.documentVisibleRect.maxY >= view.bounds.maxY - 4
+        view.string = text
+        view.font = font
+        if atEnd { view.scrollToEndOfDocument(nil) }
     }
 }

@@ -16,7 +16,7 @@ struct SetupView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(check.title)
                             Text(check.detail)
-                                .font(.callout)
+                                .font(.content(.callout))
                                 .foregroundStyle(Color.secondaryText)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)

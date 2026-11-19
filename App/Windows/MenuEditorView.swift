@@ -246,6 +246,9 @@ struct MenuEditorView: View {
     /// Asks before resetting.
     let onReset: () -> Void
     @Environment(\.undoManager) private var undoManager
+    /// How far the rules list was scrolled, kept between launches.
+    @AppStorage("rulesListScrollOffset") private var rulesOffset = -1.0
+    @State private var rulesPosition = ScrollPosition()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -341,7 +344,13 @@ struct MenuEditorView: View {
         }
         .onDeleteCommand { model.selection.map(model.remove) }
         // The restored rule is in view when the window opens.
-        .onAppear { if let selection = model.selection { proxy.scrollTo(selection, anchor: .center) } }
+        .scrollPosition($rulesPosition)
+        .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in rulesOffset = y }
+        // Back where it was left, or else with the restored rule in view.
+        .onAppear {
+            if rulesOffset >= 0 { rulesPosition.scrollTo(y: rulesOffset) }
+            else if let selection = model.selection { proxy.scrollTo(selection, anchor: .center) }
+        }
         }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
