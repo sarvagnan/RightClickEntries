@@ -138,16 +138,22 @@ final class CommandRouter {
     private func showRename(_ items: [URL]) {
         let id = "rename-\(UUID().uuidString)"
         let model = RenameModel(files: items)
+        app.windows.unappliedChanges[id] = {
+            model.plan.changes.isEmpty ? nil
+                : "Discard the rename of \(model.plan.changes.count == 1 ? "1 item" : "\(model.plan.changes.count) items")?"
+        }
         app.windows.show(id: id, title: items.count == 1 ? "Batch Rename: \(items[0].lastPathComponent)" : "Batch Rename: \(items.count) Items",
                          size: CGSize(width: 760, height: 600)) {
             RenameView(model: model, onRename: { [app] plan in
                 model.isRenaming = true
+                model.failure = nil
                 Task {
-                    let renamed = await app.jobs.run(plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items") { _, cancel in
+                    let outcome = await app.jobs.runReporting(plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items") { _, cancel in
                         try Renamer.apply(plan, isCancelled: { cancel.isCancelled })
                     }
                     model.isRenaming = false
-                    if renamed { app.windows.close(id) } else { model.updatePlan() }
+                    model.failure = outcome.failure
+                    if outcome.succeeded { app.windows.close(id) } else { model.updatePlan() }
                 }
             }, onCancel: { [app] in app.windows.close(id) })
         }
@@ -155,42 +161,46 @@ final class CommandRouter {
 
     private func showDates(_ items: [URL]) {
         let id = "dates-\(UUID().uuidString)"
+        let draft = DraftState()
+        app.windows.unappliedChanges[id] = { draft.question }
         app.windows.show(id: id, title: items.count == 1 ? "Change Dates: \(items[0].lastPathComponent)" : "Change Dates: \(items.count) Items",
                          size: CGSize(width: 620, height: 380)) {
             // The window stays open, with its edits, until the change succeeds.
-            DatesView(files: items, onApply: { [app] change in
-                let done = await app.jobs.run("Change dates") { _, _ in
+            DatesView(files: items, draft: draft, onApply: { [app] change in
+                let outcome = await app.jobs.runReporting("Change dates") { _, _ in
                     try FileAttributes.setDates(change, on: items)
                 }
-                if done { app.windows.close(id) }
-                return done
+                if outcome.succeeded { app.windows.close(id) }
+                return outcome
             }, onCancel: { [app] in app.windows.close(id) })
         }
     }
 
     private func showPermissions(_ items: [URL]) {
         let id = "permissions-\(UUID().uuidString)"
+        let draft = DraftState()
+        app.windows.unappliedChanges[id] = { draft.question }
         app.windows.show(id: id, title: items.count == 1 ? "Permissions: \(items[0].lastPathComponent)" : "Permissions: \(items.count) Items",
                          size: CGSize(width: 520, height: 420)) {
             // The window stays open, with its edits, through the administrator prompt and the
             // change; it closes only when the change succeeds.
-            PermissionsView(files: items, onApply: { [app] change, owner, group in
+            PermissionsView(files: items, draft: draft, onApply: { [app] change, owner, group in
                 let ownsAll = items.allSatisfy { (try? FileAttributes.read($0))?.isOwnedByCurrentUser == true }
-                let done: Bool
+                let outcome: JobCenter.Outcome
                 if ownsAll, owner == nil, group == nil {
-                    done = await app.jobs.run("Change permissions") { _, _ in
-                        try FileAttributes.setPermissions(change, on: items)
+                    outcome = await app.jobs.runReporting("Change permissions") { _, cancel in
+                        try FileAttributes.setPermissions(change, on: items, isCancelled: { cancel.isCancelled })
                     }
                 } else {
                     let what = items.count == 1 ? items[0].lastPathComponent : "\(items.count) items"
-                    done = await app.jobs.run("Change permissions") { _, _ in
+                    outcome = await app.jobs.runReporting("Change permissions") { _, _ in
                         let (commands, undo) = try FileAttributes.adminPermissionCommands(change, owner: owner, group: group, on: items)
                         try Admin.run(commands, reason: "Finder Tools needs to change the owner or permissions of \(what).")
                         return JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo, adminRedo: commands)
                     }
                 }
-                if done { app.windows.close(id) }
-                return done
+                if outcome.succeeded { app.windows.close(id) }
+                return outcome
             }, onCancel: { [app] in app.windows.close(id) })
         }
     }
@@ -260,21 +270,23 @@ final class CommandRouter {
             return
         }
         let id = "transfer-\(UUID().uuidString)"
+        let draft = DraftState()
+        app.windows.unappliedChanges[id] = { draft.question }
         app.windows.show(id: id, title: "\(mode.verb) To: \(folder.lastPathComponent)", size: CGSize(width: 580, height: 420)) {
             // The window keeps the choices until the transfer succeeds.
-            TransferConflictView(plan: plan, onStart: { [weak self, app] plan in
-                let done = await self?.runTransfer(plan) ?? false
-                if done { app.windows.close(id) }
-                return done
+            TransferConflictView(plan: plan, draft: draft, onStart: { [weak self, app] plan in
+                let outcome = await self?.runTransfer(plan) ?? .stopped
+                if outcome.succeeded { app.windows.close(id) }
+                return outcome
             }, onCancel: { [app] in app.windows.close(id) })
         }
     }
 
     @discardableResult
-    private func runTransfer(_ plan: TransferPlan) async -> Bool {
+    private func runTransfer(_ plan: TransferPlan) async -> JobCenter.Outcome {
         let total = max(Transfer.totalBytes(plan.items.map(\.source)), 1)
         let what = plan.items.count == 1 ? plan.items[0].source.lastPathComponent : "\(plan.items.count) items"
-        return await app.jobs.run("\(plan.mode == .copy ? "Copying" : "Moving") \(what)") { progress, cancel in
+        return await app.jobs.runReporting("\(plan.mode == .copy ? "Copying" : "Moving") \(what)") { progress, cancel in
             let result = try Transfer.apply(plan, progress: { progress(Double($0) / Double(total)) },
                                             isCancelled: { cancel.isCancelled })
             return result.entry
@@ -391,15 +403,21 @@ final class CommandRouter {
 
     private func showACL(_ item: URL) {
         let id = "acl-\(PathFormat.posixPath(item))"
+        // Already open: bring it forward with its own edits (and its close question) intact.
+        if app.windows.isOpen(id) {
+            app.windows.bringForward(id)
+            return
+        }
         let model = ACLModel(url: item)
         app.windows.show(id: id, title: "Access Control: \(item.lastPathComponent)", size: CGSize(width: 760, height: 560)) {
             ACLView(model: model, onApply: { [app] model in
                 let (entries, previous, url) = (model.entries, model.original, model.url)
                 model.applying = true
+                model.failure = nil
                 Task {
                     defer { model.applying = false }
                     let denied = CancelFlag()  // set when the ACL can only be changed as root
-                    var done = await app.jobs.run("Change ACL") { _, _ in
+                    var outcome = await app.jobs.runReporting("Change ACL") { _, _ in
                         do {
                             return try ACL.write(entries, to: url)
                         } catch let error as ACLError where error.description.contains("not permitted") {
@@ -409,7 +427,7 @@ final class CommandRouter {
                     }
                     if denied.isCancelled {
                         let path = PathFormat.posixPath(url)
-                        done = await app.jobs.run("Change ACL as administrator") { _, _ in
+                        outcome = await app.jobs.runReporting("Change ACL as administrator") { _, _ in
                             let apply = Admin.replaceACL(entries, path: path)
                             try Admin.run(apply, reason: "Finder Tools needs to change the access control list of \(url.lastPathComponent).")
                             return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [],
@@ -417,7 +435,8 @@ final class CommandRouter {
                         }
                     }
                     // A failure or a dismissed prompt keeps the edits, ready to try again.
-                    if done { model.reload() }
+                    model.failure = outcome.failure
+                    if outcome.succeeded { model.reload() }
                 }
             })
         }

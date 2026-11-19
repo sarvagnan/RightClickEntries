@@ -9,7 +9,7 @@ final class HealthMonitor {
     enum Status: Comparable { case ok, info, warning, failure }
 
     enum Fix {
-        case manageExtension, openFullDiskAccess, republishConfig, registerExtension, revealApp
+        case manageExtension, openFullDiskAccess, republishConfig, registerExtension, revealApp, copySevenZipInstall
     }
 
     struct Check: Identifiable {
@@ -46,6 +46,7 @@ final class HealthMonitor {
             versions(),
             menuConfig(),
             fullDiskAccess(),
+            sevenZip(),
             volumes(),
         ]
         lastRefresh = Date()
@@ -67,6 +68,9 @@ final class HealthMonitor {
             }
         case .revealApp:
             NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        case .copySevenZipInstall:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(Self.sevenZipInstall, forType: .string)
         }
         Task {
             try? await Task.sleep(for: .seconds(1))
@@ -147,6 +151,18 @@ final class HealthMonitor {
             : Check(id: "fda", title: "Full Disk Access", status: .warning,
                     detail: "Optional. Without it, macOS asks the first time a command touches Desktop, Documents, Downloads, iCloud Drive or each external or network drive, and other apps’ private data (Mail, Messages, Safari) stays unreadable, so Show Sizes undercounts there. With ad-hoc signing, grants reset on every rebuild.",
                     fix: .openFullDiskAccess)
+    }
+
+    /// The Terminal command that installs 7-Zip, which Compress uses for 7z archives.
+    static let sevenZipInstall = "brew install sevenzip"
+
+    private func sevenZip() -> Check {
+        if let path = Archiver.sevenZipPath() {
+            return Check(id: "7zip", title: "7-Zip", status: .ok, detail: "Installed at \(path): Compress offers 7z and password-protected archives.")
+        }
+        return Check(id: "7zip", title: "7-Zip", status: .info,
+                     detail: "Optional. Install it with Homebrew (\(Self.sevenZipInstall)) to compress 7z and password-protected archives.",
+                     fix: .copySevenZipInstall)
     }
 
     private func volumes() -> Check {

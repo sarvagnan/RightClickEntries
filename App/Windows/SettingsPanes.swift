@@ -38,6 +38,8 @@ struct TemplatesPane: View {
         }
     }
     @State private var added: Set<String> = []
+    /// The moving end of a ⇧-arrow selection (the anchor is `selection`).
+    @State private var cursor: String?
     /// Every selected template, in grid order.
     private var selectedNames: [String] { names.filter { $0 == selection || added.contains($0) } }
 
@@ -78,6 +80,8 @@ struct TemplatesPane: View {
             Text(error ?? "Choosing a template under New File in Finder puts a copy of it in that folder. The file’s name is the menu title.")
                 .font(.callout)
                 .foregroundStyle(error == nil ? Color.secondaryText : Color.dangerText)
+                // About 75 characters a line, however wide the window.
+                .frame(maxWidth: 520, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
         }
@@ -87,7 +91,13 @@ struct TemplatesPane: View {
         // File ▸ Open in <editor> (⌘O) edits.
         .focusable()
         .focused($gridFocused)
-        .onMoveCommand { moveSelection($0) }
+        .onMoveCommand { moveSelection($0, extending: NSEvent.modifierFlags.contains(.shift)) }
+        // Edit ▸ Select All selects every template.
+        .onCommand(Selector(("selectAll:"))) {
+            guard renaming == nil, let first = names.first else { return }
+            if selection == nil { app.templateSelection = first }
+            added = Set(names).subtracting([selection ?? first])
+        }
         .onKeyPress(.return) {
             guard renaming == nil, let selection else { return .ignored }
             startRename(selection)
@@ -158,12 +168,14 @@ struct TemplatesPane: View {
         app.paneRequest = nil
     }
 
-    private func moveSelection(_ direction: MoveCommandDirection) {
+    /// Arrows move the selection; with ⇧ they extend it from where it started, as in Finder.
+    private func moveSelection(_ direction: MoveCommandDirection, extending: Bool = false) {
         guard !names.isEmpty, renaming == nil else { return }
-        guard let current = selection.flatMap(names.firstIndex(of:)) else {
+        guard let anchor = selection.flatMap(names.firstIndex(of:)) else {
             selection = names.first
             return
         }
+        let current = extending ? (cursor.flatMap(names.firstIndex(of:)) ?? anchor) : anchor
         let step = switch direction {
         case .left: -1
         case .right: 1
@@ -172,7 +184,14 @@ struct TemplatesPane: View {
         @unknown default: 0
         }
         let next = current + step
-        if names.indices.contains(next) { selection = names[next] }
+        guard names.indices.contains(next) else { return }
+        if extending {
+            cursor = names[next]
+            added = Set(names[min(anchor, next)...max(anchor, next)]).subtracting([names[anchor]])
+        } else {
+            cursor = nil
+            selection = names[next]
+        }
     }
 
     private func tile(_ name: String) -> some View {
@@ -226,6 +245,9 @@ struct TemplatesPane: View {
         .accessibilityLabel("\((name as NSString).deletingPathExtension), \(url.pathExtension.isEmpty ? "no extension" : url.pathExtension) template")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { selection = name }
+        .accessibilityAction(named: selected ? "Remove from Selection" : "Add to Selection") {
+            if selection == nil { selection = name } else if added.contains(name) { added.remove(name) } else if selection != name { added.insert(name) }
+        }
         .accessibilityAction(named: "Open in \(Editing.editorName)") { Editing.open(url) }
         .accessibilityAction(named: "Rename") { startRename(name) }
         .accessibilityAction(named: "Duplicate") { duplicate(name) }
@@ -268,13 +290,21 @@ struct TemplatesPane: View {
 
     private func add(_ urls: [URL]) {
         var created: [UndoStep] = []
-        defer { recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created) }
+        var addedNames: [String] = []
+        defer {
+            recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created)
+            // Everything just added is selected, so it can be moved on together.
+            if let first = addedNames.first {
+                selection = first
+                added = Set(addedNames.dropFirst())
+            }
+        }
         do {
             for source in urls where source.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
                 let name = UniqueName.make(source.lastPathComponent, in: folder)
                 try FileManager.default.copyItem(at: source, to: folder.appending(path: name))
                 created.append(.created(path: folder.appending(path: name).path(percentEncoded: false)))
-                selection = name
+                addedNames.append(name)
             }
             error = nil
             reload()
@@ -533,7 +563,7 @@ struct GeneralSettings: View {
                             Text("Not installed").foregroundStyle(Color.secondaryText)
                             Button(copied ? "Copied" : "Copy Install Command") {
                                 NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString("brew install sevenzip", forType: .string)
+                                NSPasteboard.general.setString(HealthMonitor.sevenZipInstall, forType: .string)
                                 copied = true
                             }
                         }

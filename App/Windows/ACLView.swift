@@ -25,6 +25,8 @@ final class ACLModel {
 
     /// True while Apply is running (and asking for an administrator).
     var applying = false
+    /// Why the last Apply failed, shown in the window until the next try.
+    var failure: String?
     /// The item isn't the person's own, so Apply asks for an administrator.
     let needsAdmin: Bool
 
@@ -95,7 +97,9 @@ struct ACLView: View {
             }
             .frame(maxHeight: .infinity)
             WindowFooter(command: .accessControl) {
-                if let error = model.error {
+                if let failure = model.failure {
+                    FailureNote(failure)
+                } else if let error = model.error {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dangerText)
                 } else {
                     Text("Earlier entries win. Apply asks for an administrator if the item isn’t yours.")

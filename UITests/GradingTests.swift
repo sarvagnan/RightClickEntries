@@ -256,7 +256,11 @@ final class GradingTests: XCTestCase, FinderDriving {
         acl.radioButtons["Who Can Do What"].firstMatch.click()
         sleep(1)
         capture(acl, "access-control-who")
+        // Closing with an unapplied entry asks first (Keep Editing is the default).
         acl.typeKey("w", modifierFlags: .command)
+        if host.buttons["Keep Editing"].waitForExistence(timeout: 3) {
+            capture(acl, "access-control-close-question")
+        }
         dismissSaveQuestion()
     }
 
@@ -776,7 +780,7 @@ final class GradingTests: XCTestCase, FinderDriving {
     }
 
     private func dismissSaveQuestion() {
-        let discard = host.buttons.matching(NSPredicate(format: "title == \"Don’t Apply\" OR title == 'Discard' OR title == \"Don’t Save\"")).firstMatch
+        let discard = host.buttons.matching(NSPredicate(format: "title == \"Don’t Apply\" OR title == 'Discard' OR title == 'Discard Changes' OR title == \"Don’t Save\"")).firstMatch
         if discard.waitForExistence(timeout: 2) { discard.click() }
     }
 

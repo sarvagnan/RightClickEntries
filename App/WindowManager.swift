@@ -240,6 +240,25 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The open windows whose edits haven't been applied, by title.
+    func titlesWithUnappliedChanges() -> [String] {
+        unappliedChanges.compactMap { id, question in
+            guard let window = windows[id], question() != nil else { return nil }
+            return window.title
+        }.sorted()
+    }
+
+    /// Whether a window with this id is open.
+    func isOpen(_ id: String) -> Bool { windows[id] != nil }
+
+    /// Brings an open window forward without rebuilding it.
+    func bringForward(_ id: String) {
+        guard let window = windows[id] else { return }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+
     /// A window with unapplied edits asks first; Keep Editing is the default.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard let id = sender.identifier?.rawValue, let question = unappliedChanges[id]?() else { return true }

@@ -79,6 +79,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Quitting with command windows that hold unapplied edits asks first; Keep Editing is
+    /// the default.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let titles = app.windows.titlesWithUnappliedChanges()
+        guard !titles.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = titles.count == 1 ? "Quit and discard your changes in “\(titles[0])”?"
+                                              : "Quit and discard your changes in \(titles.count) windows?"
+        alert.informativeText = (titles.count == 1 ? "They haven’t been applied." : "These haven’t been applied: \(titles.joined(separator: ", ")).")
+            + " If you quit, they’re lost."
+        alert.addButton(withTitle: "Keep Editing")
+        alert.addButton(withTitle: "Discard and Quit").hasDestructiveAction = true
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         app.jobs.withdrawUndo()
     }

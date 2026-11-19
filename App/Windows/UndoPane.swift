@@ -43,6 +43,8 @@ struct UndoPane: View {
                     } footer: {
                         Text("Undo goes newest first. Created items go to the Trash; replaced items come back from it. This list is cleared when Finder Tools quits.")
                             .foregroundStyle(Color.secondaryText)
+                            // About 75 characters a line, however wide the window.
+                            .frame(maxWidth: 520, alignment: .leading)
                     }
                 }
                 .formStyle(.grouped)

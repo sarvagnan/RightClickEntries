@@ -510,6 +510,49 @@ extension NSItemProvider {
     }
 }
 
+/// Whether a command window holds edits that haven't been applied, as the question to ask
+/// before closing it (nil when there's nothing to lose). The window's view keeps it current;
+/// the window manager asks it on Close and Quit.
+@MainActor @Observable
+final class DraftState {
+    var question: String?
+}
+
+/// A light gray card; with Increase Contrast it also gets an edge, as the system's own
+/// grouped boxes do.
+private struct CardBackground: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                if contrast == .increased {
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor))
+                }
+            }
+    }
+}
+
+extension View {
+    func cardBackground() -> some View { modifier(CardBackground()) }
+}
+
+/// Why a command failed, in the window that stays open for another try (the same message
+/// as the failure notification).
+struct FailureNote: View {
+    let message: String
+    init(_ message: String) { self.message = message }
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(Color.dangerText)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("failure-note")
+    }
+}
+
 extension Text {
     /// A text field's placeholder in the secondary text colour. The system placeholder
     /// colour is about 3.9:1 on a light window, too faint for prompts that carry meaning.

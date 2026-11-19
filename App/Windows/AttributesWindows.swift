@@ -22,6 +22,8 @@ struct DateField: Identifiable {
     let kind: Kind
     var enabled = false
     var date: Date
+    /// The Unix field holds text that isn't a time, so Apply waits until it's fixed.
+    var unixInvalid = false
     /// What the items have now: one date, or nil when they differ.
     let current: Date?
     let isMixed: Bool
@@ -30,14 +32,20 @@ struct DateField: Identifiable {
 
 struct DatesView: View {
     let files: [URL]
+    /// Kept current, so closing the window with a change set asks first.
+    let draft: DraftState
     /// Applies the change; true when it succeeded (the window then closes).
-    let onApply: (FileAttributes.DateChange) async -> Bool
+    let onApply: (FileAttributes.DateChange) async -> JobCenter.Outcome
     let onCancel: () -> Void
     @State private var fields: [DateField]
     @State private var applying = false
+    /// Why the last Apply failed, shown in the window until the next try.
+    @State private var failure: String?
 
-    init(files: [URL], onApply: @escaping (FileAttributes.DateChange) async -> Bool, onCancel: @escaping () -> Void) {
+    init(files: [URL], draft: DraftState, onApply: @escaping (FileAttributes.DateChange) async -> JobCenter.Outcome,
+         onCancel: @escaping () -> Void) {
         self.files = files
+        self.draft = draft
         self.onApply = onApply
         self.onCancel = onCancel
         let infos = files.compactMap { try? FileAttributes.read($0) }
@@ -65,6 +73,7 @@ struct DatesView: View {
             }
             .formStyle(.grouped)
             WindowFooter(command: .dates) {
+                if let failure { FailureNote(failure) }
                 Button("Set to Now") { commit(.touch()) }
                     .disabled(applying)
                     .help("Set Modified and Last Opened to now, like the touch command in Terminal")
@@ -74,14 +83,17 @@ struct DatesView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Apply") { commit(change) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(change.isEmpty || applying)
+                    .disabled(change.isEmpty || applying || hasInvalidField)
                     .accessibilityIdentifier("dates-apply")
             }
         }
         .frame(minWidth: 580, minHeight: 360)
+        .onChange(of: change, initial: true) {
+            draft.question = change.isEmpty ? nil : "Discard the date changes for \(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items")?"
+        }
         .windowMenu("Dates", [
             .button("Set to Now", enabled: !applying) { commit(.touch()) },
-            .button("Apply", key: "s", enabled: !change.isEmpty && !applying) { commit(change) },
+            .button("Apply", key: "s", enabled: !change.isEmpty && !applying && !hasInvalidField) { commit(change) },
         ])
     }
 
@@ -90,11 +102,15 @@ struct DatesView: View {
     private func commit(_ change: FileAttributes.DateChange) {
         guard !applying else { return }
         applying = true
+        failure = nil
         Task {
-            _ = await onApply(change)
+            failure = await onApply(change).failure
             applying = false
         }
     }
+
+    /// A ticked date whose Unix field doesn't hold a time.
+    private var hasInvalidField: Bool { fields.contains { $0.enabled && $0.unixInvalid } }
 
     private var change: FileAttributes.DateChange {
         func value(_ kind: DateField.Kind) -> Date? {
@@ -128,6 +144,7 @@ private struct DateRow: View {
             if unixValue != Int(field.date.timeIntervalSince1970) { unixText = String(Int(field.date.timeIntervalSince1970)) }
         }
         .onChange(of: unixText) {
+            field.unixInvalid = unixValue == nil
             if let unixValue, unixValue != Int(field.date.timeIntervalSince1970) {
                 field.date = Date(timeIntervalSince1970: TimeInterval(unixValue))
             }
@@ -170,11 +187,15 @@ private struct DateRow: View {
 
 struct PermissionsView: View {
     let files: [URL]
+    /// Kept current, so closing the window with a change set asks first.
+    let draft: DraftState
     /// The new mode, plus a new owner and group (nil leaves them unchanged).
     /// Applies the change; true when it succeeded (the window then closes).
-    let onApply: (FileAttributes.PermissionChange, String?, String?) async -> Bool
+    let onApply: (FileAttributes.PermissionChange, String?, String?) async -> JobCenter.Outcome
     let onCancel: () -> Void
     @State private var applying = false
+    /// Why the last Apply failed, shown in the window until the next try.
+    @State private var failure: String?
     private let infos: [FileAttributes.Info]
     private let users: [String]
     private let groups: [String]
@@ -185,9 +206,10 @@ struct PermissionsView: View {
     @State private var group: String?
     @AppStorage("showsSpecialBits") private var showsSpecialBits = false
 
-    init(files: [URL], onApply: @escaping (FileAttributes.PermissionChange, String?, String?) async -> Bool,
+    init(files: [URL], draft: DraftState, onApply: @escaping (FileAttributes.PermissionChange, String?, String?) async -> JobCenter.Outcome,
          onCancel: @escaping () -> Void) {
         self.files = files
+        self.draft = draft
         self.onApply = onApply
         self.onCancel = onCancel
         let infos = files.compactMap { try? FileAttributes.read($0) }
@@ -283,7 +305,9 @@ struct PermissionsView: View {
                 if FileAttributes.parseOctal(octal) != mode { octal = text }
             }
             WindowFooter(command: .permissions) {
-                if needsAdmin {
+                if let failure {
+                    FailureNote(failure)
+                } else if needsAdmin {
                     Label(notOwned.isEmpty ? "Changing the owner or group asks for an administrator."
                           : "You don’t own \(notOwned.map { $0.url.lastPathComponent }.joined(separator: ", ")), so applying asks for an administrator.",
                           systemImage: "lock")
@@ -301,6 +325,10 @@ struct PermissionsView: View {
             }
         }
         .frame(minWidth: 520, minHeight: 400)
+        .onChange(of: [mode, recursive ? 1 : 0, owner == nil ? 0 : 1, group == nil ? 0 : 1], initial: true) {
+            let changed = mode != (infos.first?.permissions ?? mode) || recursive || owner != nil || group != nil
+            draft.question = changed ? "Discard the permission changes for \(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items")?" : nil
+        }
         .windowMenu("Permissions", [
             .button(needsAdmin ? "Apply as Administrator…" : "Apply", key: "s", enabled: !octalInvalid && !applying) { commit() },
         ])
@@ -312,8 +340,9 @@ struct PermissionsView: View {
         guard !applying else { return }
         applying = true
         let change = FileAttributes.PermissionChange(mode: mode, recursive: recursive)
+        failure = nil
         Task {
-            _ = await onApply(change, owner, group)
+            failure = await onApply(change, owner, group).failure
             applying = false
         }
     }

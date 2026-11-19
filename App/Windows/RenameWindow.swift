@@ -118,6 +118,15 @@ final class RenameModel {
     private(set) var plan = RenamePlan(items: [])
     var presets: [RenamePreset] = [] { didSet { savePresets() } }
     var isRenaming = false
+    /// Rename ▸ Step Options… asks this step's row to open its options popover.
+    var optionsRequest: UUID?
+
+    /// Steps whose extra options (case, occurrence, separator …) live in a popover.
+    static func hasOptions(_ kind: EditableRule.Kind) -> Bool {
+        [.replace, .regex, .changeCase, .sequence, .date].contains(kind)
+    }
+    /// Why the last Rename failed, shown in the window until the next try.
+    var failure: String?
 
     init(files: [URL]) {
         inputs = files.map(RenameInput.read)
@@ -164,6 +173,17 @@ struct RenameView: View {
     let onRename: (RenamePlan) -> Void
     let onCancel: () -> Void
     @State private var showingSavePreset = false
+    @Environment(\.undoManager) private var undoManager
+
+    /// Deletes a saved preset; Edit ▸ Undo puts it back where it was.
+    private func deletePreset(_ preset: RenamePreset) {
+        guard let index = model.presets.firstIndex(where: { $0.id == preset.id }) else { return }
+        model.presets.remove(at: index)
+        undoManager?.registerUndo(withTarget: UndoBox.shared) { [model] _ in
+            MainActor.assumeIsolated { model.presets.insert(preset, at: min(index, model.presets.count)) }
+        }
+        undoManager?.setActionName("Delete Preset")
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -175,7 +195,9 @@ struct RenameView: View {
                                 canMoveUp: index > 0,
                                 canMoveDown: index < model.rules.count - 1,
                                 move: { offset in move(rule.id, by: offset) },
-                                remove: { model.rules.removeAll { $0.id == rule.id } })
+                                remove: { model.rules.removeAll { $0.id == rule.id } },
+                                optionsRequested: model.optionsRequest == rule.id,
+                                optionsShown: { model.optionsRequest = nil })
                     }
                     if model.rules.isEmpty {
                         Text("Add a step to start.").foregroundStyle(Color.secondaryText).padding()
@@ -210,7 +232,11 @@ struct RenameView: View {
             .accessibilityIdentifier("rename-preview")
 
             WindowFooter(command: .rename) {
-                Text(model.summary).foregroundStyle(model.plan.canApply ? Color.secondaryText : Color.dangerText)
+                if let failure = model.failure {
+                    FailureNote(failure)
+                } else {
+                    Text(model.summary).foregroundStyle(model.plan.canApply ? Color.secondaryText : Color.dangerText)
+                }
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
@@ -230,33 +256,40 @@ struct RenameView: View {
             .button("Move Step Down", key: .downArrow, modifiers: [.command, .option],
                     enabled: model.currentStepIndex.map { $0 < model.rules.count - 1 } ?? false) { model.moveCurrentStep(by: 1) },
             .button("Remove Step", enabled: !model.rules.isEmpty) { model.removeCurrentStep() },
+            .button("Step Options…", enabled: model.currentStepIndex.map { RenameModel.hasOptions(model.rules[$0].kind) } ?? false) {
+                if let index = model.currentStepIndex { model.optionsRequest = model.rules[index].id }
+            },
             .divider("steps"),
             // One submenu level each, rather than Delete Preset inside Presets.
             .menu("Use Preset", enabled: !model.presets.isEmpty,
                   model.presets.map { preset in .button(preset.name) { model.apply(preset: preset) } }),
             .button("Save Steps as Preset…", enabled: !model.rules.isEmpty) { showingSavePreset = true },
             .menu("Delete Preset", enabled: !model.presets.isEmpty, model.presets.map { preset in
-                .button(preset.name) { model.presets.removeAll { $0.id == preset.id } }
+                .button(preset.name) { deletePreset(preset) }
             }),
             .divider("go"),
             .button("Rename", key: .return, enabled: model.plan.canApply && !model.isRenaming) { onRename(model.plan) },
         ])
         .toolbar {
             ToolbarItemGroup {
+                // The same three parts with or without saved presets, dimmed when they don't apply.
                 Menu("Presets") {
-                    ForEach(model.presets) { preset in
-                        Button(preset.name) { model.apply(preset: preset) }
-                    }
-                    if !model.presets.isEmpty { Divider() }
-                    Button("Save Steps as Preset…") { showingSavePreset = true }
-                        .disabled(model.rules.isEmpty)
-                    if !model.presets.isEmpty {
-                        Menu("Delete Preset") {
-                            ForEach(model.presets) { preset in
-                                Button(preset.name) { model.presets.removeAll { $0.id == preset.id } }
-                            }
+                    if model.presets.isEmpty {
+                        Button("No Saved Presets") {}.disabled(true)
+                    } else {
+                        ForEach(model.presets) { preset in
+                            Button(preset.name) { model.apply(preset: preset) }
                         }
                     }
+                    Divider()
+                    Button("Save Steps as Preset…") { showingSavePreset = true }
+                        .disabled(model.rules.isEmpty)
+                    Menu("Delete Preset") {
+                        ForEach(model.presets) { preset in
+                            Button(preset.name) { deletePreset(preset) }
+                        }
+                    }
+                    .disabled(model.presets.isEmpty)
                 }
                 // Naming a preset is ordinary input, so it's a popover by the Presets button, not an alert.
                 .popover(isPresented: $showingSavePreset, arrowEdge: .bottom) {
@@ -326,6 +359,9 @@ private struct StepRow: View {
     let canMoveDown: Bool
     let move: (Int) -> Void
     let remove: () -> Void
+    /// Rename ▸ Step Options… chose this step.
+    let optionsRequested: Bool
+    let optionsShown: () -> Void
     @State private var showingOptions = false
 
     var body: some View {
@@ -375,7 +411,12 @@ private struct StepRow: View {
             }
         }
         .padding(10)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        .cardBackground()
+        .onChange(of: optionsRequested, initial: true) {
+            guard optionsRequested else { return }
+            showingOptions = true
+            optionsShown()
+        }
     }
 
     @ViewBuilder private var fields: some View {

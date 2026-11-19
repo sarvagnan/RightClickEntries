@@ -3,10 +3,15 @@ import SwiftUI
 
 struct TransferConflictView: View {
     @State var plan: TransferPlan
+    /// Kept current, so closing the window after changing a choice asks first.
+    let draft: DraftState
+    @State private var original: TransferPlan?
     /// Runs the transfer; true when it succeeded (the window then closes).
-    let onStart: (TransferPlan) async -> Bool
+    let onStart: (TransferPlan) async -> JobCenter.Outcome
     let onCancel: () -> Void
     @State private var running = false
+    /// Why the last attempt failed, shown in the window until the next try.
+    @State private var failure: String?
 
     private var conflicts: [TransferPlan.Item] { plan.conflicts }
     private var anyMerge: Bool { plan.items.contains { $0.hasConflict && $0.choice == .merge } }
@@ -63,7 +68,7 @@ struct TransferConflictView: View {
                     if conflicts.contains(where: \.canMerge) { Text("Merge Folders").tag(ConflictChoice?.some(.merge)) }
                 }
                 .fixedSize()
-                Text("Replaced items go to the Trash.")
+                if let failure { FailureNote(failure) } else { Text("Replaced items go to the Trash.") }
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
@@ -75,6 +80,10 @@ struct TransferConflictView: View {
             }
         }
         .frame(minWidth: 600, minHeight: 380)
+        .onChange(of: plan, initial: true) {
+            if original == nil { original = plan }
+            draft.question = plan == original ? nil : "Discard your choices for the \(plan.mode == .copy ? "copy" : "move")?"
+        }
         .windowMenu(plan.mode == .copy ? "Copy" : "Move", [
             .menu("For All Clashes", ([ConflictChoice.keepBoth, .replace, .replaceIfNewer, .skip]
                                      + (conflicts.contains(where: \.canMerge) ? [.merge] : [])).map { choice in
@@ -92,8 +101,9 @@ struct TransferConflictView: View {
     private func start() {
         guard !running else { return }
         running = true
+        failure = nil
         Task {
-            _ = await onStart(plan)
+            failure = await onStart(plan).failure
             running = false
         }
     }

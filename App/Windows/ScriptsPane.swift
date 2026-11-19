@@ -63,15 +63,25 @@ struct ScriptsPane: View {
                     .tag(script.url)
                     .listRowBackground(script.url == app.scriptSelection
                                        ? Color.clear.selectionBackground(true).padding(.horizontal, 6) : nil)
-                    .contextMenu {
-                        Button("Open in \(Editing.editorName)") { Editing.open(script.url) }
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
-                        Divider()
-                        Button("Move to Trash") { trash(script) }
-                    }
                 }
             }
+            // Double-click opens the script in the editor, as Return does.
+            .contextMenu(forSelectionType: URL.self) { urls in
+                if let url = urls.first, let script = scripts.first(where: { $0.url == url }) {
+                    Button("Open in \(Editing.editorName)") { Editing.open(script.url) }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
+                    Divider()
+                    Button("Move to Trash") { trash(script) }
+                }
+            } primaryAction: { urls in
+                urls.first.map(Editing.open)
+            }
             .onDeleteCommand(perform: trashSelected)
+            .onKeyPress(.return) {
+                guard let selected else { return .ignored }
+                Editing.open(selected.url)
+                return .handled
+            }
             .onCopyCommand { selected.map { [.file($0.url)] } ?? [] }
             .overlay {
                 if scripts.isEmpty {
@@ -264,7 +274,8 @@ private struct ScriptEditor: View {
                             ForEach(MenuKind.allCases, id: \.self) { kind in
                                 Chip(title: kind.title, isOn: menuBinding(kind))
                                     .disabled(isLastMenu(kind))
-                                    .help(isLastMenu(kind) ? "A script shows in at least one menu" : "")
+                                    .help(isLastMenu(kind) ? "A script shows in at least one menu"
+                                          : "Show this script in Finder’s \(kind.title.lowercased()) menu")
                             }
                         }
                     }
@@ -441,13 +452,17 @@ private struct SymbolPicker: View {
         VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 9), spacing: 6) {
                 ForEach(Self.symbols, id: \.self) { name in
+                    let words = name.replacingOccurrences(of: ".", with: " ")
                     Button { symbol = name } label: {
                         Image(systemName: name)
                             .frame(width: 30, height: 30)
                             .background(symbol == name ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
-                    .help(name)
+                    .help("Use the \(words) icon")
+                    // The chosen icon reads as selected to VoiceOver, not only by its tint.
+                    .accessibilityLabel("\(words) icon")
+                    .accessibilityAddTraits(symbol == name ? .isSelected : [])
                 }
             }
             HStack {

@@ -43,7 +43,8 @@ struct CommandGuideView: View {
                 }
             }
             }
-            .searchable(text: $search, placement: .toolbar, prompt: "Search Commands")
+            // The prompt in the secondary text colour, darker than the system placeholder.
+            .searchable(text: $search, placement: .toolbar, prompt: Text("Search Commands").foregroundStyle(Color.secondaryText))
             .searchFocused($searchFocused)
             .frame(width: 250)
             Divider()

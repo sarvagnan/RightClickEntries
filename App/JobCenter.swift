@@ -53,12 +53,32 @@ final class JobCenter {
     /// The operation Redo would re-apply.
     var redoable: JournalEntry? { redoStack.last }
 
+    /// How a job ended: done, stopped (Stop, or a dismissed administrator prompt), or failed
+    /// with the message the notification carries.
+    enum Outcome: Equatable {
+        case done, stopped
+        case failed(String)
+
+        var succeeded: Bool { self == .done }
+        /// The failure, for a window that shows it next to its own controls.
+        var failure: String? { if case let .failed(message) = self { message } else { nil } }
+    }
+
     /// Runs `work` off the main thread. `work` gets a progress reporter (0…1) and a cancel
-    /// check, and returns what undo needs (nil when there’s nothing to undo).
+    /// check, and returns what undo needs (nil when there’s nothing to undo). True when it
+    /// succeeded.
     @discardableResult
     func run(_ title: String,
              work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void, _ cancelled: CancelFlag) throws -> JournalEntry?)
         async -> Bool {
+        await runReporting(title, work: work).succeeded
+    }
+
+    /// `run`, telling how it ended, so a window that stays open can say why it failed.
+    @discardableResult
+    func runReporting(_ title: String,
+                      work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void, _ cancelled: CancelFlag) throws -> JournalEntry?)
+        async -> Outcome {
         let flag = CancelFlag()
         let job = Job(title: title, fraction: nil, cancel: flag)
         jobs.append(job)
@@ -78,17 +98,19 @@ final class JobCenter {
         switch result {
         case let .success(entry):
             if let entry { record(entry) }
-            return true
+            return .done
         case let .failure(error):
             if let partial = error as? PartialFailure {
                 record(partial.entry)
-                if !(partial.underlying is CancellationError) {
-                    fail("\(title) failed: \(partial.message)" + (partial.entry.steps.isEmpty ? "" : " Undo reverses what was done."))
-                }
-            } else if !(error is CancellationError || (error as? Admin.Failure)?.cancelled == true) {
-                fail("\(title) failed: \(describe(error)) \(Problem(error).advice)")
+                guard !(partial.underlying is CancellationError) else { return .stopped }
+                let message = "\(title) failed: \(partial.message)" + (partial.entry.steps.isEmpty ? "" : " Undo reverses what was done.")
+                fail(message)
+                return .failed(message)
             }
-            return false
+            guard !(error is CancellationError || (error as? Admin.Failure)?.cancelled == true) else { return .stopped }
+            let message = "\(title) failed: \(describe(error)) \(Problem(error).advice)"
+            fail(message)
+            return .failed(message)
         }
     }
 

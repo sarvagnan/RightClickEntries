@@ -154,12 +154,16 @@ public enum FileAttributes {
     }
 
     @discardableResult
+    /// Stop (`isCancelled`, checked before each item) ends it there; what was changed is
+    /// returned in a `PartialFailure`, so it can be undone.
     public static func setPermissions(_ change: PermissionChange, on urls: [URL],
-                                      fileManager: FileManager = .default) throws -> JournalEntry {
+                                      fileManager: FileManager = .default,
+                                      isCancelled: () -> Bool = { false }) throws -> JournalEntry {
         let title = urls.count == 1 ? "Change Permissions of \(urls[0].lastPathComponent)"
             : "Change Permissions of \(urls.count) Items"
         var steps: [UndoStep] = []
         for (url, isTopLevel) in permissionTargets(change, on: urls, fileManager: fileManager) {
+            if isCancelled() { throw PartialFailure(entry: JournalEntry(title: title, steps: steps), underlying: CancellationError()) }
             let before = try read(url, fileManager: fileManager)
             let newMode = change.mode(for: before, isTopLevel: isTopLevel)
             guard newMode != before.permissions else { continue }

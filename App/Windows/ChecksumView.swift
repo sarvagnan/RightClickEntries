@@ -112,7 +112,13 @@ final class ChecksumModel {
                 }
             }
             let done = rows.allSatisfy { !$0.digests.isEmpty || $0.error != nil }
-            return done ? (.mismatch, "Doesn’t match any checksum") : (.pending, "No match yet…")
+            guard done else { return (.pending, "No match yet…") }
+            // Only a check of every file can say it matches none of them.
+            let unread = rows.filter { $0.digests.isEmpty }.count
+            if unread > 0 {
+                return (.invalid, "No match in the checksums read; \(unread == 1 ? "1 file wasn’t" : "\(unread) files weren’t") checked")
+            }
+            return (.mismatch, "Doesn’t match any checksum")
         }
     }
 }

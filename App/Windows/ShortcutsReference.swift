@@ -28,8 +28,8 @@ struct ShortcutsReference: View {
         ]),
         Group(title: "Command windows", rows: [
             ("Apply, Rename or Sync", "Return or ⌘↩"), ("Cancel or close", "Esc, ⌘W"), ("Apply (Dates, Permissions, Access)", "⌘S"),
-            ("Show Sizes: enclosing folder, open folder", "⌘↑  ⌘↓"), ("Show Sizes: Scan Again, Compare: Compare Again", "⌘R"),
-            ("Show Sizes: Show in Finder, Copy Path, Move to Trash", "⇧⌘R  ⌥⌘C  ⌘⌫"), ("Checksums: Stop, Script output: Stop", "⌘."),
+            ("Show Sizes: enclosing folder, open folder", "⌘↑  ⌘↓ or Return"), ("Show Sizes: Scan Again, Compare: Compare Again", "⌘R"),
+            ("Show Sizes: Show in Finder, Copy Path, Move to Trash", "⇧⌘R  ⌥⌘C  ⌘⌫ or Delete"), ("Checksums: Stop, Script output: Stop", "⌘."),
             ("Access Control: Add Entry, Move Entry", "⇧⌘N  ⌥⌘↑  ⌥⌘↓"), ("Script output: Copy Output", "⇧⌘C"),
         ]),
         Group(title: "In any app", rows: [

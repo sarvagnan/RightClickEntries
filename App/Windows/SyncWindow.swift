@@ -198,6 +198,9 @@ struct SyncView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(url.path(percentEncoded: false), forType: .string)
             },
+            // The filter above the list, as a menu too.
+            .menu("Show", enabled: !model.actions.isEmpty, [.toggle("All", isOn: filter == nil) { filter = nil }]
+                  + kinds.map { kind in .toggle(kind.segmentTitle, isOn: filter == kind) { filter = kind } }),
             .divider("side"),
             .button("Comparison Options…") { showingOptions = true },
             .button("Swap Sides") { model.swap() },
@@ -310,6 +313,6 @@ struct SyncView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+        .cardBackground()
     }
 }

@@ -10,8 +10,14 @@ final class MenuEditorModel {
     var previewFits = true
     /// What the preview shows: Finder's menu for these items, in this kind of menu. Set from
     /// the preview's controls and from View ▸ Preview Selection / Preview Menu.
-    var previewSamples: [URL] = [URL(filePath: "/Users/Shared/photo.jpg")]
-    var previewKind = MenuKind.items
+    /// Both are kept between launches, like the editor's other state.
+    var previewSamples: [URL] = (UserDefaults.standard.stringArray(forKey: "previewSamples") ?? ["/Users/Shared/photo.jpg"])
+        .map { URL(filePath: $0, directoryHint: $0.hasSuffix("/") ? .isDirectory : .notDirectory) } {
+        didSet { UserDefaults.standard.set(previewSamples.map { $0.path(percentEncoded: false) }, forKey: "previewSamples") }
+    }
+    var previewKind = (UserDefaults.standard.object(forKey: "previewKind") as? Int).flatMap(MenuKind.init(rawValue:)) ?? .items {
+        didSet { UserDefaults.standard.set(previewKind.rawValue, forKey: "previewKind") }
+    }
 
     static let builtInSamples = ["/Users/Shared/photo.jpg", "/Users/Shared/notes.txt", "/Users/Shared/report.pdf",
                                  "/Users/Shared/archive.zip", "/Users/Shared/Folder/", "/Applications/Safari.app/"]
@@ -639,8 +645,13 @@ private struct AddItemMenu: View {
             }
             request = nil
         }
-        .sheet(isPresented: $pickingCommand) {
+        // Inside the Edit Submenu sheet the picker is a popover, so sheets never stack; and
+        // commands that are submenus themselves aren't offered there, so menus stay one level deep.
+        .sheet(isPresented: Binding(get: { pickingCommand && allowsSubmenus }, set: { pickingCommand = $0 })) {
             CommandPicker { add(.builtIn($0)) }
+        }
+        .popover(isPresented: Binding(get: { pickingCommand && !allowsSubmenus }, set: { pickingCommand = $0 }), arrowEdge: .bottom) {
+            CommandPicker(excludesSubmenus: true) { add(.builtIn($0)) }
         }
         // Naming the submenu is ordinary input, so it's a popover by the Add button, not an alert.
         .popover(isPresented: $askingSubmenuTitle, arrowEdge: .bottom) {
@@ -667,6 +678,8 @@ private struct AddItemMenu: View {
 
 /// Every built-in command with what it does, searchable. Double-click or Add to add one.
 private struct CommandPicker: View {
+    /// Leaves out commands that are submenus themselves (for use inside a submenu).
+    var excludesSubmenus = false
     let onAdd: (BuiltIn) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
@@ -677,7 +690,10 @@ private struct CommandPicker: View {
             HStack {
                 Text("Add Command").font(.headline)
                 Spacer()
-                TextField("Search", text: $search, prompt: .hint("Search")).textFieldStyle(.roundedBorder).frame(width: 200).accessibilityLabel("Search commands")
+                // A visible label, since the prompt disappears once something is typed.
+                Text("Search").foregroundStyle(Color.secondaryText)
+                TextField("Search", text: $search, prompt: .hint("Command name or what it does")).textFieldStyle(.roundedBorder).frame(width: 220)
+                    .accessibilityLabel("Search commands")
             }
             .padding(14)
             List(selection: $selection) {
@@ -722,8 +738,9 @@ private struct CommandPicker: View {
 
     private var matching: [BuiltIn] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return BuiltIn.allCases }
-        return BuiltIn.allCases.filter { $0.plainTitle.localizedCaseInsensitiveContains(query) || $0.info.summary.localizedCaseInsensitiveContains(query) }
+        let offered = BuiltIn.allCases.filter { !excludesSubmenus || !$0.title.hasSuffix("▸") }
+        guard !query.isEmpty else { return offered }
+        return offered.filter { $0.plainTitle.localizedCaseInsensitiveContains(query) || $0.info.summary.localizedCaseInsensitiveContains(query) }
     }
 
     private func add(_ command: BuiltIn) {
