@@ -287,6 +287,8 @@ private struct RuleCommands: View {
         Button("Delete Rule") { editor.selection.map(editor.remove) }
             .disabled(!editing)
         Divider()
+        Button("Try Saving Again") { editor.saveAgain() }
+            .disabled(editor.error == nil)
         Button("Reset Finder Menu to Standard…") {
             app.showMain(.menu)
             app.confirmResetMenu()

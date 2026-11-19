@@ -122,7 +122,7 @@ final class AppModel {
         let alert = NSAlert()
         alert.messageText = "Clear the undo history?"
         alert.informativeText = count == 1 ? "The change in it can no longer be undone." : "The \(count) changes in it can no longer be undone."
-        alert.addButton(withTitle: "Clear Undo History").hasDestructiveAction = true
+        alert.addButton(withTitle: "Clear Undo History")
         alert.addButton(withTitle: "Cancel")
         Task {
             guard await windows.runModal(alert) == .alertFirstButtonReturn else { return }

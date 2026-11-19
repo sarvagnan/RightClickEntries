@@ -266,7 +266,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         alert.messageText = question
         alert.informativeText = "Your changes haven’t been applied. If you close the window, they’re lost."
         alert.addButton(withTitle: "Keep Editing")
-        alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+        alert.addButton(withTitle: "Discard Changes")
         alert.beginSheetModal(for: sender) { [weak self] response in
             guard response == .alertSecondButtonReturn else { return }
             self?.unappliedChanges[id] = nil

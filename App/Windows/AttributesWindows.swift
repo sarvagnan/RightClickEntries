@@ -93,6 +93,14 @@ struct DatesView: View {
         }
         .windowMenu("Dates", [
             .button("Set to Now", enabled: !applying) { commit(.touch()) },
+            // Each row's Now button: ticks that date and sets it to the current time, unapplied.
+            .menu("Use Current Time For", fields.map { field in
+                .button(field.kind.title) {
+                    guard let index = fields.firstIndex(where: { $0.kind == field.kind }) else { return }
+                    fields[index].enabled = true
+                    fields[index].date = Date()
+                }
+            }),
             .button("Apply", key: "s", enabled: !change.isEmpty && !applying && !hasInvalidField) { commit(change) },
         ])
     }

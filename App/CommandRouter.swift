@@ -139,8 +139,10 @@ final class CommandRouter {
         let id = "rename-\(UUID().uuidString)"
         let model = RenameModel(files: items)
         app.windows.unappliedChanges[id] = {
-            model.plan.changes.isEmpty ? nil
-                : "Discard the rename of \(model.plan.changes.count == 1 ? "1 item" : "\(model.plan.changes.count) items")?"
+            if !model.plan.changes.isEmpty {
+                return "Discard the rename of \(model.plan.changes.count == 1 ? "1 item" : "\(model.plan.changes.count) items")?"
+            }
+            return model.stepsEdited ? "Discard your rename steps?" : nil
         }
         app.windows.show(id: id, title: items.count == 1 ? "Batch Rename: \(items[0].lastPathComponent)" : "Batch Rename: \(items.count) Items",
                          size: CGSize(width: 760, height: 600)) {
@@ -475,6 +477,6 @@ final class CommandRouter {
     }
 
     private func checksumTitle(_ files: [URL]) -> String {
-        files.count == 1 ? "Checksums: \(files[0].lastPathComponent)" : "Checksums: \(files.count) files"
+        files.count == 1 ? "Checksums: \(files[0].lastPathComponent)" : "Checksums: \(files.count) Items"
     }
 }

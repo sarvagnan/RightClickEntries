@@ -150,6 +150,10 @@ final class RenameModel {
 
     func apply(preset: RenamePreset) { rules = preset.rules.map(EditableRule.init) }
 
+    /// The steps differ from the window's starting single empty Replace, whether or not
+    /// they rename anything yet.
+    var stepsEdited: Bool { rules.map(\.rule) != [EditableRule(kind: .replace).rule] }
+
     func savePreset(named name: String) {
         presets.removeAll { $0.name == name }
         presets.append(RenamePreset(name: name, rules: rules.map(\.rule)))
@@ -179,10 +183,25 @@ struct RenameView: View {
     private func deletePreset(_ preset: RenamePreset) {
         guard let index = model.presets.firstIndex(where: { $0.id == preset.id }) else { return }
         model.presets.remove(at: index)
-        undoManager?.registerUndo(withTarget: UndoBox.shared) { [model] _ in
-            MainActor.assumeIsolated { model.presets.insert(preset, at: min(index, model.presets.count)) }
+        registerRestore(preset, at: index)
+    }
+
+    /// Undo puts a deleted preset back; Redo deletes it again, and so on.
+    private func registerRestore(_ preset: RenamePreset, at index: Int) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: UndoBox.shared) { [model] _ in
+            MainActor.assumeIsolated {
+                model.presets.insert(preset, at: min(index, model.presets.count))
+                undoManager.registerUndo(withTarget: UndoBox.shared) { [model] _ in
+                    MainActor.assumeIsolated {
+                        model.presets.removeAll { $0.id == preset.id }
+                        registerRestore(preset, at: index)
+                    }
+                }
+                undoManager.setActionName("Delete Preset")
+            }
         }
-        undoManager?.setActionName("Delete Preset")
+        undoManager.setActionName("Delete Preset")
     }
 
     var body: some View {

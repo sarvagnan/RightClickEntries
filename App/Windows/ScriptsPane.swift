@@ -96,7 +96,7 @@ struct ScriptsPane: View {
                     ScriptEditor(script: script, onError: { error = $0 }, choosingSymbol: $choosingSymbol).id(script.url)
                 } else {
                     EmptyState("No Script Selected", systemImage: "chevron.left.forwardslash.chevron.right",
-                                           description: Text("Scripts appear under Scripts in Finder’s menu, or wherever you place them in Finder Menu."))
+                                           description: Text("Select a script in the list to change where it shows and how it runs, or make one with New Script."))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

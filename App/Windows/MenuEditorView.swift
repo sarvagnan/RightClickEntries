@@ -793,7 +793,9 @@ private struct ItemList: View {
                 .draggable(entry.id.uuidString)
                 .dropDestination(for: String.self) { ids, _ in
                     guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
-                    return drop(id, onto: entry.id)
+                    guard drop(id, onto: entry.id) else { return false }
+                    select(id)  // the moved item is the selection, as after Move Item Up/Down
+                    return true
                 }
         }
         .onChange(of: focused) { if let focused { selection = focused } }
@@ -888,7 +890,7 @@ private struct ItemRow: View {
                 if case let .builtIn(command) = entry.item {
                     Button { explaining = true } label: { Image(systemName: "info.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
                         .buttonStyle(.borderless)
-                        .help(command.info.summary)
+                        .help("What \(command.plainTitle) does, and how")
                         .accessibilityLabel("About \(command.plainTitle)")
                         .popover(isPresented: $explaining, arrowEdge: .trailing) { CommandInfoPopover(command: command) }
                 }

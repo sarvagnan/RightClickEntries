@@ -37,7 +37,10 @@ struct TemplatesPane: View {
             added = []
         }
     }
-    @State private var added: Set<String> = []
+    /// Kept between launches with the anchor, so a multiple selection comes back whole.
+    @State private var added: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "templateExtraSelection") ?? []) {
+        didSet { UserDefaults.standard.set(Array(added), forKey: "templateExtraSelection") }
+    }
     /// The moving end of a ⇧-arrow selection (the anchor is `selection`).
     @State private var cursor: String?
     /// Every selected template, in grid order.
