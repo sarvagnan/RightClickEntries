@@ -169,6 +169,10 @@ struct MenuBarCommands: Commands {
 
         CommandGroup(replacing: .help) {
             Button("Finder Tools Help") { app.showGuide() }
+            // The frontmost command window's own page in the Command Guide (its ? button).
+            if let command = app.keyWindowID.flatMap({ app.windowCommands[$0] }) {
+                Button("\(command.plainTitle) Help") { app.showGuide(command) }
+            }
             Button("Keyboard Shortcuts") {
                 app.windows.show(id: "shortcuts-reference", title: "Keyboard Shortcuts", size: CGSize(width: 560, height: 640)) {
                     ShortcutsReference()
@@ -265,6 +269,12 @@ private struct RuleCommands: View {
             .disabled(item == nil || item?.item == .separator)
         Button("Remove Item") { editor.removeSelectedItem() }
             .disabled(item == nil)
+        // The item's ⓘ: what the command does, in the Command Guide.
+        if case let .builtIn(command)? = item?.item {
+            Button("About \(command.plainTitle)") { app.showGuide(command) }
+        } else {
+            Button("About Item") {}.disabled(true)
+        }
         Button("Edit Submenu…") { ask(.editSubmenu) }
             .disabled({ if case .submenu? = item?.item { false } else { true } }())
         Menu("Remove Condition") {

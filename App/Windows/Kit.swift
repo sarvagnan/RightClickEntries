@@ -61,6 +61,22 @@ struct WindowFooter<Note: View, Buttons: View>: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
+        .background(WindowCommandRegistrar(command: command))
+    }
+}
+
+/// Records which command the window is for, so Help ▸ <Command> Help can open its page.
+private struct WindowCommandRegistrar: NSViewRepresentable {
+    let command: BuiltIn
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let command = command
+        DispatchQueue.main.async {
+            guard let id = view.window?.identifier?.rawValue else { return }
+            if AppModel.current?.windowCommands[id] != command { AppModel.current?.windowCommands[id] = command }
+        }
     }
 }
 

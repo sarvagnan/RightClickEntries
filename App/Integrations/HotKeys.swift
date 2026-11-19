@@ -42,6 +42,36 @@ struct KeyCombo: Codable, Equatable, Sendable {
         }
     }
 
+    /// The same keys as a menu item's shortcut, so a menu can show it.
+    var keyboardShortcut: KeyboardShortcut? {
+        var flags: SwiftUI.EventModifiers = []
+        if has(UInt32(controlKey)) { flags.insert(.control) }
+        if has(UInt32(optionKey)) { flags.insert(.option) }
+        if has(UInt32(shiftKey)) { flags.insert(.shift) }
+        if has(UInt32(cmdKey)) { flags.insert(.command) }
+        let key: KeyEquivalent
+        switch Int(keyCode) {
+        case kVK_Return: key = .return
+        case kVK_Space: key = .space
+        case kVK_Tab: key = .tab
+        case kVK_LeftArrow: key = .leftArrow
+        case kVK_RightArrow: key = .rightArrow
+        case kVK_UpArrow: key = .upArrow
+        case kVK_DownArrow: key = .downArrow
+        default:
+            if let number = Self.functionKeys[Int(keyCode)], let scalar = UnicodeScalar(NSF1FunctionKey + number - 1) {
+                key = KeyEquivalent(Character(scalar))
+            } else {
+                let symbols: Set<Character> = ["⌃", "⌥", "⇧", "⌘"]
+                guard let last = display.filter({ !symbols.contains($0) }).lowercased().first else { return nil }
+                key = KeyEquivalent(last)
+            }
+        }
+        return KeyboardShortcut(key, modifiers: flags)
+    }
+
+    private func has(_ flag: UInt32) -> Bool { modifiers & flag != 0 }
+
     private static let functionKeys: [Int: Int] = [
         kVK_F1: 1, kVK_F2: 2, kVK_F3: 3, kVK_F4: 4, kVK_F5: 5, kVK_F6: 6,
         kVK_F7: 7, kVK_F8: 8, kVK_F9: 9, kVK_F10: 10, kVK_F11: 11, kVK_F12: 12,

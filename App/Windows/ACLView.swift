@@ -6,7 +6,9 @@ import SwiftUI
 final class ACLModel {
     let url: URL
     let isFolder: Bool
-    var entries: [ACLEntry] = []
+    var entries: [ACLEntry] = [] {
+        didSet { registerUndo(from: oldValue) }
+    }
     private(set) var original: [ACLEntry] = []
     let principals: [ACLPrincipal]
     private(set) var error: String?
@@ -38,14 +40,33 @@ final class ACLModel {
     }
 
     func reload() {
+        restoring = true
+        defer { restoring = false }
         do {
             entries = try ACL.read(url)
             original = entries
             error = nil
         } catch {
-            self.error = "\(error)"
+            self.error = "Couldn’t read its access control list: \(error). Check that \(url.lastPathComponent) still exists and that you can read it, then choose Access Control again."
         }
         computeAccess()
+    }
+
+    /// Edit ▸ Undo for changes to the entries before Apply.
+    @ObservationIgnored weak var undoManager: UndoManager?
+    @ObservationIgnored private var restoring = false
+
+    func registerUndo(from old: [ACLEntry]) {
+        guard !restoring, let undoManager, old.map(comparable) != entries.map(comparable) else { return }
+        undoManager.registerUndo(withTarget: UndoBox.shared) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let current = self.entries
+                self.entries = old
+                self.registerUndo(from: current)
+            }
+        }
+        undoManager.setActionName("Change Entries")
     }
 
     func add() {
@@ -86,6 +107,7 @@ struct ACLView: View {
     @State var model: ACLModel
     let onApply: (ACLModel) -> Void
     @State private var showingAccess = false
+    @Environment(\.undoManager) private var undoManager
 
     /// Apply asks for an administrator when the item isn't the person's own; the title says so.
     private var applyTitle: String { model.needsAdmin ? "Apply as Administrator…" : "Apply" }
@@ -93,7 +115,8 @@ struct ACLView: View {
     var body: some View {
         VStack(spacing: 0) {
             Group {
-                if showingAccess { accessTab } else { entriesTab }
+                // While Apply runs, the entries can't change under it.
+                if showingAccess { accessTab } else { entriesTab.disabled(model.applying) }
             }
             .frame(maxHeight: .infinity)
             WindowFooter(command: .accessControl) {
@@ -111,6 +134,7 @@ struct ACLView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 520)
+        .onAppear { model.undoManager = undoManager }
         .windowMenu("Access", [
             .button("Add Entry", key: "n", modifiers: [.command, .shift]) { model.add() },
             .button("Remove Entry", enabled: model.selection != nil) { model.removeSelected() },

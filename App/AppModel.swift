@@ -89,6 +89,8 @@ final class AppModel {
 
     /// Each command window's own menu, by window identifier, and the window that's key.
     var windowMenus: [String: WindowMenu] = [:]
+    /// The command each command window is for, so Help can open its Guide page.
+    var windowCommands: [String: BuiltIn] = [:]
     var keyWindowID: String?
 
     /// The menu of the frontmost command window, if it has one.

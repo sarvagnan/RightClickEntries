@@ -283,6 +283,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
         windows[id] = nil
         AppModel.current?.windowMenus[id] = nil
+        AppModel.current?.windowCommands[id] = nil
         if AppModel.current?.keyWindowID == id { AppModel.current?.keyWindowID = nil }
         updateActivationPolicy()
     }

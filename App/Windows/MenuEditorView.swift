@@ -402,7 +402,8 @@ private struct RuleEditor: View {
                             .accessibilityIdentifier("rule-name")
                     }
                     Spacer()
-                    Toggle("On", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
+                    Toggle("Rule is on", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
+                        .accessibilityLabel("Use this rule in Finder’s menu")
                         .help(rule.enabled ? "This rule is on" : "This rule is off")
                 }
             }
@@ -866,7 +867,8 @@ private struct ItemRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).accessibilityHidden(true)
+            // The drag handle in the secondary colour: a cue people act on, so it keeps 3:1.
+            Image(systemName: "line.3.horizontal").foregroundStyle(Color.secondaryText).accessibilityHidden(true)
             if entry.item == .separator {
                 VStack { Divider() }
                 Text("Separator").font(.caption).foregroundStyle(Color.secondaryText)

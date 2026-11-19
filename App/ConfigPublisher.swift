@@ -65,6 +65,25 @@ final class ConfigPublisher {
     /// The context, made once per publish, for menus that are rebuilt often (the Finder
     /// Selection menu): reading the Templates and Scripts folders and the installed editors
     /// every time would be wasteful.
+    /// The apps people added to Finder's menu themselves (Add ▸ App…), once per publish.
+    func customApps() -> [AppRef] {
+        if let cachedApps, cachedApps.revision == revision { return cachedApps.apps }
+        func apps(_ items: [LayoutItem]) -> [AppRef] {
+            items.flatMap { item -> [AppRef] in
+                switch item {
+                case let .app(app): [app]
+                case let .submenu(_, children): apps(children)
+                default: []
+                }
+            }
+        }
+        var seen = Set<String>()
+        let found = apps(MenuLayout.load().rules.flatMap { $0.entries.map(\.item) }).filter { seen.insert($0.path).inserted }
+        cachedApps = (revision, found)
+        return found
+    }
+    @ObservationIgnored private var cachedApps: (revision: Int, apps: [AppRef])?
+
     func currentContext() -> MenuContext {
         if let cachedContext, cachedContext.revision == revision { return cachedContext.context }
         let context = makeContext()

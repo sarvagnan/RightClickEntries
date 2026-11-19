@@ -18,6 +18,15 @@ struct FinderSelectionMenu: View {
                 }
             }
         }
+        // Apps added to Finder's menu with Add ▸ App….
+        let apps = app.publisher.customApps()
+        if !apps.isEmpty {
+            Section("Your apps") {
+                ForEach(apps, id: \.path) { appRef in
+                    Button("Open in \(appRef.name)") { app.runOnFinderSelection(.openWith(appPath: appRef.path), title: "Open in \(appRef.name)") }
+                }
+            }
+        }
         Divider()
         Button("Command Guide") { app.showGuide() }
     }
@@ -28,12 +37,20 @@ private struct FinderSelectionItem: View {
     let node: MenuNode
     let app: AppModel
 
+    private func shortcut(for action: MenuAction) -> KeyboardShortcut? {
+        let terminal = app.publisher.terminal
+        guard let (_, combo) = app.hotKeys.combos.first(where: { $0.key.action(terminal: terminal) == action }) else { return nil }
+        return combo.keyboardShortcut
+    }
+
     var body: some View {
         switch node {
         case let .entry(entry):
             Button { app.runOnFinderSelection(entry.action, title: entry.title) } label: {
                 if let symbol = entry.symbolName { Label(entry.title, systemImage: symbol) } else { Text(entry.title) }
             }
+            // The global shortcut set for this command in Settings, shown where the command is.
+            .keyboardShortcut(shortcut(for: entry.action))
         case let .submenu(title, symbol, children):
             Menu {
                 ForEach(Array(children.enumerated()), id: \.offset) { _, child in

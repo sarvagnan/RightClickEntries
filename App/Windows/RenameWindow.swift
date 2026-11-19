@@ -315,6 +315,17 @@ struct RenameView: View {
                     NamePopover(title: "Save Steps as Preset", label: "Preset name:", example: "e.g. Photos by date",
                                 note: "Use Preset in the Rename menu brings these steps back.",
                                 existing: model.presets.map(\.name), existingNote: { "Replaces the preset called “\($0)”." }) { name in
+                        // Replacing a preset can be undone: Edit ▸ Undo puts the old steps back.
+                        if let replaced = model.presets.first(where: { $0.name == name }),
+                           let index = model.presets.firstIndex(where: { $0.name == name }) {
+                            undoManager?.registerUndo(withTarget: UndoBox.shared) { [model] _ in
+                                MainActor.assumeIsolated {
+                                    model.presets.removeAll { $0.name == name }
+                                    model.presets.insert(replaced, at: min(index, model.presets.count))
+                                }
+                            }
+                            undoManager?.setActionName("Replace Preset")
+                        }
                         model.savePreset(named: name)
                         showingSavePreset = false
                     } cancel: {

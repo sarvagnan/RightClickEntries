@@ -25,6 +25,9 @@ struct TemplatesPane: View {
     @State private var error: String?
     /// Why the name being typed can't be used, shown under the field.
     @State private var renameProblem: String?
+    /// How far the grid was scrolled, kept between launches.
+    @AppStorage("templatesScrollOffset") private var savedOffset = 0.0
+    @State private var position = ScrollPosition()
 
     private var folder: URL { MenuConfigStore.templatesURL }
 
@@ -88,6 +91,9 @@ struct TemplatesPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
         }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in savedOffset = y }
+        .onAppear { if savedOffset > 0 { position.scrollTo(y: savedOffset) } }
         .contentShape(Rectangle())
         .onTapGesture { if commitRename() { selection = nil } }
         // Keyboard: arrows move the selection, Return renames, Delete moves to the Trash, and
@@ -376,9 +382,10 @@ struct TemplatesPane: View {
             reload()
             return true
         } catch {
-            cancelRename()
-            show(error, doing: "rename \(old)")
-            return true
+            // The typed name stays in the field, with the reason under it, ready to try again.
+            let problem = Problem(error)
+            renameProblem = "Couldn’t rename it: \(problem.message) \(problem.advice)"
+            return false
         }
     }
 

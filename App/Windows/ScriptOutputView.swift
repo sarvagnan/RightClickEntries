@@ -91,7 +91,7 @@ struct ScriptOutputView: View {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             }
         case let code?:
-            Label(model.cancelled ? "Stopped" : "Exited with status \(code)", systemImage: "xmark.circle.fill")
+            Label(model.cancelled ? "Stopped" : "Exited with status \(code): the output above says why", systemImage: "xmark.circle.fill")
                 .foregroundStyle(model.cancelled ? Color.secondaryText : Color.dangerText)
         }
     }
