@@ -144,6 +144,7 @@ struct SyncView: View {
                             .foregroundStyle(action.operation == .removeFromLeft || action.operation == .removeFromRight ? Color.dangerText : Color.primary)
                     }
                 }
+                .accessibilityLabel("Differences")
                 .contextMenu(forSelectionType: SyncAction.ID.self) { ids in
                     if let id = ids.first, let action = shown.first(where: { $0.id == id }) {
                         let url = model.existingURL(action.path)

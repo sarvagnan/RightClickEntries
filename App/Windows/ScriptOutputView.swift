@@ -80,7 +80,8 @@ struct ScriptOutputView: View {
         case let code?:
             Label(model.cancelled ? "Stopped"
                   : model.text.isEmpty ? "Exited with status \(code) without printing anything; try it in Terminal"
-                  : "Exited with status \(code): the output above says why", systemImage: "xmark.circle.fill")
+                  : "Exited with status \(code). Look for the error in the output above, then fix the script in \(Editing.editorName) or try it in Terminal",
+                  systemImage: "xmark.circle.fill")
                 .foregroundStyle(model.cancelled ? Color.secondaryText : Color.dangerText)
         }
     }

@@ -161,6 +161,12 @@ struct ACLView: View {
             .toggle("Deny", isOn: model.selectedEntry?.allow == false, enabled: model.selection != nil && !model.applying) {
                 model.editSelected { $0.allow = false }
             },
+            // The entry editor's User or group picker.
+            .menu("User or Group", enabled: model.selection != nil && !model.applying, model.principals.map { principal in
+                WindowMenu.Item(id: "principal-\(principal.id)", title: principal.displayName,
+                                checked: model.selectedEntry?.principal == principal,
+                                action: { model.editSelected { $0.principal = principal } })
+            }),
             .menu("Entry Permissions", enabled: model.selection != nil && !model.applying, ACLPermission.allCases.map { permission in
                 .toggle(permission.title(forFolder: model.isFolder), isOn: model.selectedEntry?.permissions.contains(permission) == true) {
                     model.editSelected { entry in
@@ -178,8 +184,13 @@ struct ACLView: View {
             .divider("view"),
             .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
             .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },
+            // Who Can Do What's User picker.
+            .menu("Show Access For", model.principals.filter { !$0.isGroup }.map { user in
+                WindowMenu.Item(id: "access-\(user.id)", title: user.name, checked: model.accessUser == user,
+                                action: { showingAccess = true; model.accessUser = user; model.computeAccess() })
+            }),
             .divider("apply"),
-            .button(applyTitle, key: "s", enabled: model.hasChanges && !model.applying) { onApply(model) },
+            .button(applyTitle, key: .return, enabled: model.hasChanges && !model.applying) { onApply(model) },
         ])
         .toolbar {
             ToolbarItem {
@@ -246,6 +257,7 @@ struct ACLView: View {
                         }
                     }
                 }
+                .accessibilityLabel("Access entries")
                 .overlay {
                     if model.entries.isEmpty {
                         EmptyState("No Entries", systemImage: "person.2",
@@ -307,6 +319,7 @@ struct ACLView: View {
                 TableColumn("Reason") { Text($0.reason).font(.content()).foregroundStyle(Color.secondaryText) }
             }
             .alternatingRowBackgrounds(.disabled)
+            .accessibilityLabel("Effective access")
         }
         .padding(16)
     }

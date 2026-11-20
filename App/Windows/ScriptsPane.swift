@@ -68,6 +68,7 @@ struct ScriptsPane: View {
                                        ? Color.clear.selectionBackground(true).padding(.horizontal, 6) : nil)
                 }
             }
+            .accessibilityLabel("Scripts")
             // Double-click opens the script in the editor, as Return does.
             .contextMenu(forSelectionType: URL.self) { urls in
                 if let url = urls.first, let script = scripts.first(where: { $0.url == url }) {
@@ -455,7 +456,10 @@ private struct ScriptEditor: View {
 /// A grid of common symbols, plus a field for any other SF Symbol name.
 private struct SymbolPicker: View {
     @Binding var symbol: String?
-    @State private var custom = ""
+    /// A symbol name being typed; kept when the popover closes, until it names a symbol.
+    @MainActor private static var customDraft = ""
+    @State private var custom = SymbolPicker.customDraft
+    private var customIsSymbol: Bool { NSImage(systemSymbolName: custom, accessibilityDescription: nil) != nil }
 
     static let symbols = [
         "chevron.left.forwardslash.chevron.right", "terminal", "applescript", "gearshape", "wand.and.stars", "hammer",
@@ -482,12 +486,26 @@ private struct SymbolPicker: View {
                     .accessibilityAddTraits(symbol == name ? .isSelected : [])
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Icons")
             HStack {
-                TextField("Other symbol name", text: $custom, prompt: .hint("Other symbol name"))
-                    .onSubmit { if !custom.isEmpty { symbol = custom } }
-                    // Kept as soon as it names a symbol, so clicking away doesn't lose it.
-                    .onChange(of: custom) { if NSImage(systemSymbolName: custom, accessibilityDescription: nil) != nil { symbol = custom } }
+                // A visible label, since the prompt disappears once something is typed.
+                Text("Symbol name:")
+                TextField("Symbol name", text: $custom, prompt: .hint("e.g. tray.full"))
+                    .labelsHidden()
+                    .onSubmit { if customIsSymbol { symbol = custom } }
+                    // Used as soon as it names a symbol, so clicking away doesn't lose it.
+                    .onChange(of: custom) {
+                        Self.customDraft = customIsSymbol ? "" : custom
+                        if customIsSymbol { symbol = custom }
+                    }
                 Button("Default") { symbol = nil }
+            }
+            if !custom.isEmpty, !customIsSymbol {
+                Text("No symbol has that name. Use a name from the SF Symbols app, such as tray.full.")
+                    .font(.callout)
+                    .foregroundStyle(Color.dangerText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)

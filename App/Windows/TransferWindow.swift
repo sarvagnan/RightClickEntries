@@ -45,6 +45,7 @@ struct TransferConflictView: View {
                 .width(150)
             }
             .alternatingRowBackgrounds(.disabled)
+            .accessibilityLabel("Items already in the folder")
             .contextMenu(forSelectionType: TransferPlan.Item.ID.self) { ids in
                 ForEach(selectedChoices(ids), id: \.self) { choice in
                     Toggle(choice == .merge ? "Merge Folders" : choice.title,

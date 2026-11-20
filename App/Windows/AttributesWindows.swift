@@ -107,7 +107,7 @@ struct DatesView: View {
                     fields[index].date = Date()
                 }
             }),
-            .button("Apply", key: "s", enabled: !change.isEmpty && !applying && !hasInvalidField) { commit(change) },
+            .button("Apply", key: .return, enabled: !change.isEmpty && !applying && !hasInvalidField) { commit(change) },
         ])
     }
 
@@ -359,7 +359,7 @@ struct PermissionsView: View {
                   + groups.filter { $0 != currentGroup }.map { name in .toggle(name, isOn: group == name) { group = name } }),
             .toggle("Also Change Items Inside", isOn: recursive, enabled: hasFolders) { recursive.toggle() },
             .divider("apply"),
-            .button(needsAdmin ? "Apply as Administrator…" : "Apply", key: "s", enabled: !octalInvalid && !applying) { commit() },
+            .button(needsAdmin ? "Apply as Administrator…" : "Apply", key: .return, enabled: !octalInvalid && !applying) { commit() },
         ])
     }
 

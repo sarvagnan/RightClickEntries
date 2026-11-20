@@ -25,6 +25,8 @@ struct TemplatesPane: View {
     @State private var importing = false
     @State private var dropTargeted = false
     @State private var error: String?
+    /// How many dropped or chosen files are still being copied in.
+    @State private var adding = 0
     /// Why the name being typed can't be used, shown under the field.
     @State private var renameProblem: String?
     /// How far the grid was scrolled, kept between launches.
@@ -81,11 +83,22 @@ struct TemplatesPane: View {
                 }
                 addTile
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Templates")
             .padding(20)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 columns = max(1, Int((width - 40 + 14) / (116 + 14)))
             }
-            Text(error ?? "Choosing a template under New File in Finder puts a copy of it in that folder. The file’s name is the menu title.")
+            Group {
+                if adding > 0 {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Adding \(adding == 1 ? "a template" : "\(adding) templates")…")
+                    }
+                } else {
+                    Text(error ?? "Choosing a template under New File in Finder puts a copy of it in that folder. The file’s name is the menu title.")
+                }
+            }
                 .font(.callout)
                 .foregroundStyle(error == nil ? Color.secondaryText : Color.dangerText)
                 // About 75 characters a line, however wide the window.
@@ -299,28 +312,40 @@ struct TemplatesPane: View {
         added.formIntersection(names)
     }
 
+    /// Copies the files in off the main thread (a big file takes a while), showing progress
+    /// under the grid meanwhile.
     private func add(_ urls: [URL]) {
-        var created: [UndoStep] = []
-        var addedNames: [String] = []
-        defer {
+        let folder = folder
+        let sources = urls.filter { $0.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL }
+        guard !sources.isEmpty else { return }
+        adding += sources.count
+        Task {
+            let (created, addedNames, failure) = await Task.detached { () -> ([UndoStep], [String], Error?) in
+                var created: [UndoStep] = []
+                var names: [String] = []
+                do {
+                    for source in sources {
+                        let name = UniqueName.make(source.lastPathComponent) {
+                            FileManager.default.fileExists(atPath: folder.appending(path: $0).path(percentEncoded: false))
+                        }
+                        try FileManager.default.copyItem(at: source, to: folder.appending(path: name))
+                        created.append(.created(path: folder.appending(path: name).path(percentEncoded: false)))
+                        names.append(name)
+                    }
+                    return (created, names, nil)
+                } catch {
+                    return (created, names, error)
+                }
+            }.value
+            adding -= sources.count
             recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created)
+            if let failure { show(failure, doing: "add the template") } else { error = nil }
+            reload()
             // Everything just added is selected, so it can be moved on together.
             if let first = addedNames.first {
                 selection = first
                 added = Set(addedNames.dropFirst())
             }
-        }
-        do {
-            for source in urls where source.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL {
-                let name = UniqueName.make(source.lastPathComponent, in: folder)
-                try FileManager.default.copyItem(at: source, to: folder.appending(path: name))
-                created.append(.created(path: folder.appending(path: name).path(percentEncoded: false)))
-                addedNames.append(name)
-            }
-            error = nil
-            reload()
-        } catch {
-            show(error, doing: "add the template")
         }
     }
 

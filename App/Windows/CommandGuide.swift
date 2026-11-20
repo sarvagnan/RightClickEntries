@@ -29,6 +29,7 @@ struct CommandGuideView: View {
                     }
                 }
             }
+            .accessibilityLabel("Commands")
             .scrollPosition($position)
             .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in savedOffset = y }
             // Back where it was left; or, when a ? button opened it at a command, at that command.

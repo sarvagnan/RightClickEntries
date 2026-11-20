@@ -608,16 +608,19 @@ struct NamePopover: View {
     var existing: [String] = []
     var existingNote: (String) -> String = { "Replaces “\($0)”." }
     var actionTitle = "Save"
+    /// Keeps this popover's unfinished name apart from the same popover in other windows.
+    var draftKey: String?
     let save: (String) -> Void
     let cancel: () -> Void
     @State private var name = ""
     @FocusState private var focused: Bool
-    /// Unfinished names, by popover title, until saved or cancelled.
-    @MainActor private static var drafts: [String: String] = [:]
+    /// Unfinished names, by draft key (the popover's title unless it gives one), until saved or cancelled.
+    @MainActor private static var drafts: [String: (title: String, name: String)] = [:]
+    private var key: String { draftKey ?? title }
 
     /// The popovers (by title) holding a typed name that wasn't saved or cancelled; Quit asks about them.
     @MainActor static var unfinished: [String] {
-        drafts.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }.keys.sorted()
+        drafts.values.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }.map(\.title).sorted()
     }
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
@@ -632,7 +635,7 @@ struct NamePopover: View {
                     .frame(width: 200)
                     .focused($focused)
                     .onSubmit { if !trimmed.isEmpty, !taken { finish(save, trimmed) } }
-                    .onChange(of: name) { Self.drafts[title] = name }
+                    .onChange(of: name) { Self.drafts[key] = (title, name) }
             }
             Text(taken ? existingNote(trimmed) : note)
                 .font(.callout)
@@ -640,7 +643,7 @@ struct NamePopover: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
-                Button("Cancel") { Self.drafts[title] = nil; cancel() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { Self.drafts[key] = nil; cancel() }.keyboardShortcut(.cancelAction)
                 if taken {
                     // Not the default button: replacing takes a deliberate click.
                     Button("Replace") { finish(save, trimmed) }
@@ -654,13 +657,13 @@ struct NamePopover: View {
         .padding(16)
         .frame(width: 340)
         .onAppear {
-            name = Self.drafts[title] ?? ""
+            name = Self.drafts[key]?.name ?? ""
             focused = true
         }
     }
 
     private func finish(_ save: (String) -> Void, _ name: String) {
-        Self.drafts[title] = nil
+        Self.drafts[key] = nil
         save(name)
     }
 }

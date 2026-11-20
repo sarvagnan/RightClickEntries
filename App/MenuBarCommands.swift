@@ -6,6 +6,7 @@ import SwiftUI
 /// place, a shortcut where it’s common, and a name that Help’s search can find.
 struct MenuBarCommands: Commands {
     @AppStorage("guideSearch") private var guideSearch = ""
+    @AppStorage("commandPickerSearch") private var pickerSearch = ""
     let app: AppModel
 
     /// The Finder Menu editor's preview is on screen, so its controls apply.
@@ -91,9 +92,9 @@ struct MenuBarCommands: Commands {
                     Button("Find Command…") { app.request(.focusSearch, in: .guide) }
                         .keyboardShortcut("f")
                 }
-                // The Guide's Clear Search button (its search is kept between launches).
-                Button("Clear Search") { guideSearch = "" }
-                    .disabled(guideSearch.isEmpty)
+                // The Clear Search buttons: the Add Command picker's while it's open, else the Guide's.
+                Button("Clear Search") { if pickerSearch.isEmpty { guideSearch = "" } else { pickerSearch = "" } }
+                    .disabled(guideSearch.isEmpty && pickerSearch.isEmpty)
             }
             TextMenus(state: app.textEditing)
         }

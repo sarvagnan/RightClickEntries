@@ -135,7 +135,11 @@ final class RenameModel {
         undoManager?.setActionName("Remove Step")
     }
     private(set) var plan = RenamePlan(items: [])
-    var presets: [RenamePreset] = [] { didSet { savePresets() } }
+    /// Every Batch Rename window shares one list, so saving in one never drops another's preset.
+    var presets: [RenamePreset] {
+        get { RenamePresetStore.shared.presets }
+        set { RenamePresetStore.shared.presets = newValue }
+    }
     var isRenaming = false
     /// Rename ▸ Step Options… asks this step's row to open its options popover.
     var optionsRequest: UUID?
@@ -151,10 +155,6 @@ final class RenameModel {
         inputs = files.map(RenameInput.read)
         caseSensitive = (try? files.first?.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))??
             .volumeSupportsCaseSensitiveNames ?? false
-        if let data = UserDefaults.standard.data(forKey: Self.presetsKey),
-           let saved = try? JSONDecoder().decode([RenamePreset].self, from: data) {
-            presets = saved
-        }
         updatePlan()
     }
 
@@ -179,15 +179,27 @@ final class RenameModel {
         presets.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private func savePresets() {
-        if let data = try? JSONEncoder().encode(presets) { UserDefaults.standard.set(data, forKey: Self.presetsKey) }
-    }
 
     var summary: String {
         let changes = plan.changes.count
         let problems = plan.items.filter { $0.issue != nil }.count
         if problems > 0 { return "\(problems) name\(problems == 1 ? " has a" : "s have") problem\(problems == 1 ? "" : "s")" }
         return "\(changes) of \(plan.items.count) will be renamed"
+    }
+}
+
+/// The saved rename presets, one list for every Batch Rename window, kept in user defaults.
+@MainActor @Observable
+final class RenamePresetStore {
+    static let shared = RenamePresetStore()
+
+    var presets: [RenamePreset] {
+        didSet { if let data = try? JSONEncoder().encode(presets) { UserDefaults.standard.set(data, forKey: RenameModel.presetsKey) } }
+    }
+
+    private init() {
+        presets = UserDefaults.standard.data(forKey: RenameModel.presetsKey)
+            .flatMap { try? JSONDecoder().decode([RenamePreset].self, from: $0) } ?? []
     }
 }
 
@@ -203,6 +215,18 @@ struct RenameView: View {
         guard let index = model.presets.firstIndex(where: { $0.id == preset.id }) else { return }
         model.presets.remove(at: index)
         registerRestore(preset, at: index)
+    }
+
+    /// Undo puts the replaced preset's steps back; Redo the new ones, and so on.
+    private func registerSwap(_ name: String, back: RenamePreset, forward: RenamePreset) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: UndoBox.shared) { [model] _ in
+            MainActor.assumeIsolated {
+                if let index = model.presets.firstIndex(where: { $0.name == name }) { model.presets[index] = back }
+                registerSwap(name, back: forward, forward: back)
+            }
+        }
+        undoManager.setActionName("Replace Preset")
     }
 
     /// Undo puts a deleted preset back; Redo deletes it again, and so on.
@@ -267,6 +291,7 @@ struct RenameView: View {
             }
             .alternatingRowBackgrounds(.disabled)
             .frame(minHeight: 160)
+            .accessibilityLabel("Preview of the new names")
             .accessibilityIdentifier("rename-preview")
 
             WindowFooter(command: .rename) {
@@ -342,19 +367,14 @@ struct RenameView: View {
                 .popover(isPresented: $showingSavePreset, arrowEdge: .bottom) {
                     NamePopover(title: "Save Steps as Preset", label: "Preset name:", example: "e.g. Photos by date",
                                 note: "Use Preset in the Rename menu brings these steps back.",
-                                existing: model.presets.map(\.name), existingNote: { "Replaces the preset called “\($0)”." }) { name in
-                        // Replacing a preset can be undone: Edit ▸ Undo puts the old steps back.
-                        if let replaced = model.presets.first(where: { $0.name == name }),
-                           let index = model.presets.firstIndex(where: { $0.name == name }) {
-                            undoManager?.registerUndo(withTarget: UndoBox.shared) { [model] _ in
-                                MainActor.assumeIsolated {
-                                    model.presets.removeAll { $0.name == name }
-                                    model.presets.insert(replaced, at: min(index, model.presets.count))
-                                }
-                            }
-                            undoManager?.setActionName("Replace Preset")
-                        }
+                                existing: model.presets.map(\.name), existingNote: { "Replaces the preset called “\($0)”." },
+                                draftKey: "preset-\(ObjectIdentifier(model).hashValue)") { name in
+                        // Replacing a preset can be undone (the old steps come back) and redone.
+                        let replaced = model.presets.first(where: { $0.name == name })
                         model.savePreset(named: name)
+                        if let replaced, let saved = model.presets.first(where: { $0.name == name }) {
+                            registerSwap(name, back: replaced, forward: saved)
+                        }
                         showingSavePreset = false
                     } cancel: {
                         showingSavePreset = false

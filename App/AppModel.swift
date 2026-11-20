@@ -131,6 +131,8 @@ final class AppModel {
         // Cancel first, so it's the default: this can't be undone (or only until quit).
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Clear Undo History")
+        // NSAlert gives a button titled Cancel the Esc key, not Return; make it the default.
+        alert.buttons[0].keyEquivalent = "\r"
         Task {
             guard await windows.ask(alert) == .alertSecondButtonReturn else { return }
             jobs.clearUndo()
@@ -145,6 +147,8 @@ final class AppModel {
         // Cancel first, so it's the default: this can't be undone (or only until quit).
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Reset Finder Menu")
+        // NSAlert gives a button titled Cancel the Esc key, not Return; make it the default.
+        alert.buttons[0].keyEquivalent = "\r"
         Task {
             guard await windows.ask(alert) == .alertSecondButtonReturn else { return }
             menuEditor.reset()

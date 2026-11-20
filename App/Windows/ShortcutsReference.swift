@@ -27,7 +27,7 @@ struct ShortcutsReference: View {
             ("Edit a submenu", "Return"),
         ]),
         Group(title: "Command windows", rows: [
-            ("Apply, Rename or Sync", "Return or ⌘↩"), ("Cancel or close", "Esc, ⌘W"), ("Apply (Dates, Permissions, Access)", "⌘S"),
+            ("Apply, Rename, Copy or Sync", "Return or ⌘↩"), ("Cancel or close", "Esc, ⌘W"),
             ("Show Sizes: enclosing folder, open folder", "⌘↑  ⌘↓ or Return"), ("Show Sizes: Scan Again, Compare: Compare Again", "⌘R"),
             ("Show Sizes: Show in Finder, Copy Path, Move to Trash", "⇧⌘R  ⌥⌘C  ⌘⌫ or Delete"), ("Checksums: Stop, Script output: Stop", "⌘."),
             ("Access Control: Add Entry, Move Entry", "⇧⌘N  ⌥⌘↑  ⌥⌘↓"), ("Script output: Copy Output", "⇧⌘C"),

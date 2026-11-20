@@ -362,6 +362,7 @@ struct MenuEditorView: View {
             if rulesOffset >= 0 { rulesPosition.scrollTo(y: rulesOffset) }
             else if let selection = model.selection { proxy.scrollTo(selection, anchor: .center) }
         }
+        .accessibilityLabel("Rules")
         }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
@@ -606,10 +607,14 @@ private struct ConditionRow: View {
         case let .count(min, max):
             Text("is at least")
             Stepper("\(min)", value: Binding(get: { min }, set: { condition = .count(min: $0, max: max) }), in: 0...999).fixedSize()
+                .accessibilityLabel("Item count is at least")
+                .accessibilityValue("\(min)")
             Toggle("and at most", isOn: Binding(get: { max != nil }, set: { condition = .count(min: min, max: $0 ? Swift.max(min, 1) : nil) }))
                 .toggleStyle(.checkbox).fixedSize()
             if let max {
                 Stepper("\(max)", value: Binding(get: { max }, set: { condition = .count(min: min, max: $0) }), in: min...999).fixedSize()
+                    .accessibilityLabel("Item count is at most")
+                    .accessibilityValue("\(max)")
             }
         case let .menu(kinds):
             Text("is")
@@ -703,7 +708,8 @@ private struct CommandPicker: View {
     var excludesSubmenus = false
     let onAdd: (BuiltIn) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
+    /// Kept where Edit ▸ Find ▸ Clear Search can clear it; emptied each time the picker opens.
+    @AppStorage("commandPickerSearch") private var search = ""
     @State private var selection: BuiltIn?
 
     var body: some View {
@@ -731,6 +737,7 @@ private struct CommandPicker: View {
                     .accessibilityIdentifier("command-\(command.rawValue)")
                 }
             }
+            .accessibilityLabel("Commands")
             .contextMenu(forSelectionType: BuiltIn.self) { _ in } primaryAction: { picked in
                 if let command = picked.first { add(command) }
             }
@@ -755,6 +762,7 @@ private struct CommandPicker: View {
             .padding(14)
         }
         .frame(width: 520, height: 520)
+        .onAppear { search = "" }
     }
 
     private var matching: [BuiltIn] {
