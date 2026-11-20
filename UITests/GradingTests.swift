@@ -660,9 +660,25 @@ final class GradingTests: XCTestCase, FinderDriving {
         sleep(3)
         // Finder’s first context menu after the relaunch can come up before the extension
         // answers; open and dismiss one so the captures don’t start on it.
+        if !extensionAnswers() {
+            // Relaunching re-registers the app's Finder Sync extension, and Finder sometimes
+            // stays detached from the new extension process. Quitting Finder (launchd starts it
+            // again) makes it attach.
+            finder.terminate()
+            sleep(3)
+            finder.activate()
+            sleep(5)
+            _ = extensionAnswers()
+        }
+    }
+
+    /// Opens a context menu in the fixtures folder and says whether the extension's items are in it.
+    private func extensionAnswers() -> Bool {
         let window = openFolder(Self.fixtures)
         rightClick(item(named: "alpha.txt", in: window).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Copy Path")
+        let answered = finder.menuItems.matching(NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == 'Copy Path'")).firstMatch.exists
         finder.typeKey(.escape, modifierFlags: [])
+        return answered
     }
 
     private func minimum(_ name: String, _ window: XCUIElement) {
