@@ -126,10 +126,11 @@ final class AppModel {
         let alert = NSAlert()
         alert.messageText = "Clear the undo history?"
         alert.informativeText = count == 1 ? "The change in it can no longer be undone." : "The \(count) changes in it can no longer be undone."
-        alert.addButton(withTitle: "Clear Undo History")
+        // Cancel first, so it's the default: this can't be undone (or only until quit).
         alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Clear Undo History")
         Task {
-            guard await windows.runModal(alert) == .alertFirstButtonReturn else { return }
+            guard await windows.ask(alert) == .alertSecondButtonReturn else { return }
             jobs.clearUndo()
         }
     }
@@ -139,10 +140,11 @@ final class AppModel {
         let alert = NSAlert()
         alert.messageText = "Reset Finder’s menu to the standard one?"
         alert.informativeText = "Your rules are replaced with the single standard rule. Edit ▸ Undo brings them back until Finder Tools quits."
-        alert.addButton(withTitle: "Reset Finder Menu")
+        // Cancel first, so it's the default: this can't be undone (or only until quit).
         alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Reset Finder Menu")
         Task {
-            guard await windows.runModal(alert) == .alertFirstButtonReturn else { return }
+            guard await windows.ask(alert) == .alertSecondButtonReturn else { return }
             menuEditor.reset()
         }
     }
@@ -216,11 +218,13 @@ final class AppModel {
 
 enum Notifier {
     /// Failures notify; successes stay quiet.
-    static func post(_ message: String) {
+    /// `alertIfSilenced`: when notifications are off, say it in an alert (unless a window shows it).
+    static func post(_ message: String, alertIfSilenced: Bool = true) {
         let (title, body) = split(message)
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
             guard (try? await center.requestAuthorization(options: [.alert])) == true else {
+                guard alertIfSilenced else { return }
                 // Notifications are off for Finder Tools: say it in an alert instead, so a
                 // failure is never silent.
                 let alert = NSAlert()

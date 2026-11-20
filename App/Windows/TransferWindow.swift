@@ -12,6 +12,8 @@ struct TransferConflictView: View {
     @State private var running = false
     /// Why the last attempt failed, shown in the window until the next try.
     @State private var failure: String?
+    /// The clashes selected in the table, for the For Selected Clashes commands.
+    @State private var selection: Set<TransferPlan.Item.ID> = []
 
     private var conflicts: [TransferPlan.Item] { plan.conflicts }
     private var anyMerge: Bool { plan.items.contains { $0.hasConflict && $0.choice == .merge } }
@@ -23,7 +25,7 @@ struct TransferConflictView: View {
                 .padding([.horizontal, .top], 16)
                 .padding(.bottom, 8)
 
-            Table(conflicts) {
+            Table(conflicts, selection: $selection) {
                 TableColumn("Item") { item in
                     HStack(spacing: 6) {
                         FileIcon(url: item.source, size: 16)
@@ -43,6 +45,12 @@ struct TransferConflictView: View {
                 .width(150)
             }
             .alternatingRowBackgrounds(.disabled)
+            .contextMenu(forSelectionType: TransferPlan.Item.ID.self) { ids in
+                ForEach(selectedChoices(ids), id: \.self) { choice in
+                    Toggle(choice == .merge ? "Merge Folders" : choice.title,
+                           isOn: Binding(get: { shared(ids) == choice }, set: { _ in apply(choice, to: ids) }))
+                }
+            }
             .frame(minHeight: 120)
 
             Form {
@@ -91,6 +99,11 @@ struct TransferConflictView: View {
                     applyAllBinding.wrappedValue = choice
                 }
             }),
+            .menu("For Selected Clashes", enabled: !selection.isEmpty, selectedChoices(selection).map { choice in
+                .toggle(choice == .merge ? "Merge Folders" : choice.title, isOn: shared(selection) == choice) {
+                    apply(choice, to: selection)
+                }
+            }),
             .toggle("Verify Copies", isOn: plan.verify) { plan.verify.toggle() },
             .divider("go"),
             .button(plan.mode.verb, key: .return, enabled: !running) { start() },
@@ -129,6 +142,25 @@ struct TransferConflictView: View {
         var all: [ConflictChoice] = [.keepBoth, .replace, .replaceIfNewer, .skip]
         if item.canMerge { all.append(.merge) }
         return all
+    }
+
+    /// The choices every selected clash allows (Merge only when they're all folders).
+    private func selectedChoices(_ ids: Set<TransferPlan.Item.ID>) -> [ConflictChoice] {
+        let items = conflicts.filter { ids.contains($0.id) }
+        guard !items.isEmpty else { return [.keepBoth, .replace, .replaceIfNewer, .skip] }
+        return [.keepBoth, .replace, .replaceIfNewer, .skip] + (items.allSatisfy(\.canMerge) ? [.merge] : [])
+    }
+
+    /// The choice the selected clashes share, if they all have the same one.
+    private func shared(_ ids: Set<TransferPlan.Item.ID>) -> ConflictChoice? {
+        let choices = Set(conflicts.filter { ids.contains($0.id) }.map(\.choice))
+        return choices.count == 1 ? choices.first : nil
+    }
+
+    private func apply(_ choice: ConflictChoice, to ids: Set<TransferPlan.Item.ID>) {
+        for index in plan.items.indices where ids.contains(plan.items[index].id) && plan.items[index].hasConflict {
+            if choice != .merge || plan.items[index].canMerge { plan.items[index].choice = choice }
+        }
     }
 
     private func choiceBinding(_ id: Int) -> Binding<ConflictChoice> {

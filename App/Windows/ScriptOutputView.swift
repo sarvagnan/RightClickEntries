@@ -31,7 +31,7 @@ struct ScriptOutputView: View {
     var body: some View {
         VStack(spacing: 0) {
             // A read-only text view: it scrolls with the keyboard, follows new output, and has
-            // the standard find bar (Edit ▸ Find ▸ Find in Output… ⌘F).
+            // the standard find bar (Edit ▸ Find ▸ Find… ⌘F).
             OutputTextView(text: model.text.isEmpty ? (model.status == nil ? "Running…" : "(no output)") : model.text,
                            scale: AppModel.current?.textScale ?? 1)
                 .accessibilityIdentifier("script-output")

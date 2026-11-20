@@ -611,6 +611,11 @@ struct NamePopover: View {
     /// Unfinished names, by popover title, until saved or cancelled.
     @MainActor private static var drafts: [String: String] = [:]
 
+    /// The popovers (by title) holding a typed name that wasn't saved or cancelled; Quit asks about them.
+    @MainActor static var unfinished: [String] {
+        drafts.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }.keys.sorted()
+    }
+
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
     private var taken: Bool { existing.contains(trimmed) }
 

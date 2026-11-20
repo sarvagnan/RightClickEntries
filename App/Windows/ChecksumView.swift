@@ -104,7 +104,7 @@ final class ChecksumModel {
         case .notHex:
             return (.invalid, "Not a checksum: checksums use only the digits 0–9 and the letters a–f")
         case let .wrongLength(count):
-            return (.invalid, "\(count) characters so far. MD5 has 32, SHA-1 40, SHA-256 64")
+            return (.invalid, "\(count) characters so far; MD5 has 32, SHA-1 40, SHA-256 64")
         case .digest:
             for row in rows {
                 if let algorithm = Checksum.matches(pasted, in: row.digests).first {
@@ -118,7 +118,7 @@ final class ChecksumModel {
             if unread > 0 {
                 return (.invalid, "No match in the checksums read; \(unread == 1 ? "1 file wasn’t" : "\(unread) files weren’t") checked")
             }
-            return (.mismatch, "Doesn’t match any checksum. Check the value and which algorithm it’s for, or download the file again")
+            return (.mismatch, "Doesn’t match any checksum: check the value and which algorithm it’s for, or download the file again")
         }
     }
 }
@@ -233,10 +233,11 @@ struct ChecksumView: View {
     }
 
     /// Copy <algorithm> for each shown checksum: with one file, the digest; with several, a
-    /// submenu of All Files (one "digest  name" line each) and each file on its own.
+    /// submenu of All Files (one "digest  name" line each) and each file on its own. Hidden
+    /// checksums stay in the menu, dimmed, so the menu keeps its shape.
     private var copyItems: [WindowMenu.Item] {
-        ChecksumAlgorithm.allCases.filter(model.shown.contains).map { algorithm in
-            let ready = model.rows.filter { $0.digests[algorithm] != nil }
+        ChecksumAlgorithm.allCases.map { algorithm in
+            let ready = model.shown.contains(algorithm) ? model.rows.filter { $0.digests[algorithm] != nil } : []
             func copy(_ text: String) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)

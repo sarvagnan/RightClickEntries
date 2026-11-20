@@ -75,8 +75,10 @@ final class JobCenter {
     }
 
     /// `run`, telling how it ended, so a window that stays open can say why it failed.
+    /// `shownInWindow`: the caller's window shows the failure, so when notifications are off
+    /// it isn't repeated in an alert.
     @discardableResult
-    func runReporting(_ title: String,
+    func runReporting(_ title: String, shownInWindow: Bool = false,
                       work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void, _ cancelled: CancelFlag) throws -> JournalEntry?)
         async -> Outcome {
         let flag = CancelFlag()
@@ -104,12 +106,12 @@ final class JobCenter {
                 record(partial.entry)
                 guard !(partial.underlying is CancellationError) else { return .stopped }
                 let message = "\(title) failed: \(partial.message)" + (partial.entry.steps.isEmpty ? "" : " Undo reverses what was done.")
-                fail(message)
+                fail(message, alertIfSilenced: !shownInWindow)
                 return .failed(message)
             }
             guard !(error is CancellationError || (error as? Admin.Failure)?.cancelled == true) else { return .stopped }
             let message = "\(title) failed: \(describe(error)) \(Problem(error).advice)"
-            fail(message)
+            fail(message, alertIfSilenced: !shownInWindow)
             return .failed(message)
         }
     }
@@ -173,9 +175,9 @@ final class JobCenter {
         }
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String, alertIfSilenced: Bool = true) {
         log.error("\(message, privacy: .private)")
-        Notifier.post(message)
+        Notifier.post(message, alertIfSilenced: alertIfSilenced)
     }
 
     private func describe(_ error: Error) -> String {

@@ -177,6 +177,11 @@ struct SizeBrowserView: View {
         .frame(minWidth: 600, minHeight: 440)
         .windowMenu("Sizes", [
             .button("Enclosing Folder", key: .upArrow, enabled: model.path.count > 1) { model.path.removeLast() },
+            // The path bar's jumps: any enclosing folder, nearest first.
+            .menu("Go To", enabled: model.path.count > 1, model.path.dropLast().indices.reversed().map { index in
+                WindowMenu.Item(id: "goto-\(index)", title: model.path[index].name,
+                                action: { model.path = Array(model.path.prefix(index + 1)) })
+            }),
             .button("Open Folder", key: .downArrow, enabled: selected?.isDirectory == true) { selected.map(model.open) },
             .divider("open"),
             .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: !selectedNodes.isEmpty) {

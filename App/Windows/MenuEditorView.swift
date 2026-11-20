@@ -280,9 +280,11 @@ struct MenuEditorView: View {
                 // Brings the menu preview back (or hides it); the same as View ▸ Show Menu Preview.
                 // Off and dimmed when the window is too narrow for it, so it never claims to show
                 // a preview that isn't there.
-                Toggle(isOn: Binding(get: { showsPreview && model.previewFits }, set: { AppModel.current?.showsMenuPreview = $0 })) {
-                    Label("Preview", systemImage: "sidebar.trailing")
+                // A plain button, not a filled toggle, so it doesn't outweigh New Rule.
+                Button { AppModel.current?.showsMenuPreview = !(showsPreview && model.previewFits) } label: {
+                    Label(showsPreview && model.previewFits ? "Hide Preview" : "Show Preview", systemImage: "sidebar.trailing")
                 }
+                .accessibilityValue(showsPreview && model.previewFits ? "Shown" : "Hidden")
                 .disabled(!model.previewFits)
                 .help(!model.previewFits ? "Make the window wider to show the menu preview"
                       : showsPreview ? "Hide the menu preview" : "Show the menu preview")
@@ -969,18 +971,23 @@ struct CommandInfoPopover: View {
 }
 
 /// Edits one submenu’s items (one level; nested submenus are edited in turn).
-private struct SubmenuEditor: View {
+struct SubmenuEditor: View {
     @State var title: String
     @State var entries: [LayoutEntry]
     @State private var selectedItem: LayoutEntry.ID?
     let scripts: [Script]
     let cancel: () -> Void
     let done: (String, [LayoutItem]) -> Void
+    private let original: (String, [LayoutItem])
+
+    /// The submenu being edited with changes not yet confirmed with Done; Quit asks about it.
+    @MainActor static var unfinished: String?
 
     init(title: String, items: [LayoutItem], scripts: [Script], cancel: @escaping () -> Void,
          done: @escaping (String, [LayoutItem]) -> Void) {
         _title = State(initialValue: title)
         _entries = State(initialValue: items.map { LayoutEntry($0) })
+        original = (title, items)
         self.scripts = scripts
         self.cancel = cancel
         self.done = done
@@ -1012,6 +1019,13 @@ private struct SubmenuEditor: View {
             .padding(14)
         }
         .frame(width: 560, height: 460)
+        .onChange(of: title) { noteChanges() }
+        .onChange(of: entries.map(\.item)) { noteChanges() }
+        .onDisappear { Self.unfinished = nil }
+    }
+
+    private func noteChanges() {
+        Self.unfinished = title == original.0 && entries.map(\.item) == original.1 ? nil : original.0
     }
 }
 

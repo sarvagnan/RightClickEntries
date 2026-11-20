@@ -87,6 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if app.menuEditor.error != nil { titles.append("Finder Menu (not saved)") }
         // A template name still being typed (or kept because it couldn't be used).
         if app.templateRenaming || app.templateRenameDraft != nil { titles.append("Templates (rename not finished)") }
+        // A name typed in a popover (New Submenu, Save Preset…) that wasn't saved.
+        titles += NamePopover.unfinished.map { "\($0) (name not saved)" }
+        if let submenu = SubmenuEditor.unfinished { titles.append("Edit Submenu “\(submenu)”") }
         guard !titles.isEmpty else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = titles.count == 1 ? "Quit and discard your changes in “\(titles[0])”?"

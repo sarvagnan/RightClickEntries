@@ -277,6 +277,20 @@ final class WindowManager: NSObject, NSWindowDelegate {
         return false
     }
 
+    /// Asks `alert`, whose first button is the safe one (so Return, Esc and ⌘. choose it), as a
+    /// sheet on the frontmost titled window, like the close questions; app-modal when there's none
+    /// (asked from the menu bar extra).
+    func ask(_ alert: NSAlert) async -> NSApplication.ModalResponse {
+        let escape = Self.escapeChoosesFirstButton(of: alert)
+        defer { NSEvent.removeMonitor(escape) }
+        if let window = NSApp.keyWindow, window.isVisible, window.styleMask.contains(.titled), window.attachedSheet == nil {
+            return await withCheckedContinuation { continuation in
+                alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+            }
+        }
+        return await runModal(alert)
+    }
+
     /// Esc and ⌘. choose the alert's first, safe button (Keep Editing), as they choose Cancel
     /// in other alerts; NSAlert only does that for a button titled Cancel. Return stays on it
     /// too. Remove the returned monitor when the alert ends.

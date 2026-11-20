@@ -78,7 +78,7 @@ struct MenuBarCommands: Commands {
             Menu("Find") {
                 // In script output, Find searches the output; elsewhere it finds a command.
                 if app.keyWindowID?.hasPrefix("script-") == true {
-                    Button("Find in Output…") { Self.findPanel(.showFindInterface) }
+                    Button("Find…") { Self.findPanel(.showFindInterface) }
                         .keyboardShortcut("f")
                     Button("Find Next") { Self.findPanel(.nextMatch) }
                         .keyboardShortcut("g")
@@ -143,8 +143,12 @@ struct MenuBarCommands: Commands {
             .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut("r") : nil)
             // Operations running in the background, as in the progress window and the menu bar
             // item; ⌘. stops the first unless a command window's own Stop is in front.
-            if !app.jobs.jobs.isEmpty {
-                Divider()
+            // With nothing running, a dimmed Stop keeps the group in place.
+            Divider()
+            if app.jobs.jobs.isEmpty {
+                Button("Stop") {}
+                    .disabled(true)
+            } else {
                 ForEach(Array(app.jobs.jobs.enumerated()), id: \.element.id) { index, job in
                     Button("Stop \(job.title)") { job.cancel.cancel() }
                         .keyboardShortcut(index == 0 && app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
