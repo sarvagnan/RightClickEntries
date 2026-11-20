@@ -142,6 +142,7 @@ struct ChecksumView: View {
                 Text("Expected checksum").font(.callout.weight(.medium))
                 HStack(spacing: 8) {
                     Image(systemName: matchSymbol).foregroundStyle(matchColor)
+                        .accessibilityHidden(true)  // the text beside the field says the same
                     TextField("Paste a checksum to check it", text: $model.pasted, prompt: .hint("Paste a checksum to check it"))
                         .labelsHidden()
                         .textFieldStyle(.plain)
@@ -218,6 +219,8 @@ struct ChecksumView: View {
                     Text(ChecksumAlgorithm.allCases.filter(model.shown.contains).map(\.title).joined(separator: " · "))
                 }
                 .help("Choose which checksums to show")
+                .accessibilityLabel("Checksums to show")
+                .accessibilityValue(ChecksumAlgorithm.allCases.filter(model.shown.contains).map(\.title).joined(separator: ", "))
             }
             // Always present (dimmed when idle) so the toolbar doesn't shift when hashing ends.
             ToolbarItem(placement: .primaryAction) {

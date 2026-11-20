@@ -338,6 +338,7 @@ struct TemplatesPane: View {
         guard !sources.isEmpty else { return }
         adding += sources.count
         pending += sources.map(\.lastPathComponent)
+        let selectionAtStart = selection
         Task {
             let (created, addedNames, failure) = await Task.detached { () -> ([UndoStep], [String], Error?) in
                 var created: [UndoStep] = []
@@ -361,8 +362,9 @@ struct TemplatesPane: View {
             recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created)
             if let failure { show(failure, doing: "add the template") } else { error = nil }
             reload()
-            // Everything just added is selected, so it can be moved on together.
-            if let first = addedNames.first {
+            // Everything just added is selected, so it can be moved on together, unless a
+            // different template was chosen while they were copying.
+            if let first = addedNames.first, selection == selectionAtStart {
                 selection = first
                 added = Set(addedNames.dropFirst())
             }
@@ -531,7 +533,22 @@ struct ShortcutsPane: View {
         }
         .formStyle(.grouped)
         .readableWidth()
+        .windowMenu("Settings", Self.tabItems(app, selected: .shortcuts) + [
+            .divider("shortcuts"),
+            // Each row's ⓧ button.
+            .menu("Remove Shortcut", enabled: !app.hotKeys.combos.isEmpty,
+                  HotKeyCommand.allCases.filter { app.hotKeys.combos[$0] != nil }.map { command in
+                      .button(command.title) { app.hotKeys.combos[command] = nil }
+                  }),
+        ])
+    }
 
+    /// The window's General and Shortcuts tabs, as menu commands.
+    static func tabItems(_ app: AppModel, selected: AppModel.SettingsTab) -> [WindowMenu.Item] {
+        [
+            .toggle("General", isOn: selected == .general) { app.showSettings(.general) },
+            .toggle("Shortcuts", isOn: selected == .shortcuts) { app.showSettings(.shortcuts) },
+        ]
     }
 }
 
@@ -644,7 +661,32 @@ struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .readableWidth()
-
+        .windowMenu("Settings", ShortcutsPane.tabItems(app, selected: .general) + [
+            .divider("general"),
+            .toggle("Open at Login", isOn: opensAtLogin) { opensAtLogin.toggle() },
+            .toggle("Keep in Dock", isOn: keepsInDock) { keepsInDock.toggle() },
+            .toggle("Show in Menu Bar", isOn: showsMenuBarItem) { showsMenuBarItem.toggle() },
+            .divider("apps"),
+            .menu("Open in Terminal Uses", ConfigPublisher.installedApps(ConfigPublisher.knownTerminals).map { terminal in
+                WindowMenu.Item(id: "terminal-\(terminal.path)", title: terminal.name, checked: terminalPath == terminal.path,
+                                action: { terminalPath = terminal.path })
+            }),
+            .menu("Compare Files With", enabled: !CompareTool.installed.isEmpty, CompareTool.installed.map { tool in
+                .toggle(tool.title, isOn: compareTool == tool.rawValue) { compareTool = tool.rawValue }
+            }),
+            .menu("Edit Scripts and Templates With", [.toggle("TextEdit", isOn: editorPath.isEmpty) { editorPath = "" }]
+                  + ConfigPublisher.installedApps(ConfigPublisher.knownEditors).filter { $0.name != "TextEdit" }.map { editor in
+                      WindowMenu.Item(id: "editor-\(editor.path)", title: editor.name, checked: editorPath == editor.path,
+                                      action: { editorPath = editor.path })
+                  }),
+            .toggle("Verify Copies", isOn: verifyCopies) { verifyCopies.toggle() },
+            .divider("tools"),
+            .button("Copy 7-Zip Install Command", enabled: Archiver.sevenZipPath() == nil) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(HealthMonitor.sevenZipInstall, forType: .string)
+                copied = true
+            },
+        ])
         .onAppear {
             if terminalPath.isEmpty { terminalPath = app.publisher.terminal.path }
             if compareTool.isEmpty { compareTool = app.publisher.compareTool?.rawValue ?? "" }

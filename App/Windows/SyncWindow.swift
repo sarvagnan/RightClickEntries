@@ -20,6 +20,8 @@ final class SyncModel {
     private(set) var problem: Problem?
     /// How many changes the last Sync made, until anything else changes the plan.
     var synced: Int?
+    /// A sync is running: the window is locked until it ends.
+    var syncing = false
     /// Why the last Sync failed, shown in the footer until the next try.
     var failure: String?
 
@@ -69,9 +71,17 @@ final class SyncModel {
         Task { await scan() }
     }
 
+    /// Plans the actions for the current comparison and direction. Rows the person left out
+    /// stay left out (by path), through Compare Again, Swap Sides, a direction change or a
+    /// failed sync.
     private func replan() {
         synced = nil
-        actions = FolderCompare.plan(diff, direction: direction)
+        let excluded = Set(actions.filter { !$0.enabled }.map(\.path))
+        actions = FolderCompare.plan(diff, direction: direction).map { action in
+            var action = action
+            if excluded.contains(action.path) { action.enabled = false }
+            return action
+        }
     }
 
     func kind(of path: String) -> DiffKind? { diff.first { $0.path == path }?.kind }
@@ -132,10 +142,11 @@ struct SyncView: View {
                 }
             } else {
                 Table(shown, selection: $selectedRow) {
-                    TableColumn("") { action in
+                    TableColumn("Include") { action in
                         Toggle("Include \(action.path)", isOn: enabled(action)).labelsHidden().toggleStyle(.checkbox)
+                            .frame(maxWidth: .infinity)
                     }
-                    .width(24)
+                    .width(56)
                     TableColumn("Item") { action in
                         Text(action.path).font(.content()).lineLimit(1).truncationMode(.middle)
                             // Drag the item out to Finder or another app (the copy that exists).
@@ -199,8 +210,10 @@ struct SyncView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 500)
+        // Nothing changes while the sync runs (it shows in the progress window, with Stop).
+        .disabled(model.syncing)
         .onDisappear { model.stopScanning() }
-        .windowMenu("Compare", [
+        .windowMenu("Compare", lockedWhile: model.syncing, [
             .menu("Sync Direction", SyncDirection.allCases.map { direction in
                 .toggle(direction.title, isOn: model.direction == direction) { model.direction = direction }
             }),
@@ -241,7 +254,7 @@ struct SyncView: View {
             ToolbarItem {
                 Button { Task { await model.scan() } } label: { Label("Compare Again", systemImage: "arrow.clockwise") }
                     .labelStyle(.titleAndIcon)
-                    .disabled(model.scanning)
+                    .disabled(model.scanning || model.syncing)
                     .help("Compare the folders again")
             }
             ToolbarSpacer(.fixed)
@@ -250,7 +263,7 @@ struct SyncView: View {
                     .labelStyle(.titleAndIcon)
                     .buttonStyle(.glassProminent)
                     .keyboardShortcut(.defaultAction).tint(.accentFill)
-                    .disabled(model.scanning || !model.actions.contains(where: \.enabled))
+                    .disabled(model.scanning || model.syncing || !model.actions.contains(where: \.enabled))
                     .help("Make the changes listed")
                     .accessibilityIdentifier("sync-apply")
             }
@@ -289,6 +302,8 @@ struct SyncView: View {
         .buttonBorderShape(.capsule)
         .fixedSize()
         .help("Choose which way to sync, or swap the folders")
+        .accessibilityLabel("Sync direction")
+        .accessibilityValue(model.direction.title)
         .accessibilityIdentifier("sync-direction")
     }
 

@@ -14,6 +14,8 @@ final class SizeBrowserModel {
     private(set) var problem: Problem?
     /// Why the last Move to Trash failed, shown in the footer until the next try.
     var failure: String?
+    /// A Move to Trash is running: trashing and scanning wait until it's done.
+    var trashing = false
     /// Bumped after a removal so the list redraws (nodes are reference types).
     private(set) var revision = 0
     /// Replaced by each scan, so Scan Again works after Stop.
@@ -68,7 +70,7 @@ struct SizeBrowserView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         ForEach(Array(model.path.enumerated()), id: \.element.id) { index, node in
-                            if index > 0 { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
+                            if index > 0 { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).accessibilityHidden(true) }
                             Button(node.name) { model.path = Array(model.path.prefix(index + 1)) }
                                 .buttonStyle(.borderless)
                                 .fontWeight(index == model.path.count - 1 ? .semibold : .regular)
@@ -76,6 +78,8 @@ struct SizeBrowserView: View {
                         }
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Path")
                 Spacer()
                 if let current = model.current {
                     Text("\(ByteCountFormatter.string(fromByteCount: current.size, countStyle: .file)) · \(current.itemCount.formatted()) items")
@@ -148,7 +152,7 @@ struct SizeBrowserView: View {
                 .focused($listFocused)
                 // Edit ▸ Copy copies the selected item (and its path as text); Delete moves it to the Trash.
                 .onCopyCommand { selectedNodes.map { .file($0.url) } }
-                .onDeleteCommand { if !selectedNodes.isEmpty { onTrash(selectedNodes) } }
+                .onDeleteCommand { if !selectedNodes.isEmpty, !model.trashing { onTrash(selectedNodes) } }
                 .defaultFocus($listFocused, true)
                 // The table, not the footer's ? button, has focus when the window opens.
                 .task {
@@ -189,9 +193,9 @@ struct SizeBrowserView: View {
             },
             .button(selectedNodes.count > 1 ? "Copy Paths" : "Copy Path", key: "c", modifiers: [.command, .option],
                     enabled: !selectedNodes.isEmpty) { copyPaths(selectedNodes) },
-            .button("Move to Trash", key: .delete, enabled: !selectedNodes.isEmpty) { onTrash(selectedNodes) },
+            .button("Move to Trash", key: .delete, enabled: !selectedNodes.isEmpty && !model.trashing) { onTrash(selectedNodes) },
             .divider("scan"),
-            .button("Scan Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
+            .button("Scan Again", key: "r", enabled: !model.scanning && !model.trashing) { Task { await model.scan() } },
             .button("Stop Scanning", key: ".", enabled: model.scanning) { model.cancel.cancel() },
             .button("Open Privacy Settings", enabled: model.problem?.recovery == .permission) { Problem.openPrivacySettings() },
         ])
@@ -203,7 +207,7 @@ struct SizeBrowserView: View {
             }
             ToolbarItem {
                 Button { Task { await model.scan() } } label: { Label("Scan Again", systemImage: "arrow.clockwise") }
-                    .disabled(model.scanning)
+                    .disabled(model.scanning || model.trashing)
                     .help("Measure the folder again")
                     .accessibilityLabel("Scan again")
             }
@@ -216,7 +220,7 @@ struct SizeBrowserView: View {
                 .help("Show the selected items in Finder")
                 .accessibilityIdentifier("sizes-show")
                 Button { onTrash(selectedNodes) } label: { Label("Move to Trash", systemImage: "trash") }
-                    .disabled(selectedNodes.isEmpty)
+                    .disabled(selectedNodes.isEmpty || model.trashing)
                     .help("Move the selected items to the Trash")
                     .accessibilityIdentifier("sizes-trash")
             }
@@ -242,7 +246,7 @@ struct SizeBrowserView: View {
         Button("Show in Finder") { showInFinder(nodes) }
         Button(nodes.count > 1 ? "Copy Paths" : "Copy Path") { copyPaths(nodes) }
         Divider()
-        Button("Move to Trash") { onTrash(nodes) }
+        Button("Move to Trash") { onTrash(nodes) }.disabled(model.trashing)
     }
 }
 

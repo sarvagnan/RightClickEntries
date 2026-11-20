@@ -53,6 +53,8 @@ struct TransferConflictView: View {
                 }
             }
             .frame(minHeight: 120)
+            // The choices are fixed once the transfer starts.
+            .disabled(running)
 
             Form {
                 if anyMerge {
@@ -67,6 +69,7 @@ struct TransferConflictView: View {
             }
             .formStyle(.grouped)
             .frame(height: anyMerge ? 150 : 100)
+            .disabled(running)
 
             WindowFooter(command: plan.mode == .copy ? .copyTo : .moveTo) {
                 Picker("All:", selection: applyAllBinding) {
@@ -77,6 +80,7 @@ struct TransferConflictView: View {
                     if conflicts.contains(where: \.canMerge) { Text("Merge Folders").tag(ConflictChoice?.some(.merge)) }
                 }
                 .fixedSize()
+                .disabled(running)
                 if let failure { FailureNote(failure) } else { Text("Replaced items go to the Trash.") }
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
@@ -93,7 +97,7 @@ struct TransferConflictView: View {
             if original == nil { original = plan }
             draft.question = plan == original ? nil : "Discard your choices for the \(plan.mode == .copy ? "copy" : "move")?"
         }
-        .windowMenu(plan.mode == .copy ? "Copy" : "Move", [
+        .windowMenu(plan.mode == .copy ? "Copy" : "Move", lockedWhile: running, [
             .menu("For All Clashes", ([ConflictChoice.keepBoth, .replace, .replaceIfNewer, .skip]
                                      + (conflicts.contains(where: \.canMerge) ? [.merge] : [])).map { choice in
                 .toggle(choice == .merge ? "Merge Folders" : choice.title, isOn: applyAllBinding.wrappedValue == choice) {

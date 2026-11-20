@@ -28,6 +28,8 @@ struct MenuBarCommands: Commands {
                 app.menuEditor.addRule()
             }
             .keyboardShortcut("n")
+            // Not while Edit Submenu is open: a new rule would close the sheet and lose its edits.
+            .disabled(app.menuEditor.submenuSheet != nil)
             Menu("New Script") {
                 Button("Shell Script") { app.request(.newScript("sh"), in: .scripts) }
                 Button("Python Script") { app.request(.newScript("py"), in: .scripts) }

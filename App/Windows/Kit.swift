@@ -340,6 +340,15 @@ struct WindowMenu: Equatable {
 
     let title: String
     let items: [Item]
+
+    /// `items` with every command dimmed, for while the window's job runs.
+    static func dimmed(_ items: [Item]) -> [Item] {
+        items.map { item in
+            var item = item
+            item.enabled = item.isDivider
+            return item
+        }
+    }
 }
 
 /// Registers `menu` for the window this view is in, so the menu bar shows it while that
@@ -362,6 +371,12 @@ extension View {
     /// The window's own menu (see `WindowMenu`).
     func windowMenu(_ title: String, _ items: [WindowMenu.Item]) -> some View {
         background(WindowMenuRegistrar(menu: WindowMenu(title: title, items: items)))
+    }
+
+    /// The window's menu, dimmed while `locked` (its job is running), plus any `extra`
+    /// commands that apply then (such as Stop).
+    func windowMenu(_ title: String, lockedWhile locked: Bool, extra: [WindowMenu.Item] = [], _ items: [WindowMenu.Item]) -> some View {
+        windowMenu(title, locked ? WindowMenu.dimmed(items) + extra : items)
     }
 }
 
@@ -619,6 +634,14 @@ struct NamePopover: View {
     /// Unfinished names, by draft key (the popover's title unless it gives one), until saved or cancelled.
     @MainActor private static var drafts: [String: (title: String, name: String)] = [:]
     private var key: String { draftKey ?? title }
+
+    /// Whether the popover with `key` holds a typed name that wasn't saved or cancelled.
+    @MainActor static func hasDraft(_ key: String) -> Bool {
+        !(drafts[key]?.name.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+    }
+
+    /// Forgets the draft with `key` (its window closed after asking).
+    @MainActor static func clearDraft(_ key: String) { drafts[key] = nil }
 
     /// The popovers (by title) holding a typed name that wasn't saved or cancelled; Quit asks about them.
     @MainActor static var unfinished: [String] {

@@ -327,6 +327,7 @@ struct MenuEditorView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.mini)
+                        .accessibilityLabel("Use the rule \(rule.name) in Finder’s menu")
                         .accessibilityIdentifier("rule-enabled-\(index)")
                     VStack(alignment: .leading, spacing: 1) {
                         Text(rule.name).font(.content()).foregroundStyle(rule.enabled ? Color.primary : Color.secondaryText)
@@ -621,6 +622,7 @@ private struct ConditionRow: View {
             ForEach(MenuKind.allCases, id: \.self) { kind in
                 Chip(title: kind.title, isOn: Binding(get: { kinds.contains(kind) },
                                                       set: { on in condition = .menu(on ? kinds.union([kind]) : kinds.subtracting([kind])) }))
+                    .accessibilityLabel("Menu is \(kind.title)")
             }
         }
     }
@@ -1120,10 +1122,13 @@ private struct MenuPreview: View {
                     Button("Choose Files…") { model.choosePreviewFiles() }
                 }
                 .fixedSize()
+                .accessibilityLabel("Preview selection")
+                .accessibilityValue(sampleTitle)
                 Picker("Menu", selection: $model.previewKind) {
                     ForEach(MenuKind.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
+                .accessibilityLabel("Preview menu")
                 .fixedSize()
             }
             ScrollView {
@@ -1131,6 +1136,8 @@ private struct MenuPreview: View {
                     .padding(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Menu preview")
             .accessibilityIdentifier("menu-preview")
             Text(matching.isEmpty ? "No rule matches this." : "Matching rules: \(matching.joined(separator: ", "))")
                 .font(.caption)
@@ -1155,10 +1162,13 @@ private struct MenuPreview: View {
                 case let .item(title, symbol, submenu):
                     HStack(spacing: 7) {
                         Image(systemName: symbol ?? "circle").opacity(symbol == nil ? 0 : 1).frame(width: 16).foregroundStyle(Color.secondaryText)
+                            .accessibilityHidden(true)
                         Text(title).lineLimit(1)
                         Spacer()
-                        if submenu { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.secondaryText) }
+                        if submenu { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.secondaryText).accessibilityHidden(true) }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(submenu ? "\(title), submenu" : title)
                     .padding(.horizontal, 8)
                     .frame(height: 22)
                 case .separator:

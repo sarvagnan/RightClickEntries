@@ -119,6 +119,7 @@ final class AppModel {
 
     /// Opens `section` and asks it to do `request`.
     func request(_ request: PaneRequest, in section: MainSection) {
+        guard !submenuSheetBlocks(section) else { return }
         paneRequest = request
         showMain(section)
     }
@@ -161,6 +162,7 @@ final class AppModel {
     /// live in the Settings window, so they open that instead.
     func showMain(_ section: MainSection? = nil) {
         if let section, let tab = SettingsTab(section) { return showSettings(tab) }
+        guard !submenuSheetBlocks(section) else { return }
         if let section { self.section = section }
         windows.show(id: "main", title: self.section?.title ?? "Finder Tools", size: CGSize(width: 1200, height: 740), hidesTitle: true) {
             MainWindowView(app: self)
@@ -195,6 +197,7 @@ final class AppModel {
 
     /// Opens the Command Guide, at `command` if one is given.
     func showGuide(_ command: BuiltIn? = nil) {
+        guard !submenuSheetBlocks(.guide) else { return }
         if let command {
             guideCommand = command
             guideRevealsCommand = true
@@ -205,6 +208,15 @@ final class AppModel {
     /// Set when the Guide was opened at a command (a ? button), so its list scrolls to that
     /// command instead of back to where it was left.
     var guideRevealsCommand = false
+
+    /// While the Edit Submenu sheet is open, leaving the Finder Menu section would close it and
+    /// lose its edits: instead the sheet comes forward with a beep, to be finished first.
+    private func submenuSheetBlocks(_ section: MainSection?) -> Bool {
+        guard let section, section != .menu, menuEditor.submenuSheet != nil else { return false }
+        NSSound.beep()
+        windows.bringForward("main")
+        return true
+    }
 
     func showSetup() {
         showMain(.setup)

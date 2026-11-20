@@ -154,6 +154,8 @@ final class RenameModel {
         set { RenamePresetStore.shared.presets = newValue }
     }
     var isRenaming = false
+    /// This window's key for its unfinished Save Steps as Preset name.
+    var presetDraftKey: String { "preset-\(ObjectIdentifier(self).hashValue)" }
     /// The running rename's job title, so the window's Stop can find it.
     var renameJobTitle: String?
     /// Rename ▸ Step Options… asks this step's row to open its options popover.
@@ -282,6 +284,8 @@ struct RenameView: View {
                 }
                 .padding(14)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Rename steps")
             // The steps can't change while the rename they describe is running.
             .disabled(model.isRenaming)
             // Hug the steps and scroll past four.
@@ -336,10 +340,12 @@ struct RenameView: View {
         }
         .frame(minWidth: 680, minHeight: 520)
         .onAppear { model.undoManager = undoManager }
-        .windowMenu("Rename", model.isRenaming ? Self.dimmed(renameMenu) + [
+        // The window's gone (after asking), so its unfinished preset name goes too.
+        .onDisappear { NamePopover.clearDraft(model.presetDraftKey) }
+        .windowMenu("Rename", lockedWhile: model.isRenaming, extra: [
             .divider("stop"),
             .button("Stop Renaming", key: ".") { stopRenaming() },
-        ] : renameMenu)
+        ], renameMenu)
         .toolbar {
             ToolbarItemGroup {
                 presetsMenu
@@ -350,15 +356,6 @@ struct RenameView: View {
 
     private func stopRenaming() {
         AppModel.current?.jobs.jobs.first { $0.title == model.renameJobTitle }?.cancel.cancel()
-    }
-
-    /// The menu with every command dimmed (while a rename runs).
-    private static func dimmed(_ items: [WindowMenu.Item]) -> [WindowMenu.Item] {
-        items.map { item in
-            var item = item
-            item.enabled = item.isDivider
-            return item
-        }
     }
 
     private var renameMenu: [WindowMenu.Item] {
@@ -418,7 +415,7 @@ struct RenameView: View {
             NamePopover(title: "Save Steps as Preset", label: "Preset name:", example: "e.g. Photos by date",
                         note: "Use Preset in the Rename menu brings these steps back.",
                         existing: model.presets.map(\.name), existingNote: { "Replaces the preset called “\($0)”." },
-                        draftKey: "preset-\(ObjectIdentifier(model).hashValue)") { name in
+                        draftKey: model.presetDraftKey) { name in
                 // Replacing a preset can be undone (the old steps come back) and redone.
                 let replaced = model.presets.first(where: { $0.name == name })
                 model.savePreset(named: name)
@@ -503,6 +500,7 @@ private struct StepRow: View {
                     ForEach(EditableRule.Kind.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
+                .accessibilityLabel("Step \(number)")
                 .fixedSize()
                 fields
                     .onChange(of: textFocused) { if textFocused { select() } }
@@ -542,6 +540,7 @@ private struct StepRow: View {
                 HStack(spacing: 6) {
                     Text(summary).font(.callout).foregroundStyle(Color.secondaryText)
                     Button("Options") { showingOptions = true }
+                        .accessibilityLabel("Options for step \(number)")
                         .buttonStyle(.link)
                         .font(.callout)
                         .popover(isPresented: $showingOptions, arrowEdge: .bottom) { options.padding(14) }
@@ -589,6 +588,7 @@ private struct StepRow: View {
             Picker("Case", selection: $rule.textCase) {
                 ForEach(TextCase.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
+            .accessibilityLabel("Case, step \(number)")
         case .trim:
             Text("Removes spaces at the ends and collapses repeated spaces.").foregroundStyle(Color.secondaryText)
         case .sequence:
@@ -604,6 +604,7 @@ private struct StepRow: View {
             Picker("Date", selection: $rule.dateSource) {
                 ForEach(DateSource.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
+            .accessibilityLabel("Date, step \(number)")
             Text("in the format").foregroundStyle(Color.secondaryText)
             TextField("Format", text: $rule.dateFormat, prompt: .hint("Format")).frame(width: 110).accessibilityLabel("Date format, step \(number)")
                 .help("A date pattern such as yyyy-MM-dd or yyyyMMdd_HHmm")
@@ -671,6 +672,7 @@ private struct StepRow: View {
         Picker("Position", selection: $rule.position) {
             ForEach(RenamePosition.allCases, id: \.self) { Text($0.title.lowercased()).tag($0) }
         }.labelsHidden().pickerStyle(.segmented).tint(.accentFill).fixedSize()
+        .accessibilityLabel("Position, step \(number)")
     }
 }
 

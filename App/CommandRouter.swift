@@ -142,13 +142,16 @@ final class CommandRouter {
             if !model.plan.changes.isEmpty {
                 return "Discard the rename of \(model.plan.changes.count == 1 ? "1 item" : "\(model.plan.changes.count) items")?"
             }
-            return model.stepsEdited ? "Discard your rename steps?" : nil
+            if model.stepsEdited { return "Discard your rename steps?" }
+            return NamePopover.hasDraft(model.presetDraftKey) ? "Discard the preset name you were typing?" : nil
         }
         app.windows.show(id: id, title: items.count == 1 ? "Batch Rename: \(items[0].lastPathComponent)" : "Batch Rename: \(items.count) Items",
                          size: CGSize(width: 760, height: 600)) {
             RenameView(model: model, onRename: { [app] plan in
                 model.isRenaming = true
                 model.failure = nil
+                // Edit ▸ Undo can't change the steps behind the running rename.
+                model.undoManager?.removeAllActions(withTarget: UndoBox.shared)
                 let title = plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items"
                 model.renameJobTitle = title
                 Task {
@@ -335,12 +338,17 @@ final class CommandRouter {
         app.windows.show(id: id, title: "Compare Folders: \(left.lastPathComponent) and \(right.lastPathComponent)",
                          size: CGSize(width: 820, height: 560)) {
             SyncView(model: model, onApply: { [app] model in
+                guard !model.syncing else { return }
                 let (actions, left, right) = (model.actions, model.left, model.right)
                 model.failure = nil
+                model.syncing = true
                 Task {
                     let outcome = await app.jobs.runReporting("Sync \(left.lastPathComponent) and \(right.lastPathComponent)", shownInWindow: true) { _, cancel in
                         try FolderCompare.apply(actions, left: left, right: right, isCancelled: { cancel.isCancelled })
                     }
+                    model.syncing = false
+                    // Compares again to show what's left (after a failure, what still differs);
+                    // rows the person left out stay left out.
                     await model.scan()
                     // Says what happened, rather than an empty list that looks as if nothing did.
                     if outcome.succeeded { model.synced = actions.count }
@@ -390,9 +398,12 @@ final class CommandRouter {
         let model = SizeBrowserModel(root: folder)
         app.windows.show(id: id, title: "Show Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560)) {
             SizeBrowserView(model: model, onTrash: { [app] nodes in
+                guard !model.trashing else { return }
                 let title = "Move \(nodes.count == 1 ? nodes[0].name : "\(nodes.count) Items") to the Trash"
                 model.failure = nil
+                model.trashing = true
                 Task {
+                    defer { model.trashing = false }
                     let outcome = await app.jobs.runReporting(title, shownInWindow: true, canStop: false) { _, _ in
                         var steps: [UndoStep] = []
                         for node in nodes {
@@ -429,6 +440,8 @@ final class CommandRouter {
             ACLView(model: model, onApply: { [app] model in
                 let (entries, previous, url) = (model.entries, model.original, model.url)
                 model.applying = true
+                // Edit ▸ Undo can't change the entries behind Apply; afterwards they're reloaded.
+                model.undoManager?.removeAllActions(withTarget: UndoBox.shared)
                 model.failure = nil
                 Task {
                     defer { model.applying = false }

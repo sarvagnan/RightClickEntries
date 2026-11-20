@@ -72,6 +72,8 @@ struct DatesView: View {
                 }
             }
             .formStyle(.grouped)
+            // The dates can't change while the change they describe is being applied.
+            .disabled(applying)
             WindowFooter(command: .dates) {
                 if let failure { FailureNote(failure) }
                 Button("Set to Now") { commit(.touch()) }
@@ -91,7 +93,7 @@ struct DatesView: View {
         .onChange(of: change, initial: true) {
             draft.question = change.isEmpty ? nil : "Discard the date changes for \(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items")?"
         }
-        .windowMenu("Dates", [
+        .windowMenu("Dates", lockedWhile: applying, [
             .button("Set to Now", enabled: !applying) { commit(.touch()) },
             // Each row's checkbox: which dates the change sets.
             .menu("Change", fields.map { field in
@@ -174,6 +176,7 @@ private struct DateRow: View {
                 DatePicker(field.kind.title, selection: $field.date, displayedComponents: [.date, .hourAndMinute])
                     .labelsHidden()
                 Button("Now") { field.date = Date() }
+                    .accessibilityLabel("Set \(field.kind.title) to now")
                 Spacer()
                 // The label sits outside the field, so all ten digits fit.
                 Text("Unix").foregroundStyle(Color.secondaryText)
@@ -314,6 +317,8 @@ struct PermissionsView: View {
                 }
             }
             .formStyle(.grouped)
+            // Locked while the change (and any administrator prompt) is in progress.
+            .disabled(applying)
             .onChange(of: mode) {
                 let text = String(mode, radix: 8)
                 if FileAttributes.parseOctal(octal) != mode { octal = text }
@@ -344,7 +349,7 @@ struct PermissionsView: View {
             let changed = mode != (infos.first?.permissions ?? mode) || recursive || owner != nil || group != nil || octalInvalid
             draft.question = changed ? "Discard the permission changes for \(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items")?" : nil
         }
-        .windowMenu("Permissions", [
+        .windowMenu("Permissions", lockedWhile: applying, [
             // The grid, the owner and group pickers, the toggle and the special bits, as menus too.
             access("Owner", shift: 6),
             access("Group", shift: 3),

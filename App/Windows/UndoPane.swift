@@ -22,6 +22,7 @@ struct UndoPane: View {
                         ForEach(Array(jobs.undoable.reversed().enumerated()), id: \.element.id) { index, entry in
                             HStack(alignment: .center, spacing: 10) {
                                 Image(systemName: symbol(entry)).foregroundStyle(Color.secondaryText).frame(width: 18)
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.title).font(.content())
                                     Text("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summary(entry))")
