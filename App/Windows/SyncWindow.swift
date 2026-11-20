@@ -119,10 +119,9 @@ struct SyncView: View {
                     }
                     .pickerStyle(.segmented).tint(.accentFill)
                     .fixedSize()
-                    // With nothing to sync there's nothing to filter: the row keeps its height
-                    // (so the table stays put) but the lone "All (0)" segment isn't shown.
-                    .opacity(model.actions.isEmpty ? 0 : 1)
-                    .accessibilityHidden(model.actions.isEmpty)
+                    // With nothing to sync there's nothing to filter: the row stays where it was,
+                    // dimmed, rather than leaving an empty band.
+                    .disabled(model.actions.isEmpty)
                     Spacer()
                 }
                 .padding(.horizontal, 16)
@@ -253,7 +252,7 @@ struct SyncView: View {
             ToolbarSpacer(.fixed)
             ToolbarItem {
                 Button { Task { await model.scan() } } label: { Label("Compare Again", systemImage: "arrow.clockwise") }
-                    .labelStyle(.titleAndIcon)
+                    .labelStyle(.iconOnly)
                     .disabled(model.scanning || model.syncing)
                     .help("Compare the folders again")
             }

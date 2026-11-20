@@ -85,6 +85,8 @@ final class AppModel {
         case chooseIcon, useDefaultIcon, outputWindow(always: Bool)
         /// Script ▸ Shows For and Shows In (the Selection picker and the Menus checkboxes).
         case scriptRequirement(Requirement?), scriptMenu(MenuKind)
+        /// Script ▸ Try Saving Again, after the selected script's options couldn't be saved.
+        case saveScriptOptions
         /// Edit ▸ Find in the Command Guide.
         case focusSearch
     }
@@ -108,8 +110,11 @@ final class AppModel {
     var templateRenameDraft: (template: String, name: String)?
     /// A template's name field is open in the Templates section.
     var templateRenaming = false
-    /// A script whose options couldn't be saved (by file name); Quit asks about it.
-    var unsavedScriptOptions: String?
+    /// Script options that couldn't be saved, by script: kept here (not in the editor, which
+    /// goes when another script is selected) until a save succeeds; Quit asks about them.
+    var unsavedScriptManifests: [URL: ScriptManifest] = [:]
+    /// Settings ▸ Record Shortcut For: the row whose recorder should start.
+    var recordShortcutFor: HotKeyCommand?
 
     var templateSelection: String? = UserDefaults.standard.string(forKey: "templateSelection") {
         didSet { UserDefaults.standard.set(templateSelection, forKey: "templateSelection") }

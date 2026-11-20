@@ -394,6 +394,8 @@ private struct ScriptCommands: View {
         Button("Show in Finder") { app.request(.revealSelected, in: .scripts) }.disabled(!selected)
         Button("Choose Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
         Button("Use Default Icon") { app.request(.useDefaultIcon, in: .scripts) }.disabled(!selected)
+        Button("Try Saving Again") { app.request(.saveScriptOptions, in: .scripts) }
+            .disabled(app.scriptSelection.map { app.unsavedScriptManifests[$0] == nil } ?? true)
         let always = app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest.showOutput == true
         let manifest = app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest
         Menu("Shows For") {
@@ -409,6 +411,8 @@ private struct ScriptCommands: View {
                 Toggle("Finder’s \(kind.title) Menu", isOn: Binding(
                     get: { manifest?.menus?.contains(kind) ?? true },
                     set: { _ in app.request(.scriptMenu(kind), in: .scripts) }))
+                // The only menu still chosen can't be turned off, as in the pane.
+                .disabled((manifest?.menus ?? MenuKind.allCases) == [kind])
             }
         }
         .disabled(!selected)

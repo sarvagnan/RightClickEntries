@@ -234,6 +234,25 @@ struct RenameView: View {
         registerRestore(preset, at: index)
     }
 
+    /// Undo takes a newly saved preset away again; Redo saves it back, and so on.
+    private func registerSaved(_ preset: RenamePreset) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: UndoBox.shared) { [model] _ in
+            MainActor.assumeIsolated {
+                model.presets.removeAll { $0.id == preset.id }
+                undoManager.registerUndo(withTarget: UndoBox.shared) { [model] _ in
+                    MainActor.assumeIsolated {
+                        model.presets.append(preset)
+                        model.presets.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                        registerSaved(preset)
+                    }
+                }
+                undoManager.setActionName("Save Preset")
+            }
+        }
+        undoManager.setActionName("Save Preset")
+    }
+
     /// Undo puts the replaced preset's steps back; Redo the new ones, and so on.
     private func registerSwap(_ name: String, back: RenamePreset, forward: RenamePreset) {
         guard let undoManager else { return }
@@ -421,6 +440,8 @@ struct RenameView: View {
                 model.savePreset(named: name)
                 if let replaced, let saved = model.presets.first(where: { $0.name == name }) {
                     registerSwap(name, back: replaced, forward: saved)
+                } else if let saved = model.presets.first(where: { $0.name == name }) {
+                    registerSaved(saved)
                 }
                 showingSavePreset = false
             } cancel: {
@@ -491,6 +512,9 @@ private struct StepRow: View {
     let optionsRequested: Bool
     let optionsShown: () -> Void
     @State private var showingOptions = false
+    /// The Start field's text, so something that isn't a number can be pointed out, not dropped.
+    @State private var startText: String?
+    private var startInvalid: Bool { startText.map { Int($0.trimmingCharacters(in: .whitespaces)) == nil } ?? false }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -527,6 +551,12 @@ private struct StepRow: View {
                     .foregroundStyle(Color.secondaryText)
                     .help("Remove this step")
                     .accessibilityLabel("Remove step \(number)")
+            }
+            if rule.kind == .sequence, startInvalid {
+                Label("Start must be a whole number, such as 1 or 100.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(Color.dangerText)
+                    .padding(.leading, 24)
             }
             // A pattern that can't be used says so here, beside its field.
             if rule.kind == .regex, !rule.find.isEmpty, (try? NSRegularExpression(pattern: rule.find)) == nil {
@@ -593,7 +623,10 @@ private struct StepRow: View {
             Text("Removes spaces at the ends and collapses repeated spaces.").foregroundStyle(Color.secondaryText)
         case .sequence:
             Text("Start").foregroundStyle(Color.secondaryText)
-            TextField("Start", value: $rule.start, format: .number.grouping(.never), prompt: .hint("Start")).frame(width: 52).accessibilityLabel("Start number, step \(number)")
+            TextField("Start", text: Binding(get: { startText ?? String(rule.start) }, set: { text in
+                startText = text
+                if let value = Int(text.trimmingCharacters(in: .whitespaces)), value >= 0 { rule.start = value }
+            }), prompt: .hint("1")).frame(width: 52).accessibilityLabel("Start number, step \(number)")
             Text("Digits").foregroundStyle(Color.secondaryText)
             Stepper("\(rule.padding)", value: $rule.padding, in: 1...8).fixedSize()
                 .accessibilityLabel("Digits, step \(number)")

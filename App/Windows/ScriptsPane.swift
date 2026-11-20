@@ -63,6 +63,8 @@ struct ScriptsPane: View {
                         }
                     }
                     .padding(.vertical, 2)
+                    // Drag a script out to Finder, Terminal or an editor.
+                    .draggable(script.url)
                     .tag(script.url)
                     .listRowBackground(script.url == app.scriptSelection
                                        ? Color.clear.selectionBackground(true).padding(.horizontal, 6) : nil)
@@ -110,8 +112,23 @@ struct ScriptsPane: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let error {
-                Text(error).font(.callout).foregroundStyle(Color.dangerText)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.bar)
+                HStack {
+                    Text(error).font(.callout).foregroundStyle(Color.dangerText)
+                    Spacer()
+                    // Options kept after a failed save can be saved again from here or Script ▸ Try Saving Again.
+                    if let selected, app.unsavedScriptManifests[selected.url] != nil {
+                        Button("Try Saving Again") { app.request(.saveScriptOptions, in: .scripts) }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.bar)
+            } else if let selected, app.unsavedScriptManifests[selected.url] != nil {
+                // Back at a script whose options couldn't be saved earlier.
+                HStack {
+                    Text("\(selected.title)’s options haven’t been saved yet.").font(.callout).foregroundStyle(Color.dangerText)
+                    Spacer()
+                    Button("Try Saving Again") { app.request(.saveScriptOptions, in: .scripts) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.bar)
             }
         }
         .toolbar {
@@ -246,8 +263,10 @@ struct ScriptEditor: View {
         self.script = script
         self.onError = onError
         _choosingSymbol = choosingSymbol
-        _manifest = State(initialValue: script.manifest)
-        _extensions = State(initialValue: (script.manifest.extensions ?? []).joined(separator: ", "))
+        // Options that couldn't be saved come back as they were left, not as last saved.
+        let manifest = AppModel.current?.unsavedScriptManifests[script.url] ?? script.manifest
+        _manifest = State(initialValue: manifest)
+        _extensions = State(initialValue: (manifest.extensions ?? []).joined(separator: ", "))
     }
 
     static func manifestURL(for script: Script) -> URL {
@@ -327,6 +346,7 @@ struct ScriptEditor: View {
             case let .outputWindow(always)?: manifest.showOutput = always ? true : nil
             case let .scriptRequirement(requirement)?: manifest.requires = requirement
             case let .scriptMenu(kind)?: menuBinding(kind).wrappedValue.toggle()
+            case .saveScriptOptions?: save()
             default: return
             }
             AppModel.current?.paneRequest = nil
@@ -438,11 +458,11 @@ struct ScriptEditor: View {
                 try encoder.encode(manifest).write(to: url, options: .atomic)
             }
             onError(nil)
-            AppModel.current?.unsavedScriptOptions = nil
+            AppModel.current?.unsavedScriptManifests[script.url] = nil
         } catch {
             let problem = Problem(error)
             onError("Couldn’t save \(url.lastPathComponent)’s options: \(problem.message) \(problem.advice)")
-            AppModel.current?.unsavedScriptOptions = script.url.lastPathComponent
+            AppModel.current?.unsavedScriptManifests[script.url] = manifest
         }
     }
 

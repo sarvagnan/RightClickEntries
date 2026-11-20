@@ -225,6 +225,9 @@ struct ShortcutRecorder: NSViewRepresentable {
     @Binding var combo: KeyCombo?
     /// What the shortcut does, for VoiceOver ("Shortcut for Copy Path").
     var name = "Shortcut"
+    /// Set by Settings ▸ Record Shortcut For: starts recording, then `started` clears it.
+    var startRequested = false
+    var started: () -> Void = {}
 
     func makeNSView(context: Context) -> RecorderView {
         let view = RecorderView()
@@ -238,6 +241,12 @@ struct ShortcutRecorder: NSViewRepresentable {
         view.setAccessibilityLabel(name)
         view.combo = combo
         view.onChange = { combo = $0 }
+        if startRequested {
+            DispatchQueue.main.async {
+                view.startRecording()
+                started()
+            }
+        }
     }
 
     final class RecorderView: NSButton {
@@ -258,7 +267,7 @@ struct ShortcutRecorder: NSViewRepresentable {
         override var intrinsicContentSize: NSSize { NSSize(width: 150, height: super.intrinsicContentSize.height) }
         override var acceptsFirstResponder: Bool { true }
 
-        @objc private func startRecording() {
+        @objc func startRecording() {
             recording = true
             window?.makeFirstResponder(self)
         }

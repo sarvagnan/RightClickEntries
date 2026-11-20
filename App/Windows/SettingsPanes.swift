@@ -490,7 +490,9 @@ struct ShortcutsPane: View {
                         HStack(spacing: 4) {
                             ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
                                                             set: { app.hotKeys.combos[command] = $0 }),
-                                             name: "Shortcut for \(command.title)")
+                                             name: "Shortcut for \(command.title)",
+                                             startRequested: app.recordShortcutFor == command,
+                                             started: { app.recordShortcutFor = nil })
                                 .frame(width: 170)
                             // Delete while recording does the same; this makes it visible.
                             Button { app.hotKeys.combos[command] = nil } label: {
@@ -548,6 +550,13 @@ struct ShortcutsPane: View {
         [
             .toggle("General", isOn: selected == .general) { app.showSettings(.general) },
             .toggle("Shortcuts", isOn: selected == .shortcuts) { app.showSettings(.shortcuts) },
+            // Each row's Record Shortcut button: shows the row and starts recording; type the keys.
+            .menu("Record Shortcut For", HotKeyCommand.allCases.map { command in
+                WindowMenu.Item(id: "record-\(command.rawValue)", title: command.title, action: {
+                    app.showSettings(.shortcuts)
+                    app.recordShortcutFor = command
+                })
+            }),
         ]
     }
 }

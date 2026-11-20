@@ -40,10 +40,10 @@ final class CommandRouter {
             case let .copyPath(style):
                 let text = try PathFormat.format(items, as: style, context: .live())
                 NSPasteboard.general.clearContents()
-                guard NSPasteboard.general.setString(text, forType: .string) else { throw Failure("Couldn’t write to the clipboard.") }
+                guard NSPasteboard.general.setString(text, forType: .string) else { throw Failure("Couldn’t write to the clipboard. Try Copy Path again; if it keeps failing, copy something else first, then try again.") }
 
             case let .newFile(template):
-                guard let folder = envelope.workingFolder else { throw Failure("No folder to create the file in.") }
+                guard let folder = envelope.workingFolder else { throw Failure("No folder to create the file in. Right-click inside a folder window, or select a folder, then choose New File again.") }
                 let source = MenuConfigStore.templatesURL.appending(path: template)
                 guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else {
                     throw Failure("The template “\(template)” is gone. Add it again in Finder Tools ▸ Templates.")
@@ -68,7 +68,7 @@ final class CommandRouter {
 
             case .checksums:
                 let files = items.filter { !$0.hasDirectoryPath }
-                guard !files.isEmpty else { throw Failure("Checksums need files, not folders.") }
+                guard !files.isEmpty else { throw Failure("Checksums need files, not folders. Select the files inside the folder, then choose Checksums again.") }
                 app.windows.show(id: "checksums-\(UUID().uuidString)", title: checksumTitle(files),
                                  size: CGSize(width: 720, height: 420)) {
                     ChecksumView(model: ChecksumModel(files: files))
@@ -78,7 +78,7 @@ final class CommandRouter {
                 try await open(items, with: appPath)
 
             case let .openInTerminal(appPath):
-                guard let folder = envelope.workingFolder else { throw Failure("No folder to open.") }
+                guard let folder = envelope.workingFolder else { throw Failure("No folder to open. Right-click inside a folder window, or select a folder, then try again.") }
                 try await open([folder], with: appPath)
 
             case .rename:
@@ -106,7 +106,7 @@ final class CommandRouter {
                 try compareFiles(items, tool: tool)
 
             case .compareFolders:
-                guard items.count == 2 else { throw Failure("Select exactly two folders to compare.") }
+                guard items.count == 2 else { throw Failure("Select exactly two folders to compare, then choose Compare Folders again.") }
                 showSync(left: items[0], right: items[1])
 
             case let .runScript(path, showsOutput):
@@ -114,11 +114,11 @@ final class CommandRouter {
 
             case .showSizes:
                 let folder = items.count == 1 && items[0].hasDirectoryPath ? items[0] : envelope.workingFolder
-                guard let folder else { throw Failure("No folder to measure.") }
+                guard let folder else { throw Failure("No folder to measure. Select a folder, or right-click inside one, then choose Show Sizes again.") }
                 showSizes(folder)
 
             case .editACL:
-                guard let item = items.first else { throw Failure("Nothing selected.") }
+                guard let item = items.first else { throw Failure("Nothing selected. Select a file or folder, then choose Access Control again.") }
                 showACL(item)
 
             case let .undo(id):
@@ -129,7 +129,8 @@ final class CommandRouter {
                 await app.jobs.undoLast()
             }
         } catch {
-            fail((error as? Failure)?.message ?? (error as? PathFormat.FormatError)?.description ?? error.localizedDescription)
+            fail((error as? Failure)?.message ?? (error as? PathFormat.FormatError)?.description
+                 ?? "\(error.localizedDescription) \(Problem(error).advice)")
         }
     }
 
@@ -306,7 +307,7 @@ final class CommandRouter {
     private var running: Set<Process> = []
 
     private func compareFiles(_ items: [URL], tool: String) throws {
-        guard items.count == 2 else { throw Failure("Select exactly two files to compare.") }
+        guard items.count == 2 else { throw Failure("Select exactly two files to compare, then choose Compare Files again.") }
         let command = CompareTool.allCases.first { $0.executable == tool }?.command(items[0], items[1])
             ?? ArchiveCommand(executable: tool, arguments: items.map { PathFormat.posixPath($0) })
         guard FileManager.default.isExecutableFile(atPath: command.executable) else {
@@ -478,7 +479,7 @@ final class CommandRouter {
 
     private func open(_ urls: [URL], with appPath: String) async throws {
         let appURL = URL(filePath: appPath, directoryHint: .isDirectory)
-        guard FileManager.default.fileExists(atPath: appPath) else { throw Failure("\(appURL.lastPathComponent) isn’t installed.") }
+        guard FileManager.default.fileExists(atPath: appPath) else { throw Failure("\(appURL.lastPathComponent) isn’t installed. Install it, or remove it from Finder’s menu in Finder Tools ▸ Finder Menu.") }
         _ = try await NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
