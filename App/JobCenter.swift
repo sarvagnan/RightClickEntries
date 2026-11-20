@@ -13,6 +13,9 @@ final class JobCenter {
         /// 0…1, or nil while the size is unknown.
         var fraction: Double?
         let cancel: CancelFlag
+        /// False for work that can't be interrupted (an administrator command, a single
+        /// attribute change), so no Stop is offered for it.
+        var canStop = true
     }
 
     private(set) var jobs: [Job] = []
@@ -78,11 +81,11 @@ final class JobCenter {
     /// `shownInWindow`: the caller's window shows the failure, so when notifications are off
     /// it isn't repeated in an alert.
     @discardableResult
-    func runReporting(_ title: String, shownInWindow: Bool = false,
+    func runReporting(_ title: String, shownInWindow: Bool = false, canStop: Bool = true,
                       work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void, _ cancelled: CancelFlag) throws -> JournalEntry?)
         async -> Outcome {
         let flag = CancelFlag()
-        let job = Job(title: title, fraction: nil, cancel: flag)
+        let job = Job(title: title, fraction: nil, cancel: flag, canStop: canStop)
         jobs.append(job)
         defer { jobs.removeAll { $0.id == job.id } }
         Task { [weak self] in

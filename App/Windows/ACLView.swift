@@ -227,7 +227,7 @@ struct ACLView: View {
                                 Text(entry.allow ? "Allow" : "Deny").font(.caption.weight(.semibold))
                             } icon: {
                                 Image(systemName: entry.allow ? "checkmark.circle.fill" : "minus.circle.fill")
-                                    .foregroundStyle(entry.allow ? .green : .red)
+                                    .foregroundStyle(entry.allow ? Color.successText : Color.dangerText)
                             }
                             .frame(width: 64, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
@@ -312,7 +312,7 @@ struct ACLView: View {
                 TableColumn("Permission") { Text($0.permission.title(forFolder: model.isFolder)).font(.content()) }
                 TableColumn("Allowed") { access in
                     Image(systemName: access.allowed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(access.allowed ? .green : .red)
+                        .foregroundStyle(access.allowed ? Color.successText : Color.dangerText)
                         .accessibilityLabel(access.allowed ? "Allowed" : "Denied")
                 }
                 .width(64)

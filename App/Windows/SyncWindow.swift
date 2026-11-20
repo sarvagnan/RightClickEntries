@@ -7,8 +7,13 @@ final class SyncModel {
     var left: URL
     var right: URL
     var direction = SyncDirection.leftToRight { didSet { replan() } }
-    var excludes = ".DS_Store, .localized"
-    var compareContents = false
+    /// The comparison options are kept between windows and launches, so closing never loses them.
+    var excludes = UserDefaults.standard.string(forKey: "syncExcludes") ?? ".DS_Store, .localized" {
+        didSet { UserDefaults.standard.set(excludes, forKey: "syncExcludes") }
+    }
+    var compareContents = UserDefaults.standard.bool(forKey: "syncCompareContents") {
+        didSet { UserDefaults.standard.set(compareContents, forKey: "syncCompareContents") }
+    }
     private(set) var diff: [DiffItem] = []
     var actions: [SyncAction] = []
     private(set) var scanning = false

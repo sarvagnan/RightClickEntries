@@ -75,7 +75,7 @@ struct ScriptOutputView: View {
             Label {
                 Text("Finished").foregroundStyle(Color.successText)
             } icon: {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.successText)
             }
         case let code?:
             Label(model.cancelled ? "Stopped"

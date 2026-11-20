@@ -96,7 +96,30 @@ final class RenameModel {
 
     let inputs: [RenameInput]
     let caseSensitive: Bool
-    var rules: [EditableRule] = [EditableRule(kind: .replace)] { didSet { updatePlan() } }
+    var rules: [EditableRule] = [EditableRule(kind: .replace)] {
+        didSet {
+            updatePlan()
+            // Adding, removing, moving or changing a step's kind is undoable; typing in a
+            // step's fields has the fields' own Undo. Undoing registers the Redo the same way.
+            let shape: ([EditableRule]) -> [String] = { $0.map { "\($0.id) \($0.kind)" } }
+            guard shape(oldValue) != shape(rules), let undoManager else { return }
+            let previous = oldValue
+            undoManager.registerUndo(withTarget: UndoBox.shared) { [weak self] _ in
+                MainActor.assumeIsolated { self?.rules = previous }
+            }
+            undoManager.setActionName(Self.stepsChange(from: previous, to: rules))
+        }
+    }
+    /// What a change to the steps did, for Edit ▸ Undo's name.
+    static func stepsChange(from old: [EditableRule], to new: [EditableRule]) -> String {
+        if Set(old.map(\.id)) != Set(new.map(\.id)) {
+            if old.count + 1 == new.count, Set(old.map(\.id)).isSubset(of: Set(new.map(\.id))) { return "Add Step" }
+            if old.count == new.count + 1, Set(new.map(\.id)).isSubset(of: Set(old.map(\.id))) { return "Remove Step" }
+            return "Change Steps"
+        }
+        return old.map(\.id) == new.map(\.id) ? "Change Step" : "Move Step"
+    }
+
     /// The step last clicked or typed in, for the Rename menu's step commands; the last step
     /// when none has been.
     var selectedStep: UUID?
@@ -118,21 +141,11 @@ final class RenameModel {
     /// Edit ▸ Undo for removing a step (typing in a step's fields has the fields' own Undo).
     @ObservationIgnored weak var undoManager: UndoManager?
 
-    /// Removes a step; Edit ▸ Undo puts it back where it was.
+    /// Removes a step; Edit ▸ Undo puts it back where it was (see `rules`).
     func removeStep(_ id: UUID) {
         guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
-        let removed = rules.remove(at: index)
+        rules.remove(at: index)
         if selectedStep == id { selectedStep = nil }
-        undoManager?.registerUndo(withTarget: UndoBox.shared) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.rules.insert(removed, at: min(index, self.rules.count))
-                self.undoManager?.registerUndo(withTarget: UndoBox.shared) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.removeStep(id) }
-                }
-            }
-        }
-        undoManager?.setActionName("Remove Step")
     }
     private(set) var plan = RenamePlan(items: [])
     /// Every Batch Rename window shares one list, so saving in one never drops another's preset.
@@ -141,6 +154,8 @@ final class RenameModel {
         set { RenamePresetStore.shared.presets = newValue }
     }
     var isRenaming = false
+    /// The running rename's job title, so the window's Stop can find it.
+    var renameJobTitle: String?
     /// Rename ▸ Step Options… asks this step's row to open its options popover.
     var optionsRequest: UUID?
 
@@ -267,6 +282,8 @@ struct RenameView: View {
                 }
                 .padding(14)
             }
+            // The steps can't change while the rename they describe is running.
+            .disabled(model.isRenaming)
             // Hug the steps and scroll past four.
             .frame(height: min(CGFloat(max(model.rules.count, 1)) * 74 + 20, 316))
 
@@ -278,7 +295,7 @@ struct RenameView: View {
                 TableColumn("New Name") { item in
                     HStack(spacing: 4) {
                         if let issue = item.issue {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.dangerText)
                                 .help(issue.description)
                                 .accessibilityLabel(issue.description)
                         }
@@ -295,7 +312,13 @@ struct RenameView: View {
             .accessibilityIdentifier("rename-preview")
 
             WindowFooter(command: .rename) {
-                if let failure = model.failure {
+                if model.isRenaming {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Renaming…")
+                        Button("Stop", action: stopRenaming)
+                    }
+                } else if let failure = model.failure {
                     FailureNote(failure)
                 } else {
                     // Red only for a real problem: before any step is filled in, "0 of 2" is just
@@ -313,7 +336,33 @@ struct RenameView: View {
         }
         .frame(minWidth: 680, minHeight: 520)
         .onAppear { model.undoManager = undoManager }
-        .windowMenu("Rename", [
+        .windowMenu("Rename", model.isRenaming ? Self.dimmed(renameMenu) + [
+            .divider("stop"),
+            .button("Stop Renaming", key: ".") { stopRenaming() },
+        ] : renameMenu)
+        .toolbar {
+            ToolbarItemGroup {
+                presetsMenu
+                addStepMenu
+            }
+        }
+    }
+
+    private func stopRenaming() {
+        AppModel.current?.jobs.jobs.first { $0.title == model.renameJobTitle }?.cancel.cancel()
+    }
+
+    /// The menu with every command dimmed (while a rename runs).
+    private static func dimmed(_ items: [WindowMenu.Item]) -> [WindowMenu.Item] {
+        items.map { item in
+            var item = item
+            item.enabled = item.isDivider
+            return item
+        }
+    }
+
+    private var renameMenu: [WindowMenu.Item] {
+        [
             .menu("Add Step", EditableRule.Kind.allCases.map { kind in
                 .button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
             }),
@@ -341,55 +390,59 @@ struct RenameView: View {
             }),
             .divider("go"),
             .button("Rename", key: .return, enabled: model.plan.canApply && !model.isRenaming) { onRename(model.plan) },
-        ])
-        .toolbar {
-            ToolbarItemGroup {
-                // The same three parts with or without saved presets, dimmed when they don't apply.
-                Menu("Presets") {
-                    if model.presets.isEmpty {
-                        Button("No Saved Presets") {}.disabled(true)
-                    } else {
-                        ForEach(model.presets) { preset in
-                            Button(preset.name) { model.apply(preset: preset) }
-                        }
-                    }
-                    Divider()
-                    Button("Save Steps as Preset…") { showingSavePreset = true }
-                        .disabled(model.rules.isEmpty)
-                    Menu("Delete Preset") {
-                        ForEach(model.presets) { preset in
-                            Button(preset.name) { deletePreset(preset) }
-                        }
-                    }
-                    .disabled(model.presets.isEmpty)
+        ]
+    }
+
+    private var presetsMenu: some View {
+        // The same three parts with or without saved presets, dimmed when they don't apply.
+        Menu("Presets") {
+            if model.presets.isEmpty {
+                Button("No Saved Presets") {}.disabled(true)
+            } else {
+                ForEach(model.presets) { preset in
+                    Button(preset.name) { model.apply(preset: preset) }
                 }
-                // Naming a preset is ordinary input, so it's a popover by the Presets button, not an alert.
-                .popover(isPresented: $showingSavePreset, arrowEdge: .bottom) {
-                    NamePopover(title: "Save Steps as Preset", label: "Preset name:", example: "e.g. Photos by date",
-                                note: "Use Preset in the Rename menu brings these steps back.",
-                                existing: model.presets.map(\.name), existingNote: { "Replaces the preset called “\($0)”." },
-                                draftKey: "preset-\(ObjectIdentifier(model).hashValue)") { name in
-                        // Replacing a preset can be undone (the old steps come back) and redone.
-                        let replaced = model.presets.first(where: { $0.name == name })
-                        model.savePreset(named: name)
-                        if let replaced, let saved = model.presets.first(where: { $0.name == name }) {
-                            registerSwap(name, back: replaced, forward: saved)
-                        }
-                        showingSavePreset = false
-                    } cancel: {
-                        showingSavePreset = false
-                    }
+            }
+            Divider()
+            Button("Save Steps as Preset…") { showingSavePreset = true }
+                .disabled(model.rules.isEmpty)
+            Menu("Delete Preset") {
+                ForEach(model.presets) { preset in
+                    Button(preset.name) { deletePreset(preset) }
                 }
-                Menu {
-                    ForEach(EditableRule.Kind.allCases) { kind in
-                        Button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
-                    }
-                } label: {
-                    Label("Add Step", systemImage: "plus")
+            }
+            .disabled(model.presets.isEmpty)
+        }
+        // Naming a preset is ordinary input, so it's a popover by the Presets button, not an alert.
+        .popover(isPresented: $showingSavePreset, arrowEdge: .bottom) {
+            NamePopover(title: "Save Steps as Preset", label: "Preset name:", example: "e.g. Photos by date",
+                        note: "Use Preset in the Rename menu brings these steps back.",
+                        existing: model.presets.map(\.name), existingNote: { "Replaces the preset called “\($0)”." },
+                        draftKey: "preset-\(ObjectIdentifier(model).hashValue)") { name in
+                // Replacing a preset can be undone (the old steps come back) and redone.
+                let replaced = model.presets.first(where: { $0.name == name })
+                model.savePreset(named: name)
+                if let replaced, let saved = model.presets.first(where: { $0.name == name }) {
+                    registerSwap(name, back: replaced, forward: saved)
                 }
-                .labelStyle(.titleAndIcon)
+                showingSavePreset = false
+            } cancel: {
+                showingSavePreset = false
             }
         }
+        .disabled(model.isRenaming)
+    }
+
+    private var addStepMenu: some View {
+        Menu {
+            ForEach(EditableRule.Kind.allCases) { kind in
+                Button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
+            }
+        } label: {
+            Label("Add Step", systemImage: "plus")
+        }
+        .labelStyle(.titleAndIcon)
+        .disabled(model.isRenaming)
     }
 
     private func move(_ id: UUID, by offset: Int) {
@@ -477,6 +530,14 @@ private struct StepRow: View {
                     .help("Remove this step")
                     .accessibilityLabel("Remove step \(number)")
             }
+            // A pattern that can't be used says so here, beside its field.
+            if rule.kind == .regex, !rule.find.isEmpty, (try? NSRegularExpression(pattern: rule.find)) == nil {
+                Label("This isn’t a valid pattern. Check for an unmatched bracket or parenthesis, or a stray backslash.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(Color.dangerText)
+                    .padding(.leading, 24)
+            }
             if let summary = optionsSummary {
                 HStack(spacing: 6) {
                     Text(summary).font(.callout).foregroundStyle(Color.secondaryText)
@@ -506,8 +567,11 @@ private struct StepRow: View {
                 .focused($textFocused)
                 .accessibilityIdentifier("rule-find")
             Text("with").foregroundStyle(Color.secondaryText)
-            TextField(rule.kind == .regex ? "Replace ($1…)" : "Replace with", text: $rule.replacement, prompt: .hint(rule.kind == .regex ? "Replace ($1…)" : "Replace with")).frame(minWidth: 90)
-                .accessibilityLabel("Replace with, step \(number)")
+            // Left empty, the match is removed: the prompt reads "with Nothing".
+            TextField("Replace with", text: $rule.replacement, prompt: .hint("Nothing")).frame(minWidth: 90)
+                .help(rule.kind == .regex ? "Leave empty to remove the match; $1, $2 … put back the pattern's groups"
+                                          : "Leave empty to remove what Find matches")
+                .accessibilityLabel("Replace with, step \(number); empty removes the match")
                 .accessibilityIdentifier("rule-replacement")
         case .insert:
             Text("Insert").foregroundStyle(Color.secondaryText)
@@ -516,6 +580,8 @@ private struct StepRow: View {
             positionPicker
         case .remove:
             Stepper("\(rule.count) character\(rule.count == 1 ? "" : "s")", value: $rule.count, in: 1...255).fixedSize()
+                .accessibilityLabel("Characters to remove, step \(number)")
+                .accessibilityValue("\(rule.count)")
             Text("from the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .changeCase:
@@ -530,6 +596,8 @@ private struct StepRow: View {
             TextField("Start", value: $rule.start, format: .number.grouping(.never), prompt: .hint("Start")).frame(width: 52).accessibilityLabel("Start number, step \(number)")
             Text("Digits").foregroundStyle(Color.secondaryText)
             Stepper("\(rule.padding)", value: $rule.padding, in: 1...8).fixedSize()
+                .accessibilityLabel("Digits, step \(number)")
+                .accessibilityValue("\(rule.padding)")
             Text("at the").foregroundStyle(Color.secondaryText)
             positionPicker
         case .date:

@@ -230,7 +230,7 @@ struct ScriptsPane: View {
 }
 
 /// One script’s options, saved to `<script file>.json` as they change.
-private struct ScriptEditor: View {
+struct ScriptEditor: View {
     static let defaultSymbol = "chevron.left.forwardslash.chevron.right"
 
     let script: Script
@@ -325,6 +325,8 @@ private struct ScriptEditor: View {
             switch AppModel.current?.paneRequest {
             case .useDefaultIcon: manifest.symbol = nil
             case let .outputWindow(always)?: manifest.showOutput = always ? true : nil
+            case let .scriptRequirement(requirement)?: manifest.requires = requirement
+            case let .scriptMenu(kind)?: menuBinding(kind).wrappedValue.toggle()
             default: return
             }
             AppModel.current?.paneRequest = nil

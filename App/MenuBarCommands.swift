@@ -156,6 +156,7 @@ struct MenuBarCommands: Commands {
             } else {
                 ForEach(Array(app.jobs.jobs.enumerated()), id: \.element.id) { index, job in
                     Button("Stop \(job.title)") { job.cancel.cancel() }
+                        .disabled(!job.canStop)
                         .keyboardShortcut(index == 0 && app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
                 }
             }
@@ -392,6 +393,23 @@ private struct ScriptCommands: View {
         Button("Choose Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
         Button("Use Default Icon") { app.request(.useDefaultIcon, in: .scripts) }.disabled(!selected)
         let always = app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest.showOutput == true
+        let manifest = app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest
+        Menu("Shows For") {
+            ForEach(ScriptEditor.requirements, id: \.self) { requirement in
+                Toggle(ScriptEditor.requirementTitle(requirement), isOn: Binding(
+                    get: { (manifest?.requires ?? Requirement.none) == (requirement ?? Requirement.none) },
+                    set: { _ in app.request(.scriptRequirement(requirement), in: .scripts) }))
+            }
+        }
+        .disabled(!selected)
+        Menu("Shows In") {
+            ForEach(MenuKind.allCases, id: \.self) { kind in
+                Toggle("Finder’s \(kind.title) Menu", isOn: Binding(
+                    get: { manifest?.menus?.contains(kind) ?? true },
+                    set: { _ in app.request(.scriptMenu(kind), in: .scripts) }))
+            }
+        }
+        .disabled(!selected)
         Menu("Output Window") {
             Toggle("Only on Failure", isOn: Binding(get: { !always }, set: { _ in app.request(.outputWindow(always: false), in: .scripts) }))
             Toggle("Always", isOn: Binding(get: { always }, set: { _ in app.request(.outputWindow(always: true), in: .scripts) }))

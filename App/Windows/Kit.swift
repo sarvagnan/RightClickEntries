@@ -230,6 +230,8 @@ struct ProgressWindow: View {
                         }
                     }
                     Button { job.cancel.cancel() } label: { Image(systemName: "xmark.circle.fill") }
+                        .disabled(!job.canStop)
+                        .opacity(job.canStop ? 1 : 0)
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
                         .help("Stop \(job.title)")

@@ -27,6 +27,8 @@ struct TemplatesPane: View {
     @State private var error: String?
     /// How many dropped or chosen files are still being copied in.
     @State private var adding = 0
+    /// Their names, shown as placeholder tiles where they'll appear.
+    @State private var pending: [String] = []
     /// Why the name being typed can't be used, shown under the field.
     @State private var renameProblem: String?
     /// How far the grid was scrolled, kept between launches.
@@ -80,6 +82,9 @@ struct TemplatesPane: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 116, maximum: 140), spacing: 14)], spacing: 14) {
                 ForEach(names, id: \.self) { name in
                     tile(name)
+                }
+                ForEach(pending, id: \.self) { name in
+                    pendingTile(name)
                 }
                 addTile
             }
@@ -291,6 +296,19 @@ struct TemplatesPane: View {
         }
     }
 
+    /// A file still being copied in: its name with a spinner, where its tile will appear.
+    private func pendingTile(_ name: String) -> some View {
+        VStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text(name).font(.caption).lineLimit(2).multilineTextAlignment(.center)
+        }
+        .foregroundStyle(Color.secondaryText)
+        .frame(maxWidth: .infinity, minHeight: 104)
+        .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.5)))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Adding \(name)")
+    }
+
     private var addTile: some View {
         Button { importing = true } label: {
             VStack(spacing: 4) {
@@ -319,6 +337,7 @@ struct TemplatesPane: View {
         let sources = urls.filter { $0.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL }
         guard !sources.isEmpty else { return }
         adding += sources.count
+        pending += sources.map(\.lastPathComponent)
         Task {
             let (created, addedNames, failure) = await Task.detached { () -> ([UndoStep], [String], Error?) in
                 var created: [UndoStep] = []
@@ -338,6 +357,7 @@ struct TemplatesPane: View {
                 }
             }.value
             adding -= sources.count
+            pending.removeAll { name in sources.contains { $0.lastPathComponent == name } }
             recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created)
             if let failure { show(failure, doing: "add the template") } else { error = nil }
             reload()

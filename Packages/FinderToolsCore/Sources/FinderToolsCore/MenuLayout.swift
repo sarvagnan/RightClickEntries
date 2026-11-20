@@ -108,7 +108,7 @@ extension MenuKind {
     public var title: String {
         switch self {
         case .items: "Items"
-        case .container: "Empty space"
+        case .container: "Empty Space"
         case .sidebar: "Sidebar"
         case .toolbar: "Toolbar"
         }

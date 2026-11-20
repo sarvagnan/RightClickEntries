@@ -149,8 +149,10 @@ final class CommandRouter {
             RenameView(model: model, onRename: { [app] plan in
                 model.isRenaming = true
                 model.failure = nil
+                let title = plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items"
+                model.renameJobTitle = title
                 Task {
-                    let outcome = await app.jobs.runReporting(plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items", shownInWindow: true) { _, cancel in
+                    let outcome = await app.jobs.runReporting(title, shownInWindow: true) { _, cancel in
                         try Renamer.apply(plan, isCancelled: { cancel.isCancelled })
                     }
                     model.isRenaming = false
@@ -169,7 +171,7 @@ final class CommandRouter {
                          size: CGSize(width: 620, height: 380)) {
             // The window stays open, with its edits, until the change succeeds.
             DatesView(files: items, draft: draft, onApply: { [app] change in
-                let outcome = await app.jobs.runReporting("Change dates", shownInWindow: true) { _, _ in
+                let outcome = await app.jobs.runReporting("Change dates", shownInWindow: true, canStop: false) { _, _ in
                     try FileAttributes.setDates(change, on: items)
                 }
                 if outcome.succeeded { app.windows.close(id) }
@@ -195,7 +197,7 @@ final class CommandRouter {
                     }
                 } else {
                     let what = items.count == 1 ? items[0].lastPathComponent : "\(items.count) items"
-                    outcome = await app.jobs.runReporting("Change permissions", shownInWindow: true) { _, _ in
+                    outcome = await app.jobs.runReporting("Change permissions", shownInWindow: true, canStop: false) { _, _ in
                         let (commands, undo) = try FileAttributes.adminPermissionCommands(change, owner: owner, group: group, on: items)
                         try Admin.run(commands, reason: "Finder Tools needs to change the owner or permissions of \(what).")
                         return JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo, adminRedo: commands)
@@ -391,7 +393,7 @@ final class CommandRouter {
                 let title = "Move \(nodes.count == 1 ? nodes[0].name : "\(nodes.count) Items") to the Trash"
                 model.failure = nil
                 Task {
-                    let outcome = await app.jobs.runReporting(title, shownInWindow: true) { _, _ in
+                    let outcome = await app.jobs.runReporting(title, shownInWindow: true, canStop: false) { _, _ in
                         var steps: [UndoStep] = []
                         for node in nodes {
                             var trashed: NSURL?
@@ -431,7 +433,7 @@ final class CommandRouter {
                 Task {
                     defer { model.applying = false }
                     let denied = CancelFlag()  // set when the ACL can only be changed as root
-                    var outcome = await app.jobs.runReporting("Change ACL", shownInWindow: true) { _, _ in
+                    var outcome = await app.jobs.runReporting("Change ACL", shownInWindow: true, canStop: false) { _, _ in
                         do {
                             return try ACL.write(entries, to: url)
                         } catch let error as ACLError where error.description.contains("not permitted") {
@@ -441,7 +443,7 @@ final class CommandRouter {
                     }
                     if denied.isCancelled {
                         let path = PathFormat.posixPath(url)
-                        outcome = await app.jobs.runReporting("Change ACL as administrator", shownInWindow: true) { _, _ in
+                        outcome = await app.jobs.runReporting("Change ACL as administrator", shownInWindow: true, canStop: false) { _, _ in
                             let apply = Admin.replaceACL(entries, path: path)
                             try Admin.run(apply, reason: "Finder Tools needs to change the access control list of \(url.lastPathComponent).")
                             return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [],

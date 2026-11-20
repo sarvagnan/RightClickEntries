@@ -89,10 +89,10 @@ struct StatusIcon: View {
 
     var body: some View {
         switch status {
-        case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("OK")
+        case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.successText).accessibilityLabel("OK")
         case .info: Image(systemName: "info.circle.fill").foregroundStyle(.blue).accessibilityLabel("Info")
         case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Warning")
-        case .failure: Image(systemName: "xmark.octagon.fill").foregroundStyle(.red).accessibilityLabel("Problem")
+        case .failure: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color.dangerText).accessibilityLabel("Problem")
         }
     }
 }

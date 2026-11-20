@@ -83,6 +83,8 @@ final class AppModel {
         case editSelected, revealSelected, renameSelected, duplicateSelected, trashSelected
         /// Script ▸ Choose Icon…, Use Default Icon and Output Window for the selected script.
         case chooseIcon, useDefaultIcon, outputWindow(always: Bool)
+        /// Script ▸ Shows For and Shows In (the Selection picker and the Menus checkboxes).
+        case scriptRequirement(Requirement?), scriptMenu(MenuKind)
         /// Edit ▸ Find in the Command Guide.
         case focusSearch
     }
