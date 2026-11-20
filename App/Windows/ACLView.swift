@@ -91,6 +91,14 @@ final class ACLModel {
         entries.swapAt(index, index + offset)
     }
 
+    var selectedEntry: ACLEntry? { entries.first { $0.id == selection } }
+
+    /// Changes the selected entry (the Access menu's routes to the entry editor).
+    func editSelected(_ change: (inout ACLEntry) -> Void) {
+        guard let index = entries.firstIndex(where: { $0.id == selection }) else { return }
+        change(&entries[index])
+    }
+
     /// Gives the selected entry one of the permission presets.
     func setSelectedPermissions(_ permissions: Set<ACLPermission>) {
         guard let index = entries.firstIndex(where: { $0.id == selection }) else { return }
@@ -146,6 +154,27 @@ struct ACLView: View {
                 .button("All") { model.setSelectedPermissions(Set(ACLPermission.allCases)) },
                 .button("None") { model.setSelectedPermissions([]) },
             ]),
+            // The entry editor's controls, for the selected entry.
+            .toggle("Allow", isOn: model.selectedEntry?.allow == true, enabled: model.selection != nil && !model.applying) {
+                model.editSelected { $0.allow = true }
+            },
+            .toggle("Deny", isOn: model.selectedEntry?.allow == false, enabled: model.selection != nil && !model.applying) {
+                model.editSelected { $0.allow = false }
+            },
+            .menu("Entry Permissions", enabled: model.selection != nil && !model.applying, ACLPermission.allCases.map { permission in
+                .toggle(permission.title(forFolder: model.isFolder), isOn: model.selectedEntry?.permissions.contains(permission) == true) {
+                    model.editSelected { entry in
+                        if entry.permissions.contains(permission) { entry.permissions.remove(permission) } else { entry.permissions.insert(permission) }
+                    }
+                }
+            }),
+            .menu("Applies To", enabled: model.isFolder && model.selection != nil && !model.applying, ACLInheritance.allCases.map { flag in
+                .toggle(flag.title, isOn: model.selectedEntry?.inheritance.contains(flag) == true) {
+                    model.editSelected { entry in
+                        if entry.inheritance.contains(flag) { entry.inheritance.remove(flag) } else { entry.inheritance.insert(flag) }
+                    }
+                }
+            }),
             .divider("view"),
             .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
             .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },

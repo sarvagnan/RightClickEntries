@@ -321,7 +321,15 @@ final class CommandRouter {
 
     private func showSync(left: URL, right: URL) {
         let id = "sync-\(PathFormat.posixPath(left))|\(PathFormat.posixPath(right))"
+        // The same pair again brings its window forward, with its own choices.
+        guard !app.windows.isOpen(id) else { app.windows.bringForward(id); return }
         let model = SyncModel(left: left, right: right)
+        // Rows left out of the sync or a changed direction are choices worth asking about on close.
+        app.windows.unappliedChanges[id] = {
+            guard model.synced == nil, !model.actions.isEmpty,
+                  model.actions.contains(where: { !$0.enabled }) || model.direction != .leftToRight else { return nil }
+            return "Discard your choices for this sync?"
+        }
         app.windows.show(id: id, title: "Compare Folders: \(left.lastPathComponent) and \(right.lastPathComponent)",
                          size: CGSize(width: 820, height: 560)) {
             SyncView(model: model, onApply: { [app] model in

@@ -147,6 +147,8 @@ struct SyncView: View {
                 .contextMenu(forSelectionType: SyncAction.ID.self) { ids in
                     if let id = ids.first, let action = shown.first(where: { $0.id == id }) {
                         let url = model.existingURL(action.path)
+                        Toggle("Include in Sync", isOn: enabled(action))
+                        Divider()
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                         Button("Copy Path") {
                             NSPasteboard.general.clearContents()
@@ -213,7 +215,12 @@ struct SyncView: View {
             .toggle("Compare Contents", isOn: model.compareContents) { model.compareContents.toggle() },
             .button("Compare Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
             .button("Stop Comparing", key: ".", enabled: model.scanning) { model.stopScanning() },
+            .button("Open Privacy Settings", enabled: model.problem?.recovery == .permission) { Problem.openPrivacySettings() },
             .divider("sync"),
+            // The selected row's checkbox.
+            .toggle("Include in Sync", isOn: selectedAction?.enabled ?? false, enabled: selectedAction != nil) {
+                selectedAction.map { enabled($0).wrappedValue.toggle() }
+            },
             .button("Sync", key: .return, enabled: !model.actions.filter(\.enabled).isEmpty && !model.scanning) { onApply(model) },
         ])
         .toolbar {
@@ -298,6 +305,11 @@ struct SyncView: View {
     private var shown: [SyncAction] {
         guard let filter else { return model.actions }
         return model.actions.filter { model.kind(of: $0.path) == filter }
+    }
+
+    /// The selected row's action, as it is now.
+    private var selectedAction: SyncAction? {
+        selectedRow.flatMap { id in model.actions.first { $0.id == id } }
     }
 
     private func enabled(_ action: SyncAction) -> Binding<Bool> {

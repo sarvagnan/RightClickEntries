@@ -319,6 +319,15 @@ private struct ScriptEditor: View {
             .formStyle(.grouped)
             .readableWidth(640)
         }
+        // Script ▸ Use Default Icon and Output Window, from the menu bar.
+        .onChange(of: AppModel.current?.paneRequest) {
+            switch AppModel.current?.paneRequest {
+            case .useDefaultIcon: manifest.symbol = nil
+            case let .outputWindow(always)?: manifest.showOutput = always ? true : nil
+            default: return
+            }
+            AppModel.current?.paneRequest = nil
+        }
         .onChange(of: manifest) { old, _ in
             save()
             // Edit ▸ Undo puts the options back; undoing sets manifest, which registers Redo.
@@ -426,9 +435,11 @@ private struct ScriptEditor: View {
                 try encoder.encode(manifest).write(to: url, options: .atomic)
             }
             onError(nil)
+            AppModel.current?.unsavedScriptOptions = nil
         } catch {
             let problem = Problem(error)
             onError("Couldn’t save \(url.lastPathComponent)’s options: \(problem.message) \(problem.advice)")
+            AppModel.current?.unsavedScriptOptions = script.url.lastPathComponent
         }
     }
 
@@ -474,6 +485,8 @@ private struct SymbolPicker: View {
             HStack {
                 TextField("Other symbol name", text: $custom, prompt: .hint("Other symbol name"))
                     .onSubmit { if !custom.isEmpty { symbol = custom } }
+                    // Kept as soon as it names a symbol, so clicking away doesn't lose it.
+                    .onChange(of: custom) { if NSImage(systemSymbolName: custom, accessibilityDescription: nil) != nil { symbol = custom } }
                 Button("Default") { symbol = nil }
             }
         }

@@ -81,8 +81,8 @@ final class AppModel {
         case addTemplates
         /// File-menu commands for the script or template selected in its section.
         case editSelected, revealSelected, renameSelected, duplicateSelected, trashSelected
-        /// Script ▸ Choose Icon… for the selected script.
-        case chooseIcon
+        /// Script ▸ Choose Icon…, Use Default Icon and Output Window for the selected script.
+        case chooseIcon, useDefaultIcon, outputWindow(always: Bool)
         /// Edit ▸ Find in the Command Guide.
         case focusSearch
     }
@@ -106,6 +106,8 @@ final class AppModel {
     var templateRenameDraft: (template: String, name: String)?
     /// A template's name field is open in the Templates section.
     var templateRenaming = false
+    /// A script whose options couldn't be saved (by file name); Quit asks about it.
+    var unsavedScriptOptions: String?
 
     var templateSelection: String? = UserDefaults.standard.string(forKey: "templateSelection") {
         didSet { UserDefaults.standard.set(templateSelection, forKey: "templateSelection") }

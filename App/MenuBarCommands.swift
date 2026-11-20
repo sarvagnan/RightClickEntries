@@ -5,6 +5,7 @@ import SwiftUI
 /// action in the windows is here too, dimmed where it doesn’t apply, so each has a fixed
 /// place, a shortcut where it’s common, and a name that Help’s search can find.
 struct MenuBarCommands: Commands {
+    @AppStorage("guideSearch") private var guideSearch = ""
     let app: AppModel
 
     /// The Finder Menu editor's preview is on screen, so its controls apply.
@@ -90,6 +91,9 @@ struct MenuBarCommands: Commands {
                     Button("Find Command…") { app.request(.focusSearch, in: .guide) }
                         .keyboardShortcut("f")
                 }
+                // The Guide's Clear Search button (its search is kept between launches).
+                Button("Clear Search") { guideSearch = "" }
+                    .disabled(guideSearch.isEmpty)
             }
             TextMenus(state: app.textEditing)
         }
@@ -262,22 +266,26 @@ private struct RuleCommands: View {
     let editor: MenuEditorModel
 
     var body: some View {
-        let editing = app.section == .menu && editor.selectedRule != nil
-        let item = editing ? editor.selectedEntry : nil
-        Button("Add Command…") { ask(.addCommand) }
+        // While Edit Submenu is open, the item commands act on the sheet's list, and the
+        // rule's own commands wait until it closes.
+        let sheet = editor.submenuSheet
+        let editing = app.section == .menu && editor.selectedRule != nil && sheet == nil
+        let item = sheet?.selected ?? (editing ? editor.selectedEntry : nil)
+        Button("Add Command…") { if let sheet { sheet.request = .addCommand } else { ask(.addCommand) } }
             .keyboardShortcut("k", modifiers: [.command, .shift])
-            .disabled(!editing)
-        Button("Add App…") { ask(.addApp) }.disabled(!editing)
+            .disabled(!editing && sheet == nil)
+        Button("Add App…") { if let sheet { sheet.request = .addApp } else { ask(.addApp) } }
+            .disabled(!editing && sheet == nil)
         Menu("Add Script") {
             let scripts = editor.context.scripts
             if scripts.isEmpty { Text("No Scripts") }
             ForEach(scripts, id: \.url) { script in
-                Button(script.title) { editor.addItem(.script(path: script.url.path(percentEncoded: false))) }
+                Button(script.title) { add(.script(path: script.url.path(percentEncoded: false))) }
             }
         }
-        .disabled(!editing)
+        .disabled(!editing && sheet == nil)
         Button("Add Submenu…") { ask(.addSubmenu) }.disabled(!editing)
-        Button("Add Separator") { editor.addItem(.separator) }.disabled(!editing)
+        Button("Add Separator") { add(.separator) }.disabled(!editing && sheet == nil)
         Menu("Add Condition") {
             ForEach(ConditionField.allCases, id: \.self) { field in
                 Button(field.rawValue) { editor.addCondition(field) }
@@ -285,15 +293,16 @@ private struct RuleCommands: View {
         }
         .disabled(!editing)
         Divider()
-        Button("Move Item Up") { editor.moveSelectedItem(by: -1) }
+        Button("Move Item Up") { if let sheet { sheet.move(by: -1) } else { editor.moveSelectedItem(by: -1) } }
             .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-            .disabled(!editor.canMoveSelectedItem(by: -1) || !editing)
-        Button("Move Item Down") { editor.moveSelectedItem(by: 1) }
+            .disabled(sheet.map { !$0.canMove(by: -1) } ?? (!editor.canMoveSelectedItem(by: -1) || !editing))
+        Button("Move Item Down") { if let sheet { sheet.move(by: 1) } else { editor.moveSelectedItem(by: 1) } }
             .keyboardShortcut(.downArrow, modifiers: [.command, .option])
-            .disabled(!editor.canMoveSelectedItem(by: 1) || !editing)
+            .disabled(sheet.map { !$0.canMove(by: 1) } ?? (!editor.canMoveSelectedItem(by: 1) || !editing))
+        // Items inside a submenu keep no icon setting.
         Button(item?.hideIcon == true ? "Show Icon in Finder’s Menu" : "Hide Icon in Finder’s Menu") { editor.toggleSelectedIcon() }
-            .disabled(item == nil || item?.item == .separator)
-        Button("Remove Item") { editor.removeSelectedItem() }
+            .disabled(sheet != nil || item == nil || item?.item == .separator)
+        Button("Remove Item") { if let sheet { sheet.removeSelected() } else { editor.removeSelectedItem() } }
             .disabled(item == nil)
         // The item's ⓘ: what the command does, in the Command Guide.
         if case let .builtIn(command)? = item?.item {
@@ -302,7 +311,14 @@ private struct RuleCommands: View {
             Button("About Item") {}.disabled(true)
         }
         Button("Edit Submenu…") { ask(.editSubmenu) }
-            .disabled({ if case .submenu? = item?.item { false } else { true } }())
+            .disabled(sheet != nil || { if case .submenu? = item?.item { false } else { true } }())
+        // The "Match all/any of these" picker, once there's more than one condition.
+        let match = editor.selectedRule?.visibility.match
+        Menu("Match Conditions") {
+            Toggle("All", isOn: Binding(get: { match == .all }, set: { _ in editor.setSelectedMatch(.all) }))
+            Toggle("Any", isOn: Binding(get: { match == .any }, set: { _ in editor.setSelectedMatch(.any) }))
+        }
+        .disabled(!editing || (editor.selectedRule?.visibility.conditions.count ?? 0) < 2)
         Menu("Remove Condition") {
             let conditions = editor.selectedRule?.visibility.conditions ?? []
             ForEach(Array(conditions.enumerated()), id: \.offset) { index, condition in
@@ -329,6 +345,12 @@ private struct RuleCommands: View {
             app.showMain(.menu)
             app.confirmResetMenu()
         }
+        .disabled(editor.submenuSheet != nil)
+    }
+
+    /// Adds to the Edit Submenu sheet while it's open, else to the selected rule.
+    private func add(_ item: LayoutItem) {
+        if let sheet = editor.submenuSheet { sheet.add(item) } else { editor.addItem(item) }
     }
 
     private func ask(_ request: MenuEditorModel.Request) {
@@ -367,6 +389,13 @@ private struct ScriptCommands: View {
         Button("Open in \(Editing.editorName)") { app.request(.editSelected, in: .scripts) }.disabled(!selected)
         Button("Show in Finder") { app.request(.revealSelected, in: .scripts) }.disabled(!selected)
         Button("Choose Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
+        Button("Use Default Icon") { app.request(.useDefaultIcon, in: .scripts) }.disabled(!selected)
+        let always = app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest.showOutput == true
+        Menu("Output Window") {
+            Toggle("Only on Failure", isOn: Binding(get: { !always }, set: { _ in app.request(.outputWindow(always: false), in: .scripts) }))
+            Toggle("Always", isOn: Binding(get: { always }, set: { _ in app.request(.outputWindow(always: true), in: .scripts) }))
+        }
+        .disabled(!selected)
         Divider()
         Button("Move to Trash") { app.request(.trashSelected, in: .scripts) }.disabled(!selected)
     }

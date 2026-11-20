@@ -104,6 +104,10 @@ struct TransferConflictView: View {
                     apply(choice, to: selection)
                 }
             }),
+            // The "Inside merged folders" picker, while any clash is set to merge.
+            .menu("Inside Merged Folders", enabled: anyMerge, [ConflictChoice.replaceIfNewer, .replace, .keepBoth, .skip].map { choice in
+                .toggle(choice.title, isOn: plan.nestedChoice == choice) { plan.nestedChoice = choice }
+            }),
             .toggle("Verify Copies", isOn: plan.verify) { plan.verify.toggle() },
             .divider("go"),
             .button(plan.mode.verb, key: .return, enabled: !running) { start() },

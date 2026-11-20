@@ -169,6 +169,12 @@ struct Problem: Equatable {
         message = ns.localizedDescription
     }
 
+    /// Full Disk Access in System Settings: the next step for a `.permission` problem (also in
+    /// the window's menu).
+    @MainActor static func openPrivacySettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+    }
+
     /// The next step, in a sentence.
     var advice: String {
         switch recovery {
@@ -192,9 +198,7 @@ struct ProblemView: View {
                    description: Text(problem.recovery == .stopped ? problem.advice : "\(problem.message) \(problem.advice)")) {
             HStack {
                 if problem.recovery == .permission {
-                    Button("Open Privacy Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
-                    }
+                    Button("Open Privacy Settings", action: Problem.openPrivacySettings)
                 }
                 if problem.recovery != .missing {
                     Button(retryTitle, action: retry)

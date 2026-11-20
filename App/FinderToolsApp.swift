@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A name typed in a popover (New Submenu, Save Preset…) that wasn't saved.
         titles += NamePopover.unfinished.map { "\($0) (name not saved)" }
         if let submenu = SubmenuEditor.unfinished { titles.append("Edit Submenu “\(submenu)”") }
+        if let script = app.unsavedScriptOptions { titles.append("Scripts (\(script) options not saved)") }
         guard !titles.isEmpty else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = titles.count == 1 ? "Quit and discard your changes in “\(titles[0])”?"

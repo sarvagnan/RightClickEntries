@@ -292,6 +292,12 @@ struct RenameView: View {
             .menu("Add Step", EditableRule.Kind.allCases.map { kind in
                 .button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
             }),
+            // The current step's kind picker.
+            .menu("Change Step To", enabled: model.currentStepIndex != nil, EditableRule.Kind.allCases.map { kind in
+                .toggle(kind.title, isOn: model.currentStepIndex.map { model.rules[$0].kind == kind } ?? false) {
+                    if let index = model.currentStepIndex { model.rules[index].kind = kind }
+                }
+            }),
             .button("Move Step Up", key: .upArrow, modifiers: [.command, .option],
                     enabled: (model.currentStepIndex ?? 0) > 0) { model.moveCurrentStep(by: -1) },
             .button("Move Step Down", key: .downArrow, modifiers: [.command, .option],

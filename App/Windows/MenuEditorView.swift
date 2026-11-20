@@ -86,6 +86,9 @@ final class MenuEditorModel {
 
     var request: Request?
 
+    /// The Edit Submenu sheet's list while it's open; the Rule menu's item commands act on it then.
+    var submenuSheet: SubmenuSheet?
+
     /// Set by New Rule so the new rule's name field takes focus, ready to type.
     var pendingNameFocus = false
 
@@ -187,6 +190,12 @@ final class MenuEditorModel {
     func removeCondition(at index: Int) {
         guard let rule = selectedIndex, layout.rules[rule].visibility.conditions.indices.contains(index) else { return }
         perform("Remove Condition") { layout.rules[rule].visibility.conditions.remove(at: index) }
+    }
+
+    /// Rule ▸ Match Conditions: whether all or any of the rule's conditions must hold.
+    func setSelectedMatch(_ match: VisibilityRule.Match) {
+        guard let rule = selectedIndex, layout.rules[rule].visibility.match != match else { return }
+        perform("Match \(match == .all ? "All" : "Any") Conditions") { layout.rules[rule].visibility.match = match }
     }
 
     func toggleSelectedRule() {
@@ -781,7 +790,8 @@ private struct ItemList: View {
                     isSelected: selection == entry.id,
                     editSubmenu: { editingSubmenu = entry.id },
                     move: { move(entry.id, by: $0) },
-                    toggleIcon: { toggleIcon(entry.id) },
+                    // Items in a submenu keep no icon setting, so the sheet doesn't offer it.
+                    toggleIcon: model == nil ? nil : { toggleIcon(entry.id) },
                     remove: { remove(entry.id) })
                 .focusable()
                 .focused($focused, equals: entry.id)
@@ -819,7 +829,7 @@ private struct ItemList: View {
         }
         .sheet(item: Binding(get: { editingSubmenu.map(SubmenuID.init) }, set: { editingSubmenu = $0?.id })) { submenu in
             if let index = entries.firstIndex(where: { $0.id == submenu.id }), case let .submenu(title, items) = entries[index].item {
-                SubmenuEditor(title: title, items: items, scripts: scripts, cancel: { editingSubmenu = nil }) { newTitle, newItems in
+                SubmenuEditor(title: title, items: items, editor: model, scripts: scripts, cancel: { editingSubmenu = nil }) { newTitle, newItems in
                     change("Edit Submenu") { entries[index].item = .submenu(title: newTitle, items: newItems) }
                     editingSubmenu = nil
                 }
@@ -872,7 +882,7 @@ private struct ItemRow: View {
     let isSelected: Bool
     let editSubmenu: () -> Void
     let move: (Int) -> Void
-    let toggleIcon: () -> Void
+    let toggleIcon: (() -> Void)?
     let remove: () -> Void
     @State private var explaining = false
 
@@ -924,7 +934,7 @@ private struct ItemRow: View {
         .contextMenu {
             Button("Move Up") { move(-1) }
             Button("Move Down") { move(1) }
-            if entry.item != .separator {
+            if entry.item != .separator, let toggleIcon {
                 Button(entry.hideIcon ? "Show Icon in Finder’s Menu" : "Hide Icon in Finder’s Menu", action: toggleIcon)
             }
             Divider()
@@ -971,10 +981,45 @@ struct CommandInfoPopover: View {
 }
 
 /// Edits one submenu’s items (one level; nested submenus are edited in turn).
+/// The items being edited in the Edit Submenu sheet. The Rule menu's item commands act on
+/// it while the sheet is open (`MenuEditorModel.submenuSheet`).
+@MainActor @Observable
+final class SubmenuSheet {
+    var entries: [LayoutEntry]
+    var selection: LayoutEntry.ID?
+    /// Set by the Rule menu to open the sheet's command picker or app chooser.
+    var request: MenuEditorModel.Request?
+
+    init(entries: [LayoutEntry]) { self.entries = entries }
+
+    var selectedIndex: Int? { entries.firstIndex { $0.id == selection } }
+    var selected: LayoutEntry? { selectedIndex.map { entries[$0] } }
+
+    func canMove(by offset: Int) -> Bool { selectedIndex.map { entries.indices.contains($0 + offset) } ?? false }
+
+    func move(by offset: Int) {
+        guard canMove(by: offset), let index = selectedIndex else { return }
+        entries.swapAt(index, index + offset)
+    }
+
+    func removeSelected() {
+        guard let index = selectedIndex else { return }
+        entries.remove(at: index)
+        selection = entries.indices.contains(index) ? entries[index].id : entries.last?.id
+    }
+
+    func add(_ item: LayoutItem) {
+        let entry = LayoutEntry(item)
+        entries.append(entry)
+        selection = entry.id
+    }
+}
+
 struct SubmenuEditor: View {
     @State var title: String
-    @State var entries: [LayoutEntry]
-    @State private var selectedItem: LayoutEntry.ID?
+    @State private var sheet: SubmenuSheet
+    /// The editor, so the Rule menu acts on this sheet while it's open.
+    let editor: MenuEditorModel?
     let scripts: [Script]
     let cancel: () -> Void
     let done: (String, [LayoutItem]) -> Void
@@ -983,10 +1028,11 @@ struct SubmenuEditor: View {
     /// The submenu being edited with changes not yet confirmed with Done; Quit asks about it.
     @MainActor static var unfinished: String?
 
-    init(title: String, items: [LayoutItem], scripts: [Script], cancel: @escaping () -> Void,
+    init(title: String, items: [LayoutItem], editor: MenuEditorModel?, scripts: [Script], cancel: @escaping () -> Void,
          done: @escaping (String, [LayoutItem]) -> Void) {
         _title = State(initialValue: title)
-        _entries = State(initialValue: items.map { LayoutEntry($0) })
+        _sheet = State(initialValue: SubmenuSheet(entries: items.map { LayoutEntry($0) }))
+        self.editor = editor
         original = (title, items)
         self.scripts = scripts
         self.cancel = cancel
@@ -1000,12 +1046,12 @@ struct SubmenuEditor: View {
                     TextField("Title", text: $title)
                 }
                 Section {
-                    ItemList(entries: $entries, scripts: scripts, selection: $selectedItem, model: nil)
+                    ItemList(entries: $sheet.entries, scripts: scripts, selection: $sheet.selection, model: nil)
                 } header: {
                     HStack {
                         Text("Items")
                         Spacer()
-                        AddItemMenu(scripts: scripts, request: .constant(nil), allowsSubmenus: false) { entries.append(LayoutEntry($0)) }
+                        AddItemMenu(scripts: scripts, request: $sheet.request, allowsSubmenus: false) { sheet.add($0) }
                     }
                 }
             }
@@ -1014,18 +1060,22 @@ struct SubmenuEditor: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
-                Button("Done") { done(title, entries.map(\.item)) }.keyboardShortcut(.defaultAction).tint(.accentFill)
+                Button("Done") { done(title, sheet.entries.map(\.item)) }.keyboardShortcut(.defaultAction).tint(.accentFill)
             }
             .padding(14)
         }
         .frame(width: 560, height: 460)
         .onChange(of: title) { noteChanges() }
-        .onChange(of: entries.map(\.item)) { noteChanges() }
-        .onDisappear { Self.unfinished = nil }
+        .onChange(of: sheet.entries.map(\.item)) { noteChanges() }
+        .onAppear { editor?.submenuSheet = sheet }
+        .onDisappear {
+            Self.unfinished = nil
+            if editor?.submenuSheet === sheet { editor?.submenuSheet = nil }
+        }
     }
 
     private func noteChanges() {
-        Self.unfinished = title == original.0 && entries.map(\.item) == original.1 ? nil : original.0
+        Self.unfinished = title == original.0 && sheet.entries.map(\.item) == original.1 ? nil : original.0
     }
 }
 

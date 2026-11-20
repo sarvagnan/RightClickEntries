@@ -440,10 +440,21 @@ struct ShortcutsPane: View {
             Section {
                 ForEach(HotKeyCommand.allCases, id: \.self) { command in
                     LabeledContent {
-                        ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
-                                                        set: { app.hotKeys.combos[command] = $0 }),
-                                         name: "Shortcut for \(command.title)")
-                            .frame(width: 170)
+                        HStack(spacing: 4) {
+                            ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
+                                                            set: { app.hotKeys.combos[command] = $0 }),
+                                             name: "Shortcut for \(command.title)")
+                                .frame(width: 170)
+                            // Delete while recording does the same; this makes it visible.
+                            Button { app.hotKeys.combos[command] = nil } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondaryText)
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(app.hotKeys.combos[command] == nil)
+                            .opacity(app.hotKeys.combos[command] == nil ? 0 : 1)
+                            .help("Remove this shortcut")
+                            .accessibilityLabel("Remove the shortcut for \(command.title)")
+                        }
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {

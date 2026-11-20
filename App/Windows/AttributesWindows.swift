@@ -93,6 +93,12 @@ struct DatesView: View {
         }
         .windowMenu("Dates", [
             .button("Set to Now", enabled: !applying) { commit(.touch()) },
+            // Each row's checkbox: which dates the change sets.
+            .menu("Change", fields.map { field in
+                .toggle(field.kind.title, isOn: field.enabled) {
+                    if let index = fields.firstIndex(where: { $0.kind == field.kind }) { fields[index].enabled.toggle() }
+                }
+            }),
             // Each row's Now button: ticks that date and sets it to the current time, unapplied.
             .menu("Use Current Time For", fields.map { field in
                 .button(field.kind.title) {
@@ -333,11 +339,26 @@ struct PermissionsView: View {
             }
         }
         .frame(minWidth: 520, minHeight: 400)
-        .onChange(of: [mode, recursive ? 1 : 0, owner == nil ? 0 : 1, group == nil ? 0 : 1], initial: true) {
-            let changed = mode != (infos.first?.permissions ?? mode) || recursive || owner != nil || group != nil
+        .onChange(of: [mode, recursive ? 1 : 0, owner == nil ? 0 : 1, group == nil ? 0 : 1, octalInvalid ? 1 : 0], initial: true) {
+            // An octal value still being fixed counts as a change too.
+            let changed = mode != (infos.first?.permissions ?? mode) || recursive || owner != nil || group != nil || octalInvalid
             draft.question = changed ? "Discard the permission changes for \(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items")?" : nil
         }
         .windowMenu("Permissions", [
+            // The grid, the owner and group pickers, the toggle and the special bits, as menus too.
+            access("Owner", shift: 6),
+            access("Group", shift: 3),
+            access("Everyone", shift: 0),
+            .menu("Special Bits", [("Set User ID", 0o4000), ("Set Group ID", 0o2000), ("Sticky", 0o1000)].map { title, mask in
+                .toggle(title, isOn: mode & mask != 0) { mode ^= mask }
+            }),
+            .divider("who"),
+            .menu("Change Owner To", [.toggle("\(currentOwner) (Unchanged)", isOn: owner == nil) { owner = nil }]
+                  + users.filter { $0 != currentOwner }.map { user in .toggle(user, isOn: owner == user) { owner = user } }),
+            .menu("Change Group To", [.toggle("\(currentGroup) (Unchanged)", isOn: group == nil) { group = nil }]
+                  + groups.filter { $0 != currentGroup }.map { name in .toggle(name, isOn: group == name) { group = name } }),
+            .toggle("Also Change Items Inside", isOn: recursive, enabled: hasFolders) { recursive.toggle() },
+            .divider("apply"),
             .button(needsAdmin ? "Apply as Administrator…" : "Apply", key: "s", enabled: !octalInvalid && !applying) { commit() },
         ])
     }
@@ -367,6 +388,14 @@ struct PermissionsView: View {
                     .accessibilityLabel("\(title) \(bit == 4 ? "read" : bit == 2 ? "write" : "execute")")
             }
         }
+    }
+
+    /// Read, Write and Run for one row of the grid, as a submenu of the Permissions menu.
+    private func access(_ who: String, shift: Int) -> WindowMenu.Item {
+        .menu("\(who) Can", [("Read", 4), ("Write", 2), ("Run", 1)].map { title, bit in
+            let mask = bit << shift
+            return WindowMenu.Item(id: "\(who)-\(title)", title: title, checked: mode & mask != 0, action: { mode ^= mask })
+        })
     }
 
     private func bit(_ title: String, _ mask: Int) -> some View {

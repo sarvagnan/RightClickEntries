@@ -193,6 +193,7 @@ struct SizeBrowserView: View {
             .divider("scan"),
             .button("Scan Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
             .button("Stop Scanning", key: ".", enabled: model.scanning) { model.cancel.cancel() },
+            .button("Open Privacy Settings", enabled: model.problem?.recovery == .permission) { Problem.openPrivacySettings() },
         ])
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
