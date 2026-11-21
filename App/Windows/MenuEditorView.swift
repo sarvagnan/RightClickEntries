@@ -327,7 +327,7 @@ struct MenuEditorView: View {
                     Button("Duplicate Rule") { model.selection.map(model.duplicate) }.disabled(model.selection == nil)
                     Button("Delete Rule") { model.selection.map(model.remove) }.disabled(model.selection == nil)
                     Divider()
-                    Button("Reset Finder Menu to Standard…") { onReset() }
+                    Button("Reset Finder Menu to Standard") { onReset() }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
@@ -852,6 +852,8 @@ private struct ItemList: View {
                     // Items in a submenu keep no icon setting, so the sheet doesn't offer it.
                     toggleIcon: model == nil ? nil : { toggleIcon(entry.id) },
                     remove: { remove(entry.id) })
+                // A list rhythm rather than the form's tall rows, so more items show at once.
+                .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
                 .focusable()
                 .focused($focused, equals: entry.id)
                 .onTapGesture { select(entry.id) }
@@ -983,7 +985,10 @@ private struct ItemRow: View {
                     Button("Edit…", action: editSubmenu).buttonStyle(.borderless)
                 }
                 Spacer()
-                Text(kind).font(.caption).foregroundStyle(Color.secondaryText)
+                // Most items are commands; only the other kinds are labelled.
+                if case .builtIn = entry.item {} else {
+                    Text(kind).font(.caption).foregroundStyle(Color.secondaryText)
+                }
                 if case let .builtIn(command) = entry.item {
                     Button { explaining = true } label: { Image(systemName: "info.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
                         .buttonStyle(.borderless)

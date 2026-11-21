@@ -460,8 +460,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
 
         let again = openMain("menu")
         control("menu-more", orLabel: "More", in: again).click()
-        again.menuItems["Reset Finder Menu to Standard…"].click()
-        host.buttons["Reset Finder Menu"].click()
+        again.menuItems["Reset Finder Menu to Standard"].click()
         again.typeKey("w", modifierFlags: .command)
     }
 
@@ -488,10 +487,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         main.typeKey("z", modifierFlags: .command)
         XCTAssertTrue(main.staticTexts["Separator"].waitForNonExistence(timeout: 5), "Edit ▸ Undo didn’t remove it")
         bar.menuBarItems["Rule"].click()
-        host.menuItems["Reset Finder Menu to Standard…"].click()
-        let confirm = host.buttons["Reset Finder Menu"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset didn’t ask first")
-        confirm.click()
+        // Reset doesn't ask: Edit ▸ Undo brings the rules back.
+        host.menuItems["Reset Finder Menu to Standard"].click()
         XCTAssertTrue(main.staticTexts["New Rule"].waitForNonExistence(timeout: 5), "Reset didn’t remove the new rule")
         // Settings is its own window, with General and Shortcuts tabs.
         main.typeKey(",", modifierFlags: .command)

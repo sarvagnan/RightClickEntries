@@ -136,10 +136,18 @@ final class JobCenter {
 
     /// Work that runs outside `runReporting` (a script, an undo or redo, a template copy) but
     /// should still show in progress, offer Stop when it can (`cancel`), and make Quit ask.
-    func track<T>(_ title: String, cancel: CancelFlag? = nil, _ work: () async -> T) async -> T {
+    /// `showsProgress`: false when the work has its own window (a script's output) that shows it.
+    func track<T>(_ title: String, cancel: CancelFlag? = nil, showsProgress: Bool = true, _ work: () async -> T) async -> T {
         let job = Job(title: title, fraction: nil, cancel: cancel ?? CancelFlag(), canStop: cancel != nil)
         jobs.append(job)
         defer { jobs.removeAll { $0.id == job.id } }
+        // Like other operations: still running after a second, the progress window comes up.
+        if showsProgress {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                if self?.jobs.contains(where: { $0.id == job.id }) == true { self?.onLongJob?() }
+            }
+        }
         return await work()
     }
 

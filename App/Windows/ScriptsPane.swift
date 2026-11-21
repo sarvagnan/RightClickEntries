@@ -500,9 +500,23 @@ private struct SymbolPicker: View {
                 ForEach(Self.symbols, id: \.self) { name in
                     let words = name.replacingOccurrences(of: ".", with: " ")
                     Button { symbol = name } label: {
+                        // The chosen icon has an outline and a check, not only a tint.
                         Image(systemName: name)
                             .frame(width: 30, height: 30)
                             .background(symbol == name ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay {
+                                if symbol == name {
+                                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 1.5)
+                                }
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                if symbol == name {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.white, Color.accentColor)
+                                        .offset(x: 3, y: 3)
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
                     .help("Use the \(words) icon")

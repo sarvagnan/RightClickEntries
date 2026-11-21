@@ -148,19 +148,10 @@ final class AppModel {
     }
 
     /// Asks before replacing every rule with the standard menu, which can’t be undone.
-    func confirmResetMenu() {
-        let alert = NSAlert()
-        alert.messageText = "Reset Finder’s menu to the standard one?"
-        alert.informativeText = "Your rules are replaced with the single standard rule. Edit ▸ Undo brings them back until Finder Tools quits."
-        // Cancel first, so it's the default: this can't be undone (or only until quit).
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Reset Finder Menu")
-        // NSAlert gives a button titled Cancel the Esc key, not Return; make it the default.
-        alert.buttons[0].keyEquivalent = "\r"
-        Task {
-            guard await windows.ask(alert) == .alertSecondButtonReturn else { return }
-            menuEditor.reset()
-        }
+    func resetMenu() {
+        // No question first: Edit ▸ Undo Reset Finder Menu brings the rules back, as for any
+        // other change in the editor.
+        menuEditor.reset()
     }
 
     /// Opens the main window, switching to `section` if one is given. General and Shortcuts

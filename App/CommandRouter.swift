@@ -157,8 +157,6 @@ final class CommandRouter {
             RenameView(model: model, onRename: { [app] plan in
                 model.isRenaming = true
                 model.failure = nil
-                // Edit ▸ Undo can't change the steps behind the running rename.
-                model.undoManager?.removeAllActions(withTarget: UndoBox.shared)
                 let title = plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items"
                 model.renameJobTitle = title
                 Task {
@@ -384,7 +382,7 @@ final class CommandRouter {
         Task { [app] in
             let output: @Sendable (String) -> Void = { chunk in Task { @MainActor in model.append(chunk) } }
             // A running script shows in progress with Stop, and Quit asks about it.
-            let result = await app.jobs.track(script.title, cancel: cancel) {
+            let result = await app.jobs.track(script.title, cancel: cancel, showsProgress: !showOutput) {
                 await Task.detached { Result { try ScriptRunner.run(command, output: output, isCancelled: { cancel.isCancelled }) } }.value
             }
             // Let queued output land before reporting.
@@ -455,8 +453,6 @@ final class CommandRouter {
             ACLView(model: model, onApply: { [app] model in
                 let (entries, previous, url) = (model.entries, model.original, model.url)
                 model.applying = true
-                // Edit ▸ Undo can't change the entries behind Apply; afterwards they're reloaded.
-                model.undoManager?.removeAllActions(withTarget: UndoBox.shared)
                 model.failure = nil
                 Task {
                     defer { model.applying = false }
@@ -480,7 +476,12 @@ final class CommandRouter {
                     }
                     // A failure or a dismissed prompt keeps the edits, ready to try again.
                     model.failure = outcome.failure
-                    if outcome.succeeded { model.reload() }
+                    // Applied: the entries are reloaded from the item, so the editing steps before
+                    // Apply no longer apply. A failure keeps them undoable.
+                    if outcome.succeeded {
+                        model.undoManager?.removeAllActions(withTarget: UndoBox.shared)
+                        model.reload()
+                    }
                 }
             })
         }

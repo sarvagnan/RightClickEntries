@@ -108,10 +108,10 @@ struct MainWindowView: View {
 
     @ViewBuilder private var detail: some View {
         switch app.section ?? .menu {
-        case .menu: MenuEditorView(model: app.menuEditor, showsPreview: app.showsMenuPreview, onReset: app.confirmResetMenu)
+        case .menu: MenuEditorView(model: app.menuEditor, showsPreview: app.showsMenuPreview, onReset: app.resetMenu)
         case .scripts: ScriptsPane(app: app)
         case .templates: TemplatesPane(app: app)
-        case .shortcuts, .general: MenuEditorView(model: app.menuEditor, onReset: app.confirmResetMenu)
+        case .shortcuts, .general: MenuEditorView(model: app.menuEditor, onReset: app.resetMenu)
         case .undo: UndoPane(jobs: app.jobs)
         case .setup: SetupView(app: app)
         case .guide: CommandGuideView(app: app)

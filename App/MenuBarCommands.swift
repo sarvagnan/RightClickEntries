@@ -64,7 +64,10 @@ private struct UndoCommands: View {
     let editing: TextEditingState
 
     var body: some View {
-        let window = editing.windowUndo
+        // While the front window's change runs (a rename, an ACL apply), its own Undo waits, so
+        // it can't change what's being applied; its steps stay for afterwards.
+        let busy = app.keyWindowID.flatMap { app.windows.busy[$0] }?() ?? false
+        let window = busy ? TextEditingState.WindowUndo() : editing.windowUndo
         let typing = editing.settings != nil
         let file = window.undo == nil && !typing ? app.jobs.undoable.last : nil
         Button(window.undo ?? file?.undoTitle() ?? "Undo") {
@@ -175,9 +178,9 @@ private struct RuleCommands: View {
         Divider()
         Button("Try Saving Again") { editor.saveAgain() }
             .disabled(editor.error == nil)
-        Button("Reset Finder Menu to Standard…") {
+        Button("Reset Finder Menu to Standard") {
             app.showMain(.menu)
-            app.confirmResetMenu()
+            app.resetMenu()
         }
         .disabled(editor.submenuSheet != nil)
     }
@@ -419,6 +422,13 @@ private struct ViewMenuItems: View {
         Button(stoppable.map { "Stop \($0.title)" } ?? "Stop") { stoppable?.cancel.cancel() }
             .disabled(stoppable == nil)
             .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
+        // Every operation that can stop, each on its own (the progress window's Stop buttons).
+        DimmableMenu("Stop Operation", enabled: app.jobs.jobs.contains(where: \.canStop)) {
+            ForEach(app.jobs.jobs) { job in
+                Button(job.title) { job.cancel.cancel() }
+                    .disabled(!job.canStop)
+            }
+        }
         Button("Show Progress") { app.showProgress() }
             .disabled(app.jobs.jobs.isEmpty)
         Divider()
