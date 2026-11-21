@@ -8,12 +8,21 @@ final class SyncModel {
     var right: URL
     var direction = SyncDirection.leftToRight { didSet { replan() } }
     /// The comparison options are kept between windows and launches, so closing never loses them.
+    /// Changing them makes the list out of date: Sync waits for Compare Again.
     var excludes = UserDefaults.standard.string(forKey: "syncExcludes") ?? ".DS_Store, .localized" {
-        didSet { UserDefaults.standard.set(excludes, forKey: "syncExcludes") }
+        didSet {
+            UserDefaults.standard.set(excludes, forKey: "syncExcludes")
+            if excludes != oldValue { optionsChanged = true }
+        }
     }
     var compareContents = UserDefaults.standard.bool(forKey: "syncCompareContents") {
-        didSet { UserDefaults.standard.set(compareContents, forKey: "syncCompareContents") }
+        didSet {
+            UserDefaults.standard.set(compareContents, forKey: "syncCompareContents")
+            if compareContents != oldValue { optionsChanged = true }
+        }
     }
+    /// The options changed since the list was made, so it may not be what Sync would do.
+    private(set) var optionsChanged = false
     private(set) var diff: [DiffItem] = []
     var actions: [SyncAction] = []
     private(set) var scanning = false
@@ -49,19 +58,31 @@ final class SyncModel {
 
     func stopScanning() { cancel.cancel() }
 
+    /// Counts comparisons, so only the latest one's result is used (an earlier one stopped by
+    /// Swap Sides or Compare Again can still finish after it).
+    @ObservationIgnored private var generation = 0
+
     func scan() async {
+        // A comparison already running is stopped; this one replaces it.
+        cancel.cancel()
+        generation += 1
+        let mine = generation
         synced = nil
         scanning = true
         problem = nil
-        defer { scanning = false }
+        optionsChanged = false
         cancel = CancelFlag()
         let (left, right, options, cancel) = (left, right, options, cancel)
-        do {
-            diff = try await Task.detached {
-                try FolderCompare.diff(left: left, right: right, options: options, isCancelled: { cancel.isCancelled })
-            }.value
+        let result = await Task.detached {
+            Result { try FolderCompare.diff(left: left, right: right, options: options, isCancelled: { cancel.isCancelled }) }
+        }.value
+        guard mine == generation else { return }
+        scanning = false
+        switch result {
+        case let .success(diff):
+            self.diff = diff
             replan()
-        } catch {
+        case let .failure(error):
             problem = Problem(error)
         }
     }
@@ -122,6 +143,10 @@ struct SyncView: View {
                     // With nothing to sync there's nothing to filter: the row stays where it was,
                     // dimmed, rather than leaving an empty band.
                     .disabled(model.actions.isEmpty)
+                    if model.optionsChanged {
+                        Text("Options changed: Compare Again to update the list.")
+                            .font(.callout).foregroundStyle(Color.warningText)
+                    }
                     Spacer()
                 }
                 .padding(.horizontal, 16)
@@ -230,7 +255,7 @@ struct SyncView: View {
             .divider("side"),
             .button("Comparison Options…") { showingOptions = true },
             .button("Swap Sides") { model.swap() },
-            .toggle("Compare Contents", isOn: model.compareContents) { model.compareContents.toggle() },
+            .toggle("Compare Contents", isOn: model.compareContents, enabled: !model.scanning) { model.compareContents.toggle() },
             .button("Compare Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
             .button("Stop Comparing", key: ".", enabled: model.scanning) { model.stopScanning() },
             .button("Open Privacy Settings", enabled: model.problem?.recovery == .permission) { Problem.openPrivacySettings() },
@@ -239,7 +264,7 @@ struct SyncView: View {
             .toggle("Include in Sync", isOn: selectedAction?.enabled ?? false, enabled: selectedAction != nil) {
                 selectedAction.map { enabled($0).wrappedValue.toggle() }
             },
-            .button("Sync", key: .return, enabled: !model.actions.filter(\.enabled).isEmpty && !model.scanning) { onApply(model) },
+            .button("Sync", key: .return, enabled: !model.actions.filter(\.enabled).isEmpty && !model.scanning && !model.optionsChanged) { onApply(model) },
         ])
         .toolbar {
             // Two separate controls, each labelled the same way.
@@ -262,7 +287,7 @@ struct SyncView: View {
                     .labelStyle(.titleAndIcon)
                     .buttonStyle(.glassProminent)
                     .keyboardShortcut(.defaultAction).tint(.accentFill)
-                    .disabled(model.scanning || model.syncing || !model.actions.contains(where: \.enabled))
+                    .disabled(model.scanning || model.syncing || model.optionsChanged || !model.actions.contains(where: \.enabled))
                     .help("Make the changes listed")
                     .accessibilityIdentifier("sync-apply")
             }
@@ -273,10 +298,17 @@ struct SyncView: View {
     private var options: some View {
         Form {
             TextField("Skip names matching", text: $model.excludes)
+                .disabled(model.scanning)
                 .help("Comma-separated shell patterns, such as *.tmp, node_modules")
             Toggle(isOn: $model.compareContents) {
                 Text("Compare contents")
                 Text("Checksum files of the same size instead of trusting their dates. Slower.").foregroundStyle(Color.secondaryText)
+            }
+            .disabled(model.scanning)
+            if model.optionsChanged {
+                Text("The list was made with the previous options. Compare Again to use these; Sync waits until then.")
+                    .font(.callout).foregroundStyle(Color.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Button("Compare Again") { showingOptions = false; Task { await model.scan() } }
         }

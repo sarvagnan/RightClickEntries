@@ -173,7 +173,7 @@ struct ChecksumView: View {
                         } else {
                             let matched = Set(Checksum.matches(model.pasted, in: row.digests))
                             ForEach(ChecksumAlgorithm.allCases.filter(model.shown.contains), id: \.self) { algorithm in
-                                DigestRow(algorithm: algorithm, digest: row.digests[algorithm] ?? "")
+                                DigestRow(algorithm: algorithm, digest: row.digests[algorithm] ?? "", file: row.url.lastPathComponent)
                                     .listRowBackground(matched.contains(algorithm) ? Color.green.opacity(0.15) : nil)
                             }
                         }
@@ -282,6 +282,8 @@ struct ChecksumView: View {
 private struct DigestRow: View {
     let algorithm: ChecksumAlgorithm
     let digest: String
+    /// Which file's checksum, so each Copy button says whose it copies.
+    var file = ""
 
     var body: some View {
         HStack {
@@ -303,7 +305,7 @@ private struct DigestRow: View {
             }
             .buttonStyle(.borderless)
             .help("Copy the \(algorithm.title) checksum")
-            .accessibilityLabel("Copy \(algorithm.title)")
+            .accessibilityLabel("Copy \(algorithm.title) of \(file)")
         }
     }
 }

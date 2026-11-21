@@ -187,6 +187,13 @@ final class MenuEditorModel {
         perform(offset < 0 ? "Move Rule Up" : "Move Rule Down") { layout.rules.swapAt(index, index + offset) }
     }
 
+    /// Rule ▸ Change Condition: what a condition tests (its row's first picker).
+    func changeCondition(at index: Int, to field: ConditionField) {
+        guard let rule = selectedIndex, layout.rules[rule].visibility.conditions.indices.contains(index),
+              ConditionField(layout.rules[rule].visibility.conditions[index]) != field else { return }
+        perform("Change Condition") { layout.rules[rule].visibility.conditions[index] = field.defaultCondition }
+    }
+
     func removeCondition(at index: Int) {
         guard let rule = selectedIndex, layout.rules[rule].visibility.conditions.indices.contains(index) else { return }
         perform("Remove Condition") { layout.rules[rule].visibility.conditions.remove(at: index) }
@@ -442,7 +449,7 @@ private struct RuleEditor: View {
                     }
                 }
                 ForEach(rule.visibility.conditions.indices, id: \.self) { index in
-                    ConditionRow(condition: $rule.visibility.conditions[index]) {
+                    ConditionRow(condition: $rule.visibility.conditions[index], number: index + 1) {
                         rule.visibility.conditions.remove(at: index)
                     }
                 }
@@ -551,19 +558,34 @@ private enum NameTest: String, CaseIterable {
 /// One condition as a sentence: [Extension] is any of [jpg, png].
 private struct ConditionRow: View {
     @Binding var condition: Condition
+    /// Its place in the rule, so each row's controls are told apart ("condition 2").
+    var number = 1
     let remove: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             row
-            // A pattern that can't be used says so under its field, rather than matching nothing.
-            if case let .nameMatches(pattern) = condition, !pattern.isEmpty, (try? NSRegularExpression(pattern: pattern)) == nil {
-                Label("This isn’t a valid pattern, so the rule would never match. Check for an unmatched bracket or parenthesis, or a stray backslash.",
-                      systemImage: "exclamationmark.triangle.fill")
+            // A condition that can't match what was meant says so under it, rather than silently
+            // matching nothing (or only items without an extension).
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(Color.dangerText)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private var problem: String? {
+        switch condition {
+        case let .nameMatches(pattern) where !pattern.isEmpty && (try? NSRegularExpression(pattern: pattern)) == nil:
+            "This isn’t a valid pattern, so the rule would never match. Check for an unmatched bracket or parenthesis, or a stray backslash."
+        case let .fileExtension(list) where list.allSatisfy(\.isEmpty):
+            "No extensions yet, so this matches only items without one. Type extensions such as jpg, png."
+        case let .menu(kinds) where kinds.isEmpty:
+            "No menu chosen, so the rule would never match. Choose at least one."
+        default:
+            nil
         }
     }
 
@@ -573,7 +595,7 @@ private struct ConditionRow: View {
                                               set: { if $0 != ConditionField(condition) { condition = $0.defaultCondition } })) {
                 ForEach(ConditionField.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            .labelsHidden()
+            .labelsHidden().accessibilityLabel("Test, condition \(number)")
             .fixedSize()
             value
             Spacer(minLength: 4)
@@ -581,7 +603,7 @@ private struct ConditionRow: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.secondaryText)
                 .help("Remove this condition")
-                .accessibilityLabel("Remove condition")
+                .accessibilityLabel("Remove condition \(number)")
         }
     }
 
@@ -592,7 +614,7 @@ private struct ConditionRow: View {
             Picker("Kind", selection: Binding(get: { kind }, set: { condition = .kind($0) })) {
                 ForEach(ItemKind.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .labelsHidden().fixedSize()
+            .labelsHidden().accessibilityLabel("Kind, condition \(number)").fixedSize()
         case let .fileExtension(list):
             Text("is any of")
             TextField("Extensions", text: Binding(get: { list.joined(separator: ", ") },
@@ -600,24 +622,24 @@ private struct ConditionRow: View {
                       prompt: .hint("jpg, png"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Extensions")
+                .accessibilityLabel("Extensions, condition \(number)")
         case let .conformsTo(identifier):
             Text("is")
             Picker("Type", selection: Binding(get: { identifier }, set: { condition = .conformsTo($0) })) {
                 ForEach(Self.commonTypes, id: \.identifier) { Text($0.localizedDescription ?? $0.identifier).tag($0.identifier) }
                 if !Self.commonTypes.contains(where: { $0.identifier == identifier }) { Text(identifier).tag(identifier) }
             }
-            .labelsHidden().fixedSize()
+            .labelsHidden().accessibilityLabel("Type, condition \(number)").fixedSize()
         case .nameContains, .nameBeginsWith, .nameEndsWith, .nameMatches:
             if let (test, text) = NameTest.split(condition) {
                 Picker("Comparison", selection: Binding(get: { test }, set: { condition = $0.make(text) })) {
                     ForEach(NameTest.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .labelsHidden().fixedSize()
+                .labelsHidden().accessibilityLabel("Comparison, condition \(number)").fixedSize()
                 TextField("Text", text: Binding(get: { text }, set: { condition = test.make($0) }), prompt: .hint("Text"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Name text")
+                    .accessibilityLabel("Name text, condition \(number)")
             }
         case let .count(min, max):
             Text("is at least")
@@ -1075,6 +1097,10 @@ struct SubmenuEditor: View {
             Form {
                 Section {
                     TextField("Title", text: $title)
+                } footer: {
+                    if title.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Text("Type a title; Finder shows it as the submenu’s name.").foregroundStyle(Color.dangerText)
+                    }
                 }
                 Section {
                     ItemList(entries: $sheet.entries, scripts: scripts, selection: $sheet.selection, model: nil)
@@ -1092,6 +1118,7 @@ struct SubmenuEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
                 Button("Done") { done(title, sheet.entries.map(\.item)) }.keyboardShortcut(.defaultAction).tint(.accentFill)
+                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(14)
         }

@@ -83,6 +83,8 @@ struct DatesView: View {
                 if applying { ProgressView().controlSize(.small) }
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
+                    // Not while the change is being applied: it would keep running unseen.
+                    .disabled(applying)
                 Button("Apply") { commit(change) }
                     .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .disabled(change.isEmpty || applying || hasInvalidField)
@@ -90,6 +92,7 @@ struct DatesView: View {
             }
         }
         .frame(minWidth: 580, minHeight: 360)
+        .onChange(of: applying) { draft.busy = applying }
         .onChange(of: change, initial: true) {
             draft.question = change.isEmpty ? nil : "Discard the date changes for \(files.count == 1 ? files[0].lastPathComponent : "\(files.count) items")?"
         }
@@ -337,6 +340,8 @@ struct PermissionsView: View {
                 if applying { ProgressView().controlSize(.small) }
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
+                    // Not while the change is being applied: it would keep running unseen.
+                    .disabled(applying)
                 Button(needsAdmin ? "Apply as Administrator…" : "Apply") { commit() }
                     .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .disabled(octalInvalid || applying)
@@ -344,6 +349,7 @@ struct PermissionsView: View {
             }
         }
         .frame(minWidth: 520, minHeight: 400)
+        .onChange(of: applying) { draft.busy = applying }
         .onChange(of: [mode, recursive ? 1 : 0, owner == nil ? 0 : 1, group == nil ? 0 : 1, octalInvalid ? 1 : 0], initial: true) {
             // An octal value still being fixed counts as a change too.
             let changed = mode != (infos.first?.permissions ?? mode) || recursive || owner != nil || group != nil || octalInvalid
@@ -390,7 +396,7 @@ struct PermissionsView: View {
                     .toggleStyle(.checkbox)
                     .labelsHidden()
                     .gridColumnAlignment(.center)
-                    .accessibilityLabel("\(title) \(bit == 4 ? "read" : bit == 2 ? "write" : "execute")")
+                    .accessibilityLabel("\(title) \(bit == 4 ? "read" : bit == 2 ? "write" : "run")")
             }
         }
     }

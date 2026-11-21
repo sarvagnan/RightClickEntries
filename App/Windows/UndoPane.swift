@@ -31,12 +31,13 @@ struct UndoPane: View {
                                 Spacer()
                                 if index == 0 {
                                     Button("Undo") { Task { await jobs.undoLast() } }
+                                        .disabled(jobs.undoing)
                                 }
                             }
                             .padding(.vertical, 2)
                             .contextMenu {
                                 Button("Undo \(entry.title)") { Task { await jobs.undoLast() } }
-                                    .disabled(index != 0)
+                                    .disabled(index != 0 || jobs.undoing)
                                 Divider()
                                 Button("Clear Undo History…") { AppModel.current?.confirmClearUndo() }
                             }

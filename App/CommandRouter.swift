@@ -69,9 +69,14 @@ final class CommandRouter {
             case .checksums:
                 let files = items.filter { !$0.hasDirectoryPath }
                 guard !files.isEmpty else { throw Failure("Checksums need files, not folders. Select the files inside the folder, then choose Checksums again.") }
-                app.windows.show(id: "checksums-\(UUID().uuidString)", title: checksumTitle(files),
-                                 size: CGSize(width: 720, height: 420)) {
-                    ChecksumView(model: ChecksumModel(files: files))
+                let id = "checksums-\(UUID().uuidString)"
+                let model = ChecksumModel(files: files)
+                // A checksum pasted to compare is asked about before the window closes.
+                app.windows.unappliedChanges[id] = {
+                    model.pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "Close without keeping the checksum you pasted?"
+                }
+                app.windows.show(id: id, title: checksumTitle(files), size: CGSize(width: 720, height: 420)) {
+                    ChecksumView(model: model)
                 }
 
             case let .openWith(appPath):
@@ -139,6 +144,7 @@ final class CommandRouter {
     private func showRename(_ items: [URL]) {
         let id = "rename-\(UUID().uuidString)"
         let model = RenameModel(files: items)
+        app.windows.busy[id] = { model.isRenaming }
         app.windows.unappliedChanges[id] = {
             if !model.plan.changes.isEmpty {
                 return "Discard the rename of \(model.plan.changes.count == 1 ? "1 item" : "\(model.plan.changes.count) items")?"
@@ -171,6 +177,7 @@ final class CommandRouter {
         let id = "dates-\(UUID().uuidString)"
         let draft = DraftState()
         app.windows.unappliedChanges[id] = { draft.question }
+        app.windows.busy[id] = { draft.busy }
         app.windows.show(id: id, title: items.count == 1 ? "Change Dates: \(items[0].lastPathComponent)" : "Change Dates: \(items.count) Items",
                          size: CGSize(width: 620, height: 380)) {
             // The window stays open, with its edits, until the change succeeds.
@@ -188,6 +195,7 @@ final class CommandRouter {
         let id = "permissions-\(UUID().uuidString)"
         let draft = DraftState()
         app.windows.unappliedChanges[id] = { draft.question }
+        app.windows.busy[id] = { draft.busy }
         app.windows.show(id: id, title: items.count == 1 ? "Permissions: \(items[0].lastPathComponent)" : "Permissions: \(items.count) Items",
                          size: CGSize(width: 520, height: 420)) {
             // The window stays open, with its edits, through the administrator prompt and the
@@ -280,6 +288,7 @@ final class CommandRouter {
         let id = "transfer-\(UUID().uuidString)"
         let draft = DraftState()
         app.windows.unappliedChanges[id] = { draft.question }
+        app.windows.busy[id] = { draft.busy }
         app.windows.show(id: id, title: "\(mode.verb) To: \(folder.lastPathComponent)", size: CGSize(width: 580, height: 420)) {
             // The window keeps the choices until the transfer succeeds.
             TransferConflictView(plan: plan, draft: draft, onStart: { [weak self, app] plan in
@@ -330,6 +339,7 @@ final class CommandRouter {
         // The same pair again brings its window forward, with its own choices.
         guard !app.windows.isOpen(id) else { app.windows.bringForward(id); return }
         let model = SyncModel(left: left, right: right)
+        app.windows.busy[id] = { model.syncing }
         // Rows left out of the sync or a changed direction are choices worth asking about on close.
         app.windows.unappliedChanges[id] = {
             guard model.synced == nil, !model.actions.isEmpty,
@@ -371,9 +381,12 @@ final class CommandRouter {
         }
         if showOutput { showWindow() }
         let cancel = model.cancel
-        Task {
+        Task { [app] in
             let output: @Sendable (String) -> Void = { chunk in Task { @MainActor in model.append(chunk) } }
-            let result = await Task.detached { Result { try ScriptRunner.run(command, output: output, isCancelled: { cancel.isCancelled }) } }.value
+            // A running script shows in progress with Stop, and Quit asks about it.
+            let result = await app.jobs.track(script.title, cancel: cancel) {
+                await Task.detached { Result { try ScriptRunner.run(command, output: output, isCancelled: { cancel.isCancelled }) } }.value
+            }
             // Let queued output land before reporting.
             await Task.yield()
             switch result {
@@ -397,6 +410,7 @@ final class CommandRouter {
     private func showSizes(_ folder: URL) {
         let id = "sizes-\(PathFormat.posixPath(folder))"
         let model = SizeBrowserModel(root: folder)
+        app.windows.busy[id] = { model.trashing }
         app.windows.show(id: id, title: "Show Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560)) {
             SizeBrowserView(model: model, onTrash: { [app] nodes in
                 guard !model.trashing else { return }
@@ -470,6 +484,7 @@ final class CommandRouter {
                 }
             })
         }
+        app.windows.busy[id] = { model.applying }
         app.windows.unappliedChanges[id] = {
             model.hasChanges ? "Discard your changes to the entries of “\(item.lastPathComponent)”?" : nil
         }

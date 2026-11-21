@@ -12,6 +12,9 @@ final class WindowManager: NSObject, NSWindowDelegate {
     /// For windows that hold unapplied edits: returns the question to ask before closing
     /// (⌘W or the close button), or nil when there's nothing to lose.
     var unappliedChanges: [String: @MainActor () -> String?] = [:]
+    /// For windows whose change is being applied: true while closing would leave it running
+    /// with nowhere to report. The close button and ⌘W beep until it ends.
+    var busy: [String: @MainActor () -> Bool] = [:]
     private var alerts = 0
 
     /// Runs a modal alert as a regular, frontmost app, without blocking other commands.
@@ -261,6 +264,10 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     /// A window with unapplied edits asks first; Keep Editing is the default.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if let id = sender.identifier?.rawValue, busy[id]?() == true {
+            NSSound.beep()
+            return false
+        }
         guard let id = sender.identifier?.rawValue, let question = unappliedChanges[id]?() else { return true }
         let alert = NSAlert()
         alert.messageText = question
@@ -308,6 +315,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
         unappliedChanges[id] = nil
+        busy[id] = nil
         if let tabs = window.contentViewController as? NSTabViewController {
             UserDefaults.standard.set(tabs.selectedTabViewItemIndex, forKey: "settingsTab")
         }

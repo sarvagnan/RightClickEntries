@@ -340,7 +340,7 @@ struct TemplatesPane: View {
         pending += sources.map(\.lastPathComponent)
         let selectionAtStart = selection
         Task {
-            let (created, addedNames, failure) = await Task.detached { () -> ([UndoStep], [String], Error?) in
+            let copying = { await Task.detached { () -> ([UndoStep], [String], Error?) in
                 var created: [UndoStep] = []
                 var names: [String] = []
                 do {
@@ -356,7 +356,14 @@ struct TemplatesPane: View {
                 } catch {
                     return (created, names, error)
                 }
-            }.value
+            }.value }
+            // Shows in progress, and Quit asks, while big files copy in.
+            let title = sources.count == 1 ? "Add Template" : "Add \(sources.count) Templates"
+            let (created, addedNames, failure) = if let jobs = AppModel.current?.jobs {
+                await jobs.track(title) { await copying() }
+            } else {
+                await copying()
+            }
             adding -= sources.count
             pending.removeAll { name in sources.contains { $0.lastPathComponent == name } }
             recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created)
@@ -711,7 +718,7 @@ struct GeneralSettings: View {
             loginNote = service.status == .requiresApproval
                 ? "Allow Finder Tools in System Settings ▸ General ▸ Login Items to finish." : nil
         } catch {
-            loginNote = "Couldn’t change the login item: \(error.localizedDescription)"
+            loginNote = "Couldn’t change the login item: \(error.localizedDescription) Try again, or add Finder Tools in System Settings ▸ General ▸ Login Items & Extensions."
             opensAtLogin = service.status == .enabled
         }
     }

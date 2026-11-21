@@ -351,6 +351,7 @@ struct RenameView: View {
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(model.isRenaming)
                 Button("Rename") { onRename(model.plan) }
                     .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .accessibilityIdentifier("rename-apply")
@@ -361,16 +362,28 @@ struct RenameView: View {
         .onAppear { model.undoManager = undoManager }
         // The window's gone (after asking), so its unfinished preset name goes too.
         .onDisappear { NamePopover.clearDraft(model.presetDraftKey) }
-        .windowMenu("Rename", lockedWhile: model.isRenaming, extra: [
+        // Stop Renaming is always there, dimmed unless a rename runs; the rest dims while one does.
+        .windowMenu("Rename", (model.isRenaming ? WindowMenu.dimmed(renameMenu) : renameMenu) + [
             .divider("stop"),
-            .button("Stop Renaming", key: ".") { stopRenaming() },
-        ], renameMenu)
+            .button("Stop Renaming", key: ".", enabled: model.isRenaming) { stopRenaming() },
+        ])
         .toolbar {
             ToolbarItemGroup {
                 presetsMenu
                 addStepMenu
             }
         }
+    }
+
+    /// One of the current step's pickers as a submenu of checked choices.
+    private func stepOption<Value: Hashable>(_ name: String, kinds: [EditableRule.Kind], _ values: [Value],
+                                             _ key: WritableKeyPath<EditableRule, Value>, title: KeyPath<Value, String>) -> WindowMenu.Item {
+        let index = model.currentStepIndex.flatMap { kinds.contains(model.rules[$0].kind) ? $0 : nil }
+        return .menu(name, enabled: index != nil, values.map { value in
+            WindowMenu.Item(id: "\(name)-\(value)", title: value[keyPath: title],
+                            checked: index.map { model.rules[$0][keyPath: key] == value } ?? false,
+                            action: { if let index { model.rules[index][keyPath: key] = value } })
+        })
     }
 
     private func stopRenaming() {
@@ -388,6 +401,10 @@ struct RenameView: View {
                     if let index = model.currentStepIndex { model.rules[index].kind = kind }
                 }
             }),
+            // The current step's own pickers (Position, Case, Date), dimmed for steps without them.
+            stepOption("Position", kinds: [.insert, .remove, .sequence], RenamePosition.allCases, \.position, title: \.title),
+            stepOption("Case", kinds: [.changeCase], TextCase.allCases, \.textCase, title: \.title),
+            stepOption("Date From", kinds: [.date], DateSource.allCases, \.dateSource, title: \.title),
             .button("Move Step Up", key: .upArrow, modifiers: [.command, .option],
                     enabled: (model.currentStepIndex ?? 0) > 0) { model.moveCurrentStep(by: -1) },
             .button("Move Step Down", key: .downArrow, modifiers: [.command, .option],
@@ -514,7 +531,7 @@ private struct StepRow: View {
     @State private var showingOptions = false
     /// The Start field's text, so something that isn't a number can be pointed out, not dropped.
     @State private var startText: String?
-    private var startInvalid: Bool { startText.map { Int($0.trimmingCharacters(in: .whitespaces)) == nil } ?? false }
+    private var startInvalid: Bool { startText.map { (Int($0.trimmingCharacters(in: .whitespaces)) ?? -1) < 0 } ?? false }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -545,7 +562,7 @@ private struct StepRow: View {
                 .menuIndicator(.hidden)
                 .help("Move or remove this step")
                 .fixedSize()
-                .accessibilityLabel("Step options")
+                .accessibilityLabel("Move or remove step \(number)")
                 Button(action: remove) { Image(systemName: "minus.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.borderless)
                     .foregroundStyle(Color.secondaryText)

@@ -130,8 +130,27 @@ final class JobCenter {
         redoStack.removeAll()
     }
 
+    /// An undo or redo is running: Undo and Redo wait for it, so the same change isn't
+    /// reversed twice.
+    private(set) var undoing = false
+
+    /// Work that runs outside `runReporting` (a script, an undo or redo, a template copy) but
+    /// should still show in progress, offer Stop when it can (`cancel`), and make Quit ask.
+    func track<T>(_ title: String, cancel: CancelFlag? = nil, _ work: () async -> T) async -> T {
+        let job = Job(title: title, fraction: nil, cancel: cancel ?? CancelFlag(), canStop: cancel != nil)
+        jobs.append(job)
+        defer { jobs.removeAll { $0.id == job.id } }
+        return await work()
+    }
+
     func undoLast() async {
-        guard let entry = journal.entries.last else { return }
+        guard !undoing, let entry = journal.entries.last else { return }
+        undoing = true
+        defer { undoing = false }
+        await track("Undo \(entry.title)") { await reverseLast(entry) }
+    }
+
+    private func reverseLast(_ entry: JournalEntry) async {
         if let commands = entry.adminUndo, !commands.isEmpty {
             do {
                 try await Task.detached { try Admin.run(commands, reason: "Finder Tools needs to undo “\(entry.title)”.") }.value
@@ -155,7 +174,13 @@ final class JobCenter {
 
     /// Re-applies the operation undone last, which can then be undone again.
     func redoLast() async {
-        guard let entry = redoStack.last else { return }
+        guard !undoing, let entry = redoStack.last else { return }
+        undoing = true
+        defer { undoing = false }
+        await track("Redo \(entry.title)") { await reapplyLast(entry) }
+    }
+
+    private func reapplyLast(_ entry: JournalEntry) async {
         if let commands = entry.adminUndo, !commands.isEmpty {
             do {
                 try await Task.detached { try Admin.run(commands, reason: "Finder Tools needs to redo “\(entry.title)”.") }.value

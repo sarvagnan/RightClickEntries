@@ -568,6 +568,8 @@ extension Color {
 @MainActor @Observable
 final class DraftState {
     var question: String?
+    /// The window's change is being applied: it can't be closed or cancelled until it ends.
+    var busy = false
 }
 
 /// A light gray card; with Increase Contrast it also gets an edge, as the system's own

@@ -68,13 +68,13 @@ struct MenuBarCommands: Commands {
                 Task { await app.jobs.undoLast() }
             }
             .keyboardShortcut("z", modifiers: [.command, .option])
-            .disabled(last == nil)
+            .disabled(last == nil || app.jobs.undoing)
             let redo = app.jobs.redoable
             Button(redo.map { $0.redoTitle(" in Finder") } ?? "Redo File Change") {
                 Task { await app.jobs.redoLast() }
             }
             .keyboardShortcut("z", modifiers: [.command, .option, .shift])
-            .disabled(redo == nil)
+            .disabled(redo == nil || app.jobs.undoing)
             Button("Undo History") { app.showMain(.undo) }
             Button("Clear Undo History…") { app.confirmClearUndo() }
                 .disabled(last == nil)
@@ -83,20 +83,21 @@ struct MenuBarCommands: Commands {
         CommandGroup(after: .pasteboard) {
             Divider()
             Menu("Find") {
-                // In script output, Find searches the output; elsewhere it finds a command.
-                if app.keyWindowID?.hasPrefix("script-") == true {
-                    Button("Find…") { Self.findPanel(.showFindInterface) }
-                        .keyboardShortcut("f")
-                    Button("Find Next") { Self.findPanel(.nextMatch) }
-                        .keyboardShortcut("g")
-                    Button("Find Previous") { Self.findPanel(.previousMatch) }
-                        .keyboardShortcut("g", modifiers: [.command, .shift])
-                    Divider()
-                    Button("Find Command…") { app.request(.focusSearch, in: .guide) }
-                } else {
-                    Button("Find Command…") { app.request(.focusSearch, in: .guide) }
-                        .keyboardShortcut("f")
-                }
+                // Find… searches script output (dimmed elsewhere); ⌘F goes to it there and to
+                // Find Command… otherwise. The items stay the same either way.
+                let output = app.keyWindowID?.hasPrefix("script-") == true
+                Button("Find…") { Self.findPanel(.showFindInterface) }
+                    .keyboardShortcut(output ? KeyboardShortcut("f") : nil)
+                    .disabled(!output)
+                Button("Find Next") { Self.findPanel(.nextMatch) }
+                    .keyboardShortcut("g")
+                    .disabled(!output)
+                Button("Find Previous") { Self.findPanel(.previousMatch) }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(!output)
+                Divider()
+                Button("Find Command…") { app.request(.focusSearch, in: .guide) }
+                    .keyboardShortcut(output ? nil : KeyboardShortcut("f"))
                 // The Clear Search buttons: the Add Command picker's while it's open, else the Guide's.
                 Button("Clear Search") { if pickerSearch.isEmpty { guideSearch = "" } else { pickerSearch = "" } }
                     .disabled(guideSearch.isEmpty && pickerSearch.isEmpty)
@@ -161,18 +162,15 @@ struct MenuBarCommands: Commands {
             .disabled(fixes.isEmpty)
             // Operations running in the background, as in the progress window and the menu bar
             // item; ⌘. stops the first unless a command window's own Stop is in front.
-            // With nothing running, a dimmed Stop keeps the group in place.
+            // One Stop for the oldest operation that can stop (the progress window lists them
+            // all), dimmed when there's none, so the menu keeps its shape.
             Divider()
-            if app.jobs.jobs.isEmpty {
-                Button("Stop") {}
-                    .disabled(true)
-            } else {
-                ForEach(Array(app.jobs.jobs.enumerated()), id: \.element.id) { index, job in
-                    Button("Stop \(job.title)") { job.cancel.cancel() }
-                        .disabled(!job.canStop)
-                        .keyboardShortcut(index == 0 && app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
-                }
-            }
+            let stoppable = app.jobs.jobs.first(where: \.canStop)
+            Button(stoppable.map { "Stop \($0.title)" } ?? "Stop") { stoppable?.cancel.cancel() }
+                .disabled(stoppable == nil)
+                .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
+            Button("Show Progress") { app.showProgress() }
+                .disabled(app.jobs.jobs.isEmpty)
             Divider()
         }
 
@@ -202,10 +200,11 @@ struct MenuBarCommands: Commands {
             Button("Add a Keyboard Shortcut for \(app.guideCommand?.plainTitle ?? "Command")…") { app.showSettings(.shortcuts) }
                 .disabled(app.section != .guide || !HotKeyCommand.allCases.contains { $0.builtIn == app.guideCommand })
             Divider()
-            // The frontmost command window's own page in the Command Guide (its ? button).
-            if let command = app.keyWindowID.flatMap({ app.windowCommands[$0] }) {
-                Button("\(command.plainTitle) Help") { app.showGuide(command) }
-            }
+            // The frontmost command window's own page in the Command Guide (its ? button),
+            // dimmed when no command window is in front.
+            let command = app.keyWindowID.flatMap { app.windowCommands[$0] }
+            Button(command.map { "\($0.plainTitle) Help" } ?? "Command Window Help") { command.map { app.showGuide($0) } }
+                .disabled(command == nil)
             Button("Set Shortcuts for Services…") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
             }
@@ -251,13 +250,14 @@ private struct UndoCommands: View {
             if window.undo != nil { TextEditingState.send(Selector(("undo:"))) } else { Task { await app.jobs.undoLast() } }
         }
         .keyboardShortcut("z")
-        .disabled(window.undo == nil && file == nil)
+        // An undo already running finishes first.
+        .disabled(window.undo == nil && (file == nil || app.jobs.undoing))
         let fileRedo = window.redo == nil && window.undo == nil && !typing ? app.jobs.redoable : nil
         Button(window.redo ?? fileRedo?.redoTitle() ?? "Redo") {
             if window.redo != nil { TextEditingState.send(Selector(("redo:"))) } else { Task { await app.jobs.redoLast() } }
         }
         .keyboardShortcut("z", modifiers: [.command, .shift])
-        .disabled(window.redo == nil && fileRedo == nil)
+        .disabled(window.redo == nil && (fileRedo == nil || app.jobs.undoing))
     }
 }
 
@@ -320,6 +320,19 @@ private struct RuleCommands: View {
             Toggle("Any", isOn: Binding(get: { match == .any }, set: { _ in editor.setSelectedMatch(.any) }))
         }
         .disabled(!editing || (editor.selectedRule?.visibility.conditions.count ?? 0) < 2)
+        // Each condition row's first picker: what it tests.
+        Menu("Change Condition") {
+            let conditions = editor.selectedRule?.visibility.conditions ?? []
+            ForEach(Array(conditions.enumerated()), id: \.offset) { index, condition in
+                Menu("\(index + 1). \(condition.title)") {
+                    ForEach(ConditionField.allCases, id: \.self) { field in
+                        Toggle(field.rawValue, isOn: Binding(get: { ConditionField(condition) == field },
+                                                            set: { _ in editor.changeCondition(at: index, to: field) }))
+                    }
+                }
+            }
+        }
+        .disabled(!editing || (editor.selectedRule?.visibility.conditions.isEmpty ?? true))
         Menu("Remove Condition") {
             let conditions = editor.selectedRule?.visibility.conditions ?? []
             ForEach(Array(conditions.enumerated()), id: \.offset) { index, condition in

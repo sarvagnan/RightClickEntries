@@ -446,6 +446,8 @@ final class GradingTests: XCTestCase, FinderDriving {
         flow.step("pasted a digest", caused: true, core, focus: focused(in: host), value: paste.stringValue)
         capture(sums, "flow-checksums-04-mismatch")
         sums.typeKey("w", modifierFlags: .command)
+        // Closing with a pasted checksum asks first.
+        dismissSaveQuestion()
         flow.save(into: self)
     }
 

@@ -85,6 +85,7 @@ struct TransferConflictView: View {
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(running)
                 if running { ProgressView().controlSize(.small) }
                 Button(plan.mode.verb) { start() }
                     .keyboardShortcut(.defaultAction).tint(.accentFill)
@@ -93,19 +94,22 @@ struct TransferConflictView: View {
             }
         }
         .frame(minWidth: 600, minHeight: 380)
+        .onChange(of: running) { draft.busy = running }
         .onChange(of: plan, initial: true) {
             if original == nil { original = plan }
             draft.question = plan == original ? nil : "Discard your choices for the \(plan.mode == .copy ? "copy" : "move")?"
         }
         .windowMenu(plan.mode == .copy ? "Copy" : "Move", lockedWhile: running, [
-            .menu("For All Clashes", ([ConflictChoice.keepBoth, .replace, .replaceIfNewer, .skip]
-                                     + (conflicts.contains(where: \.canMerge) ? [.merge] : [])).map { choice in
-                .toggle(choice == .merge ? "Merge Folders" : choice.title, isOn: applyAllBinding.wrappedValue == choice) {
+            // Merge Folders is always listed, dimmed unless folders clash.
+            .menu("For All Clashes", [ConflictChoice.keepBoth, .replace, .replaceIfNewer, .skip, .merge].map { choice in
+                .toggle(choice == .merge ? "Merge Folders" : choice.title, isOn: applyAllBinding.wrappedValue == choice,
+                        enabled: choice != .merge || conflicts.contains(where: \.canMerge)) {
                     applyAllBinding.wrappedValue = choice
                 }
             }),
-            .menu("For Selected Clashes", enabled: !selection.isEmpty, selectedChoices(selection).map { choice in
-                .toggle(choice == .merge ? "Merge Folders" : choice.title, isOn: shared(selection) == choice) {
+            .menu("For Selected Clashes", enabled: !selection.isEmpty, [ConflictChoice.keepBoth, .replace, .replaceIfNewer, .skip, .merge].map { choice in
+                .toggle(choice == .merge ? "Merge Folders" : choice.title, isOn: shared(selection) == choice,
+                        enabled: selectedChoices(selection).contains(choice)) {
                     apply(choice, to: selection)
                 }
             }),

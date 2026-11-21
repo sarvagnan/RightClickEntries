@@ -334,7 +334,7 @@ private struct EntryEditor: View {
         Form {
             Section {
                 HStack {
-                    Picker("Type", selection: $entry.allow) {
+                    Picker("Allow or deny", selection: $entry.allow) {
                         Text("Allow").tag(true)
                         Text("Deny").tag(false)
                     }

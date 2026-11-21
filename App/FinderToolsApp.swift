@@ -151,30 +151,30 @@ struct StatusMenu: View {
     let app: AppModel
 
     var body: some View {
-        if app.health.hasFailures {
-            Button("Setup Needs Attention") { app.showSetup() }
-            Divider()
-        }
-        if !app.jobs.jobs.isEmpty {
-            Section("In Progress") {
-                ForEach(app.jobs.jobs) { job in
-                    Button("Stop \(job.title)" + (job.fraction.map { " (\(Int($0 * 100))%)" } ?? "")) {
-                        job.cancel.cancel()
-                    }
-                    .disabled(!job.canStop)
-                }
+        // The same items every time, dimmed when they don't apply.
+        Button(app.health.hasFailures ? "Setup Needs Attention" : "Setup Is Ready") { app.showSetup() }
+        Divider()
+        Section("In Progress") {
+            if app.jobs.jobs.isEmpty {
+                Button("Nothing Running") {}.disabled(true)
             }
-            Divider()
+            ForEach(app.jobs.jobs) { job in
+                Button("Stop \(job.title)" + (job.fraction.map { " (\(Int($0 * 100))%)" } ?? "")) {
+                    job.cancel.cancel()
+                }
+                .disabled(!job.canStop)
+            }
         }
-        if let last = app.jobs.undoable.last {
-            // The same shortcuts as Edit ▸ Undo/Redo … in Finder, so one action has one shortcut.
-            Button(last.undoTitle()) { Task { await app.jobs.undoLast() } }
-                .keyboardShortcut("z", modifiers: [.command, .option])
-        }
-        if let redo = app.jobs.redoable {
-            Button(redo.redoTitle()) { Task { await app.jobs.redoLast() } }
-                .keyboardShortcut("z", modifiers: [.command, .option, .shift])
-        }
+        Divider()
+        // The same shortcuts as Edit ▸ Undo/Redo … in Finder, so one action has one shortcut.
+        let last = app.jobs.undoable.last
+        Button(last?.undoTitle() ?? "Undo") { Task { await app.jobs.undoLast() } }
+            .keyboardShortcut("z", modifiers: [.command, .option])
+            .disabled(last == nil || app.jobs.undoing)
+        let redo = app.jobs.redoable
+        Button(redo?.redoTitle() ?? "Redo") { Task { await app.jobs.redoLast() } }
+            .keyboardShortcut("z", modifiers: [.command, .option, .shift])
+            .disabled(redo == nil || app.jobs.undoing)
         Button("Undo History") { app.showMain(.undo) }
         Divider()
         Menu("Finder Selection") { FinderSelectionMenu(app: app) }
