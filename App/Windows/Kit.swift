@@ -537,6 +537,21 @@ extension View {
     func rowSecondaryText() -> some View { modifier(RowSecondaryText()) }
 }
 
+/// A status colour on a list row's symbol: the colour normally, and white on a selected (accent)
+/// row, where green or red on blue falls to about 1.3:1.
+private struct RowStatusColor: ViewModifier {
+    let color: Color
+    @Environment(\.backgroundProminence) private var prominence
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(prominence == .increased ? Color.white : color)
+    }
+}
+
+extension View {
+    func rowStatusColor(_ color: Color) -> some View { modifier(RowStatusColor(color: color)) }
+}
+
 extension NSItemProvider {
     /// What Copy puts on the pasteboard for a file, as Finder does: the file itself, so it
     /// can be pasted into a Finder window, plus its path as text for Terminal and editors.

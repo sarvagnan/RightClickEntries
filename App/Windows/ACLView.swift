@@ -227,7 +227,7 @@ struct ACLView: View {
                                 Text(entry.allow ? "Allow" : "Deny").font(.caption.weight(.semibold))
                             } icon: {
                                 Image(systemName: entry.allow ? "checkmark.circle.fill" : "minus.circle.fill")
-                                    .foregroundStyle(entry.allow ? Color.successText : Color.dangerText)
+                                    .rowStatusColor(entry.allow ? Color.successText : Color.dangerText)
                             }
                             .frame(width: 64, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
