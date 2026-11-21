@@ -422,7 +422,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         pasteboard.clearContents()
         pasteboard.writeObjects([URL(filePath: "\(Self.fixtures)/abc.txt") as NSURL])
         clearPasteboard()
-        XCTAssertTrue(NSPerformService("Finder Tools: Copy POSIX Path", pasteboard), "The service isn’t registered")
+        XCTAssertTrue(NSPerformService("RightClickTools: Copy POSIX Path", pasteboard), "The service isn’t registered")
         try expectPasteboard("\(Self.fixtures)/abc.txt")
     }
 
@@ -477,7 +477,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         main.typeKey("2", modifierFlags: .command)
         XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "⌘2 didn’t show Scripts")
         bar.menuBarItems["Help"].click()
-        host.menuItems["Finder Tools Help"].click()
+        host.menuItems["RightClickTools Help"].click()
         XCTAssertTrue(main.descendants(matching: .any)["guide-copyPath"].waitForExistence(timeout: 5), "Help didn’t open the Command Guide")
         // The Rule menu acts on the editor: add an item to the new rule, then undo it.
         main.typeKey("1", modifierFlags: .command)
@@ -552,7 +552,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         finder.typeKey(.escape, modifierFlags: [])
 
         // Opening the app again, the way Finder or Spotlight does, shows the window.
-        NSWorkspace.shared.openApplication(at: URL(filePath: "/Applications/FinderTools.app"),
+        NSWorkspace.shared.openApplication(at: URL(filePath: "/Applications/RightClickTools.app"),
                                            configuration: NSWorkspace.OpenConfiguration())
         let reopened = hostWindow("main")
         selectSection("scripts", in: reopened)

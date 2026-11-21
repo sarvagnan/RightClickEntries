@@ -20,7 +20,7 @@ extension FinderDriving {
             let statusItem = host.statusItems.firstMatch
             XCTAssertTrue(statusItem.waitForExistence(timeout: 10))
             statusItem.click()
-            statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Open Finder Tools'")).firstMatch.click()
+            statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Open RightClickTools'")).firstMatch.click()
         }
         let window = hostWindow("main")
         selectSection(section, in: window)

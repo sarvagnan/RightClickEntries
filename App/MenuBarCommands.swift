@@ -454,7 +454,7 @@ private struct HelpMenuItems: View {
     let app: AppModel
 
     var body: some View {
-        Button("Finder Tools Help") { app.showGuide() }
+        Button("RightClickTools Help") { app.showGuide() }
         Divider()
         // The Command Guide's buttons for the command it shows.
         Button("Show \(app.guideCommand?.plainTitle ?? "Command") in Finder Menu Editor") { app.showMain(.menu) }

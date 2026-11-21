@@ -165,7 +165,7 @@ final class JobCenter {
     private func reverseLast(_ entry: JournalEntry) async {
         if let commands = entry.adminUndo, !commands.isEmpty {
             do {
-                try await Task.detached { try Admin.run(commands, reason: "Finder Tools needs to undo “\(entry.title)”.") }.value
+                try await Task.detached { try Admin.run(commands, reason: "RightClickTools needs to undo “\(entry.title)”.") }.value
                 journal.remove(entry.id)
                 if let redo = entry.adminReversal { redoStack.append(redo) }
             } catch let failure as Admin.Failure where failure.cancelled {
@@ -196,7 +196,7 @@ final class JobCenter {
     private func reapplyLast(_ entry: JournalEntry) async {
         if let commands = entry.adminUndo, !commands.isEmpty {
             do {
-                try await Task.detached { try Admin.run(commands, reason: "Finder Tools needs to redo “\(entry.title)”.") }.value
+                try await Task.detached { try Admin.run(commands, reason: "RightClickTools needs to redo “\(entry.title)”.") }.value
                 redoStack.removeLast()
                 if let again = entry.adminReversal { journal.append(again) }
             } catch let failure as Admin.Failure where failure.cancelled {

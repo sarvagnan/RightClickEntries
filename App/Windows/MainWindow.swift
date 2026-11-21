@@ -2,7 +2,7 @@ import AppKit
 import FinderToolsCore
 import SwiftUI
 
-/// The sections of the main Finder Tools window.
+/// The sections of the main RightClickTools window.
 enum MainSection: String, CaseIterable, Identifiable {
     case menu, scripts, templates, shortcuts, undo, setup, guide, general
 

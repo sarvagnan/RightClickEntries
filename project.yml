@@ -32,35 +32,35 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Finder Tools
+        CFBundleDisplayName: RightClickTools
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleName: Finder Tools
-        NSAppleEventsUsageDescription: Finder Tools asks Finder which items are selected when you choose a command from its Finder Selection menu or press one of its keyboard shortcuts.
+        CFBundleName: RightClickTools
+        NSAppleEventsUsageDescription: RightClickTools asks Finder which items are selected when you choose a command from its Finder Selection menu or press one of its keyboard shortcuts.
         NSServices:
-          - NSMenuItem: { default: "Finder Tools: Copy POSIX Path" }
+          - NSMenuItem: { default: "RightClickTools: Copy POSIX Path" }
             NSMessage: copyPOSIXPath
-            NSPortName: FinderTools
+            NSPortName: RightClickTools
             NSSendFileTypes: [public.item]
             NSRequiredContext: {}
-          - NSMenuItem: { default: "Finder Tools: Batch Rename…" }
+          - NSMenuItem: { default: "RightClickTools: Batch Rename…" }
             NSMessage: batchRename
-            NSPortName: FinderTools
+            NSPortName: RightClickTools
             NSSendFileTypes: [public.item]
             NSRequiredContext: {}
-          - NSMenuItem: { default: "Finder Tools: Checksums…" }
+          - NSMenuItem: { default: "RightClickTools: Checksums…" }
             NSMessage: checksums
-            NSPortName: FinderTools
+            NSPortName: RightClickTools
             NSSendFileTypes: [public.data]
             NSRequiredContext: {}
-          - NSMenuItem: { default: "Finder Tools: Show Sizes…" }
+          - NSMenuItem: { default: "RightClickTools: Show Sizes…" }
             NSMessage: showSizes
-            NSPortName: FinderTools
+            NSPortName: RightClickTools
             NSSendFileTypes: [public.folder]
             NSRequiredContext: {}
-          - NSMenuItem: { default: "Finder Tools: Compress to ZIP" }
+          - NSMenuItem: { default: "RightClickTools: Compress to ZIP" }
             NSMessage: compressZIP
-            NSPortName: FinderTools
+            NSPortName: RightClickTools
             NSSendFileTypes: [public.item]
             NSRequiredContext: {}
         CFBundleURLTypes:
@@ -74,6 +74,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools
+        # The app is named RightClickTools; the targets and identifiers keep the old name.
+        PRODUCT_NAME: RightClickTools
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # A slightly deeper blue than the system's in Light, so white labels on accent
         # fills (default buttons, selected segments) reach 4.5:1; Dark keeps the system blue.
@@ -88,7 +90,7 @@ targets:
     info:
       path: Extension/Info.plist
       properties:
-        CFBundleDisplayName: Finder Tools
+        CFBundleDisplayName: RightClickTools
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:

@@ -1,10 +1,12 @@
-# Finder Tools
+# RightClickTools
 
 A native macOS app that adds file tools to Finder's right-click menu and toolbar, built for personal use. The full plan is in [docs/plan.html](docs/plan.html).
 
+The app was called Finder Tools at first. Only its name changed: the project, targets, bundle identifiers, `findertools://` links and the `~/Library/Application Support/FinderTools` folder keep the old name.
+
 ## Layout
 
-- `App/`: the Finder Tools app: a main window for editing everything, a menu bar item, and the windows Finder's commands open. It isn't sandboxed and does all the work.
+- `App/`: the RightClickTools app: a main window for editing everything, a menu bar item, and the windows Finder's commands open. It isn't sandboxed and does all the work.
 - `Extension/`: the Finder Sync extension. It's sandboxed, only builds menus and forwards clicks over `findertools://`.
 - `Packages/FinderToolsCore/`: the shared models and engines, with no UI.
 - `project.yml`: the XcodeGen spec. `FinderTools.xcodeproj` and the Info.plists are generated from it and not committed.
@@ -32,9 +34,9 @@ A native macOS app that adds file tools to Finder's right-click menu and toolbar
 | Expand | archives only |
 | Copy To / Move To ▸ recent folders, Choose Folder… (conflict choices, merge, optional SHA-256 verify) | a selection |
 
-## The Finder Tools window
+## The RightClickTools window
 
-Open Finder Tools from /Applications or Spotlight, with its own global shortcut, or with **Open Finder Tools…** in its menu bar item. While the window is open the app has a Dock icon; closing it leaves just the menu bar item. The sidebar has:
+Open RightClickTools from /Applications or Spotlight, with its own global shortcut, or with **Open RightClickTools…** in its menu bar item. While the window is open the app has a Dock icon; closing it leaves just the menu bar item. The sidebar has:
 
 - **Finder Menu:** the rules editor described below.
 - **Scripts:** the scripts in the Scripts folder. Create one (shell, Python or AppleScript), then set its menu title, its icon (picked from a grid), which selections, file types and menus it shows for, and whether its output window opens always or only when it fails. These options are saved in the script's `.json` file.
@@ -43,12 +45,12 @@ Open Finder Tools from /Applications or Spotlight, with its own global shortcut,
 - **Setup:** the health checks below, with a summary at the top.
 - **Command Guide:** what each command does, how it does it, whether it can be undone and when it asks for an administrator. The ⓘ next to items in Finder Menu, the descriptions in its Add Command picker and the **?** button in every command window open it.
 
-While a Finder Tools window is open, the app's menu bar has every command the windows have:
+While a RightClickTools window is open, the app's menu bar has every command the windows have:
 - **File:** New Rule ⌘N, New Script, Add Template Files… ⌥⌘N; for the selected script or template, Open in <editor> ⌘O, Show in Finder ⇧⌘R, Rename, Duplicate and Move to Trash; and the Scripts and Templates folders.
 - **Edit:** Undo and Redo for text and for changes in Finder Menu; Undo <operation> in Finder ⌥⌘Z and Redo ⇧⌥⌘Z for file operations, Undo History… and Clear Undo History; Find Command… ⌘F (the Command Guide's search); Spelling and Grammar, Substitutions, Transformations and Speech for text fields.
 - **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘6, Show/Hide Menu Preview ⌥⌘P, Make Text Bigger ⌘+ / Smaller ⌘− / Actual Size ⌘0 (enlarges what you read in every window: the Guide, previews, tables and output), and Check Setup Again ⌘R.
 - **Rule** (the Finder Menu editor): Add Command… ⇧⌘K, Add App…, Add Script, Add Submenu…, Add Separator, Add Condition; Move Item Up/Down ⌥⌘↑/↓, Hide Item's Icon, Remove Item; Turn Rule On/Off, Duplicate Rule ⌘D, Delete Rule; Reset Finder Menu to Standard…, which asks first.
-- **Help:** Finder Tools Help opens the Command Guide. A page's context menu copies a link to it (`findertools://guide/<command>`).
+- **Help:** RightClickTools Help opens the Command Guide. A page's context menu copies a link to it (`findertools://guide/<command>`).
 
 While a command window (Rename, Show Sizes, Checksums, Access Control, Compare Folders, script output, Dates, Permissions) is in front, the menu bar's fifth menu holds that window's commands instead of Rule. Help ▸ Keyboard Shortcuts lists every shortcut. Adding, renaming, duplicating or trashing templates and scripts, and changing a script's options, can be undone with Edit ▸ Undo.
 
@@ -58,7 +60,7 @@ Every window reopens at the size and place you last left it.
 
 **Settings…** (⌘,) opens a separate Settings window with two tabs:
 - **General:** open at login, keep in Dock, whether the menu bar item shows, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
-- **Shortcuts:** global keyboard shortcuts for Finder Tools commands, and one that opens Finder Tools.
+- **Shortcuts:** global keyboard shortcuts for RightClickTools commands, and one that opens RightClickTools.
 
 The app remembers its section, sidebar, selected rule, Guide page and selections between launches.
 
@@ -84,7 +86,7 @@ Some changes need an administrator:
 - changing an item's owner or group;
 - changing permissions or ACLs on items you don't own.
 
-For these, Finder Tools asks with the standard macOS administrator prompt each time, then runs just those commands as root. They're written to a private temporary script, and no root process stays running.
+For these, RightClickTools asks with the standard macOS administrator prompt each time, then runs just those commands as root. They're written to a private temporary script, and no root process stays running.
 
 Undo works for owner, permission and ACL changes, and asks for the password again. Because the app is ad-hoc signed, macOS shows its own generic wording in the prompt, including a note that it couldn't verify the script.
 
@@ -103,7 +105,7 @@ Compare Folders… lists the differences and syncs in one of these modes:
 
 ### Undo
 
-Renames, date and permission changes, archives, copies and moves can be undone until Finder Tools quits. The history is kept in memory only, like undo in other Mac apps; macOS itself doesn't record changes made by other apps, so nothing else can reverse them. **Undo <operation>** in the menu bar, or the Undo section, reverses the latest one:
+Renames, date and permission changes, archives, copies and moves can be undone until RightClickTools quits. The history is kept in memory only, like undo in other Mac apps; macOS itself doesn't record changes made by other apps, so nothing else can reverse them. **Undo <operation>** in the menu bar, or the Undo section, reverses the latest one:
 - created items go to the Trash rather than being deleted;
 - items a copy or move replaced come back out of the Trash.
 
@@ -113,7 +115,7 @@ Long jobs show progress in the menu bar and, after a second, in a small progress
 
 The host app writes the menu to `~/Library/Application Support/FinderTools/MenuConfig.json`, and New File templates live in `Templates/` next to it. Add, remove or rename a template and the menu updates. The sandboxed extension reads that folder through a read-only `temporary-exception` entitlement, because an App Group needs a Team ID.
 
-Finder Tools keeps no log of what it does. Successes are silent, as with Finder's own commands; a failure shows as a notification. The menu bar icon switches to a warning triangle when a Setup check needs attention. Setup checks:
+RightClickTools keeps no log of what it does. Successes are silent, as with Finder's own commands; a failure shows as a notification. The menu bar icon switches to a warning triangle when a Setup check needs attention. Setup checks:
 - that the extension is enabled;
 - which copy of the app macOS loads;
 - that the app and extension versions match;

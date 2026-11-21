@@ -6,7 +6,7 @@ import SwiftUI
 struct FinderToolsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     /// General ▸ Show in menu bar. When it’s off, the app opens from Applications, Spotlight or
-    /// its Open Finder Tools shortcut, and long jobs still show the progress window.
+    /// its Open RightClickTools shortcut, and long jobs still show the progress window.
     @AppStorage("showsMenuBarItem") private var showsMenuBarItem = true
 
     var body: some Scene {
@@ -15,8 +15,8 @@ struct FinderToolsApp: App {
         } label: {
             Image(systemName: appDelegate.app.needsAttention ? "exclamationmark.triangle"
                 : appDelegate.app.isBusy ? "arrow.triangle.2.circlepath" : "folder.badge.gearshape")
-                .accessibilityLabel(appDelegate.app.needsAttention ? "Finder Tools needs attention"
-                    : appDelegate.app.isBusy ? "Finder Tools is working" : "Finder Tools")
+                .accessibilityLabel(appDelegate.app.needsAttention ? "RightClickTools needs attention"
+                    : appDelegate.app.isBusy ? "RightClickTools is working" : "RightClickTools")
         }
         .commands { MenuBarCommands(app: appDelegate.app) }
     }
@@ -186,13 +186,13 @@ struct StatusMenu: View {
         Divider()
         Menu("Finder Selection") { FinderSelectionMenu(app: app, flat: true) }
         Divider()
-        Button("Open Finder Tools") { app.showMain() }
+        Button("Open RightClickTools") { app.showMain() }
             .keyboardShortcut("o")
         Button("Command Guide") { app.showGuide() }
         Button("Settings…") { app.showSettings() }
             .keyboardShortcut(",")
         Divider()
-        Button("Quit Finder Tools") { NSApp.terminate(nil) }
+        Button("Quit RightClickTools") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }

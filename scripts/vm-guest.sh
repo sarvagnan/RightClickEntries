@@ -18,29 +18,29 @@ config="$(cat "$shared/run/configuration" 2>/dev/null || echo Debug)"
 finish() {
     local diag="$shared/run/diagnostics"
     pluginkit -mAvvv -p com.apple.FinderSync > "$diag/pluginkit.txt" 2>&1 || true
-    pgrep -lf FinderTools > "$diag/processes.txt" 2>&1 || true
+    pgrep -lf "RightClickTools|FinderTools" > "$diag/processes.txt" 2>&1 || true
     ls -la /Users/Shared/FinderToolsFixtures > "$diag/fixtures.txt" 2>&1 || true
     ls -laR ~/Library/Application\ Support/FinderTools > "$diag/support-folder.txt" 2>&1 || true
     cp -f ~/Library/Application\ Support/FinderTools/*.json "$diag/" 2>/dev/null || true
     pbpaste > "$diag/clipboard.txt" 2>&1 || true
     log show --last 15m --info --debug --style compact \
-        --predicate 'subsystem BEGINSWITH "local.findertools" OR process BEGINSWITH "FinderTools" OR process == "pkd"' \
+        --predicate 'subsystem BEGINSWITH "local.findertools" OR process BEGINSWITH "FinderTools" OR process == "RightClickTools" OR process == "pkd"' \
         > "$diag/log.txt" 2>&1 || true
     log show --last 120m --style compact --predicate 'subsystem == "local.findertools" AND category == "measure"' \
         > "$diag/measure.txt" 2>&1 || true
-    cp -f ~/Library/Logs/DiagnosticReports/*FinderTools* ~/Library/Logs/DiagnosticReports/Finder* "$diag/" 2>/dev/null || true
+    cp -f ~/Library/Logs/DiagnosticReports/*FinderTools* ~/Library/Logs/DiagnosticReports/*RightClickTools* ~/Library/Logs/DiagnosticReports/Finder* "$diag/" 2>/dev/null || true
     [ ! -d "$run/Tests.xcresult" ] || ditto "$run/Tests.xcresult" "$shared/run/Tests.xcresult"
 }
 trap finish EXIT
 
 # Install the app the same way scripts/install.sh does on a real Mac.
-s rm -rf /Applications/FinderTools.app
-s ditto "$run/products/$config/FinderTools.app" /Applications/FinderTools.app
-"$lsregister" -f /Applications/FinderTools.app
+s rm -rf /Applications/RightClickTools.app
+s ditto "$run/products/$config/RightClickTools.app" /Applications/RightClickTools.app
+"$lsregister" -f /Applications/RightClickTools.app
 # Right after boot the plug-in daemon can drop registrations, so retry until it's enabled.
 enabled=""
 for ((i = 0; i < 30; i++)); do
-    pluginkit -a /Applications/FinderTools.app/Contents/PlugIns/FinderToolsExtension.appex || true
+    pluginkit -a /Applications/RightClickTools.app/Contents/PlugIns/FinderToolsExtension.appex || true
     pluginkit -e use -i "$ext_id" || true
     if pluginkit -m -i "$ext_id" | grep -q '^+'; then enabled=1; break; fi
     sleep 2
@@ -90,7 +90,7 @@ loaded=""
 for attempt in 1 2 3; do
     # The plug-in daemon can drop the registration a little after boot, even after the loop
     # above saw it enabled, so register and enable again before each restart.
-    pluginkit -a /Applications/FinderTools.app/Contents/PlugIns/FinderToolsExtension.appex || true
+    pluginkit -a /Applications/RightClickTools.app/Contents/PlugIns/FinderToolsExtension.appex || true
     pluginkit -e use -i "$ext_id" || true
     killall Finder || true
     for ((i = 0; i < 60; i++)); do
@@ -109,9 +109,9 @@ xctestruns=(*.xctestrun)
 [ "${#xctestruns[@]}" -eq 1 ] || { echo 'Expected one xctestrun' >&2; exit 1; }
 # XCUITest resolves the host app through the xctestrun's target path. Point it at the
 # installed copy, and forget the build-products copy so only one app has this bundle ID.
-/usr/libexec/PlistBuddy -c "Set :FinderToolsUITests:UITargetAppPath /Applications/FinderTools.app" "${xctestruns[0]}"
-"$lsregister" -u "$run/products/$config/FinderTools.app" 2>/dev/null || true
-rm -rf "$run/products/$config/FinderTools.app"
+/usr/libexec/PlistBuddy -c "Set :FinderToolsUITests:UITargetAppPath /Applications/RightClickTools.app" "${xctestruns[0]}"
+"$lsregister" -u "$run/products/$config/RightClickTools.app" 2>/dev/null || true
+rm -rf "$run/products/$config/RightClickTools.app"
 only=()
 grading=()
 allowance=180

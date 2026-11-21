@@ -36,10 +36,10 @@ final class FinderSync: FIFinderSync {
 
     // MARK: Toolbar button
 
-    override var toolbarItemName: String { "Finder Tools" }
-    override var toolbarItemToolTip: String { "Finder Tools" }
+    override var toolbarItemName: String { "RightClickTools" }
+    override var toolbarItemToolTip: String { "RightClickTools" }
     override var toolbarItemImage: NSImage {
-        NSImage(systemSymbolName: "folder.badge.gearshape", accessibilityDescription: "Finder Tools")!
+        NSImage(systemSymbolName: "folder.badge.gearshape", accessibilityDescription: "RightClickTools")!
     }
 
     // MARK: Menus
@@ -49,7 +49,7 @@ final class FinderSync: FIFinderSync {
         let selection = selection(for: kind)
         let config = ConfigCache.shared.config
         let menu = MenuBuilder.menu(for: kind, selection: selection, config: config, action: #selector(runCommand(_:)))
-        // Undo the last Finder Tools change from where it was made. Not in the sidebar's menu,
+        // Undo the last RightClickTools change from where it was made. Not in the sidebar's menu,
         // which is about the item clicked.
         if kind != .sidebar, let undo = UndoCache.shared.current {
             MenuBuilder.addUndo(undo, to: menu, kind: kind, action: #selector(runCommand(_:)))

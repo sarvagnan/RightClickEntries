@@ -78,7 +78,7 @@ struct KeyCombo: Codable, Equatable, Sendable {
     ]
 }
 
-/// Commands that can have a global keyboard shortcut. All but Open Finder Tools act on
+/// Commands that can have a global keyboard shortcut. All but Open RightClickTools act on
 /// Finder’s selection.
 enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
     case copyPath, batchRename, checksums, showSizes, compressZIP, openInTerminal, openWindow
@@ -91,13 +91,13 @@ enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
         case .showSizes: "Show Sizes…"
         case .compressZIP: "Compress to ZIP"
         case .openInTerminal: "Open in Terminal"
-        case .openWindow: "Open Finder Tools"
+        case .openWindow: "Open RightClickTools"
         }
     }
 
     var id: UInt32 { UInt32(Self.allCases.firstIndex(of: self)! + 1) }
 
-    /// What it does to Finder’s selection; nil for Open Finder Tools.
+    /// What it does to Finder’s selection; nil for Open RightClickTools.
     func action(terminal: AppRef) -> MenuAction? {
         switch self {
         case .openWindow: nil
@@ -210,7 +210,7 @@ final class HotKeyCenter {
         var error: NSDictionary?
         guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue else {
             let message = error?[NSAppleScript.errorMessage] as? String ?? "Finder didn’t answer."
-            throw FinderError(errorDescription: "Couldn’t get Finder’s selection: \(message) Allow Finder Tools under System Settings ▸ Privacy & Security ▸ Automation.")
+            throw FinderError(errorDescription: "Couldn’t get Finder’s selection: \(message) Allow RightClickTools under System Settings ▸ Privacy & Security ▸ Automation.")
         }
         let parts = result.components(separatedBy: "@@")
         let selection = parts[0].split(separator: "\n").map(String.init)

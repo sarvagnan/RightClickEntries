@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 
 APP_ID=local.findertools.FinderTools
 EXT_ID=$APP_ID.Extension
-BUILT=build/DerivedData/Build/Products/Debug/FinderTools.app
-INSTALLED=/Applications/FinderTools.app
+BUILT=build/DerivedData/Build/Products/Debug/RightClickTools.app
+INSTALLED=/Applications/RightClickTools.app
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 xcodegen generate --quiet
@@ -19,6 +19,14 @@ osascript -e "tell application id \"$APP_ID\" to quit" 2>/dev/null || true
 
 rm -rf "$INSTALLED"
 ditto "$BUILT" "$INSTALLED"
+
+# The app was called FinderTools.app before; remove that copy so only one is registered.
+OLD=/Applications/FinderTools.app
+if [ -d "$OLD" ]; then
+  pluginkit -r "$OLD/Contents/PlugIns/FinderToolsExtension.appex" 2>/dev/null || true
+  "$LSREGISTER" -u "$OLD" 2>/dev/null || true
+  rm -rf "$OLD"
+fi
 
 # Forget the build-folder copy; register and enable the installed one.
 "$LSREGISTER" -u "$BUILT" 2>/dev/null || true

@@ -98,7 +98,7 @@ struct ChecksumIntent: AppIntent {
 
 struct CompressIntent: AppIntent {
     static let title: LocalizedStringResource = "Compress Files"
-    static let description = IntentDescription("Makes an archive next to the files and returns it. Undo it from the Finder Tools menu.")
+    static let description = IntentDescription("Makes an archive next to the files and returns it. Undo it from the RightClickTools menu.")
 
     @Parameter(title: "Files", supportedContentTypes: [.item])
     var files: [IntentFile]

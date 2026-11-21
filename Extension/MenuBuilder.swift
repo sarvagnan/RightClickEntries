@@ -35,10 +35,10 @@ enum MenuBuilder {
         }
     }
 
-    /// The entry index that stands for Finder Tools' Undo item rather than a config entry.
+    /// The entry index that stands for RightClickTools' Undo item rather than a config entry.
     private static let undoIndex = kindStride - 1
 
-    /// Adds "Undo <operation>" at the end of the menu, where Finder Tools' other items are.
+    /// Adds "Undo <operation>" at the end of the menu, where RightClickTools' other items are.
     static func addUndo(_ state: UndoAnnouncement.State, to menu: NSMenu, kind: MenuKind, action: Selector) {
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let item = NSMenuItem(title: state.title, action: action, keyEquivalent: "")

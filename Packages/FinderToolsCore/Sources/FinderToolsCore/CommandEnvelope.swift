@@ -65,7 +65,7 @@ public enum CommandURL {
         public var description: String {
             switch self {
             case .notACommandURL:
-                "The URL isn’t a Finder Tools command."
+                "The URL isn’t a RightClickTools command."
             case .badPayload:
                 "The command payload couldn’t be read."
             case let .versionMismatch(received, expected):
