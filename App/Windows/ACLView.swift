@@ -103,6 +103,14 @@ final class ACLModel {
 
     var selectedEntry: ACLEntry? { entries.first { $0.id == selection } }
 
+    /// The users for Who Can Do What, with the one shown even before the list has loaded,
+    /// so its picker never shows blank.
+    var users: [ACLPrincipal] {
+        let listed = principals.filter { !$0.isGroup }
+        guard let accessUser, !listed.contains(accessUser) else { return listed }
+        return [accessUser] + listed
+    }
+
     /// Changes the selected entry (the Access menu's routes to the entry editor).
     func editSelected(_ change: (inout ACLEntry) -> Void) {
         guard let index = entries.firstIndex(where: { $0.id == selection }) else { return }
@@ -207,7 +215,7 @@ struct ACLView: View {
             .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
             .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },
             // Who Can Do What's User picker.
-            .menu("Show Access For", model.principals.filter { !$0.isGroup }.map { user in
+            .menu("Show Access For", model.users.map { user in
                 WindowMenu.Item(id: "access-\(user.id)", title: user.name, checked: model.accessUser == user,
                                 action: { showingAccess = true; model.accessUser = user; model.computeAccess() })
             }),
@@ -316,7 +324,7 @@ struct ACLView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Picker("User", selection: Binding(get: { model.accessUser }, set: { model.accessUser = $0; model.computeAccess() })) {
-                    ForEach(model.principals.filter { !$0.isGroup }) { Text($0.name).tag(ACLPrincipal?.some($0)) }
+                    ForEach(model.users) { Text($0.name).tag(ACLPrincipal?.some($0)) }
                 }
                 .frame(maxWidth: 300)
                 Spacer()
