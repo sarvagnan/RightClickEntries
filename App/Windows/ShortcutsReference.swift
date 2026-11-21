@@ -22,7 +22,7 @@ struct ShortcutsReference: View {
             ("Copy the path", "⌘C"),
         ]),
         Group(title: "Finder Menu", rows: [
-            ("Add Command", "⇧⌘K"), ("Move Item Up or Down", "⌥⌘↑  ⌥⌘↓"), ("Duplicate Rule", "⌘D"),
+            ("Add Command", "⇧⌘K"), ("Move Item Up or Down", "⌥⌘↑  ⌥⌘↓"), ("Duplicate Item", "⇧⌘D"), ("Duplicate Rule", "⌘D"),
             ("Select an item", "Arrow keys, or type its first letters"), ("Remove the item", "Delete"),
             ("Edit a submenu", "Return"),
         ]),

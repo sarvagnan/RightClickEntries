@@ -157,6 +157,16 @@ final class MenuEditorModel {
         }
     }
 
+    /// Rule ▸ Duplicate Item: a copy of the selected item, with its icon setting, right after
+    /// it (Option-drag does the same with the pointer).
+    func duplicateSelectedItem() {
+        guard let rule = selectedIndex, let index = selectedEntryIndex else { return }
+        let source = layout.rules[rule].entries[index]
+        let copy = LayoutEntry(source.item, hideIcon: source.hideIcon)
+        perform("Duplicate Item") { layout.rules[rule].entries.insert(copy, at: index + 1) }
+        selectedItem = copy.id
+    }
+
     func removeSelectedItem() {
         guard let rule = selectedIndex, let index = selectedEntryIndex else { return }
         let entries = layout.rules[rule].entries
@@ -838,6 +848,7 @@ private struct ItemList: View {
                     isSelected: selection == entry.id,
                     editSubmenu: { editingSubmenu = entry.id },
                     move: { move(entry.id, by: $0) },
+                    duplicate: { duplicate(entry.id) },
                     // Items in a submenu keep no icon setting, so the sheet doesn't offer it.
                     toggleIcon: model == nil ? nil : { toggleIcon(entry.id) },
                     remove: { remove(entry.id) })
@@ -907,6 +918,13 @@ private struct ItemList: View {
         change(entries[index].hideIcon ? "Show Icon" : "Hide Icon") { entries[index].hideIcon.toggle() }
     }
 
+    private func duplicate(_ id: LayoutEntry.ID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        let copy = LayoutEntry(entries[index].item, hideIcon: entries[index].hideIcon)
+        change("Duplicate Item") { entries.insert(copy, at: index + 1) }
+        select(copy.id)
+    }
+
     private func remove(_ id: LayoutEntry.ID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         change("Remove \(title(of: entries[index].item))") { entries.remove(at: index) }
@@ -937,6 +955,7 @@ private struct ItemRow: View {
     let isSelected: Bool
     let editSubmenu: () -> Void
     let move: (Int) -> Void
+    let duplicate: () -> Void
     let toggleIcon: (() -> Void)?
     let remove: () -> Void
     @State private var explaining = false
@@ -989,6 +1008,7 @@ private struct ItemRow: View {
         .contextMenu {
             Button("Move Up") { move(-1) }
             Button("Move Down") { move(1) }
+            Button("Duplicate", action: duplicate)
             if entry.item != .separator, let toggleIcon {
                 Button(entry.hideIcon ? "Show Icon in Finder’s Menu" : "Hide Icon in Finder’s Menu", action: toggleIcon)
             }
@@ -1055,6 +1075,13 @@ final class SubmenuSheet {
     func move(by offset: Int) {
         guard canMove(by: offset), let index = selectedIndex else { return }
         entries.swapAt(index, index + offset)
+    }
+
+    func duplicateSelected() {
+        guard let index = selectedIndex else { return }
+        let copy = LayoutEntry(entries[index].item)
+        entries.insert(copy, at: index + 1)
+        selection = copy.id
     }
 
     func removeSelected() {

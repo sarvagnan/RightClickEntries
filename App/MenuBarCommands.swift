@@ -98,22 +98,20 @@ private struct RuleCommands: View {
             .disabled(!editing && sheet == nil)
         Button("Add App…") { if let sheet { sheet.request = .addApp } else { ask(.addApp) } }
             .disabled(!editing && sheet == nil)
-        Menu("Add Script") {
+        DimmableMenu("Add Script", enabled: editing || sheet != nil) {
             let scripts = editor.context.scripts
             if scripts.isEmpty { Text("No Scripts") }
             ForEach(scripts, id: \.url) { script in
                 Button(script.title) { add(.script(path: script.url.path(percentEncoded: false))) }
             }
         }
-        .disabled(!editing && sheet == nil)
         Button("Add Submenu…") { ask(.addSubmenu) }.disabled(!editing)
         Button("Add Separator") { add(.separator) }.disabled(!editing && sheet == nil)
-        Menu("Add Condition") {
+        DimmableMenu("Add Condition", enabled: editing) {
             ForEach(ConditionField.allCases, id: \.self) { field in
                 Button(field.rawValue) { editor.addCondition(field) }
             }
         }
-        .disabled(!editing)
         Divider()
         Button("Move Item Up") { if let sheet { sheet.move(by: -1) } else { editor.moveSelectedItem(by: -1) } }
             .keyboardShortcut(.upArrow, modifiers: [.command, .option])
@@ -124,6 +122,10 @@ private struct RuleCommands: View {
         // Items inside a submenu keep no icon setting.
         Button(item?.hideIcon == true ? "Show Icon in Finder’s Menu" : "Hide Icon in Finder’s Menu") { editor.toggleSelectedIcon() }
             .disabled(sheet != nil || item == nil || item?.item == .separator)
+        // The same as Option-dragging the item: a copy right after it.
+        Button("Duplicate Item") { if let sheet { sheet.duplicateSelected() } else { editor.duplicateSelectedItem() } }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .disabled(item == nil)
         Button("Remove Item") { if let sheet { sheet.removeSelected() } else { editor.removeSelectedItem() } }
             .disabled(item == nil)
         // The item's ⓘ: what the command does, in the Command Guide.
@@ -136,13 +138,12 @@ private struct RuleCommands: View {
             .disabled(sheet != nil || { if case .submenu? = item?.item { false } else { true } }())
         // The "Match all/any of these" picker, once there's more than one condition.
         let match = editor.selectedRule?.visibility.match
-        Menu("Match Conditions") {
+        DimmableMenu("Match Conditions", enabled: editing && (editor.selectedRule?.visibility.conditions.count ?? 0) >= 2) {
             Toggle("All", isOn: Binding(get: { match == .all }, set: { _ in editor.setSelectedMatch(.all) }))
             Toggle("Any", isOn: Binding(get: { match == .any }, set: { _ in editor.setSelectedMatch(.any) }))
         }
-        .disabled(!editing || (editor.selectedRule?.visibility.conditions.count ?? 0) < 2)
         // Each condition row's first picker: what it tests.
-        Menu("Change Condition") {
+        DimmableMenu("Change Condition", enabled: editing && !(editor.selectedRule?.visibility.conditions.isEmpty ?? true)) {
             let conditions = editor.selectedRule?.visibility.conditions ?? []
             ForEach(Array(conditions.enumerated()), id: \.offset) { index, condition in
                 Menu("\(index + 1). \(condition.title)") {
@@ -153,14 +154,12 @@ private struct RuleCommands: View {
                 }
             }
         }
-        .disabled(!editing || (editor.selectedRule?.visibility.conditions.isEmpty ?? true))
-        Menu("Remove Condition") {
+        DimmableMenu("Remove Condition", enabled: editing && !(editor.selectedRule?.visibility.conditions.isEmpty ?? true)) {
             let conditions = editor.selectedRule?.visibility.conditions ?? []
             ForEach(Array(conditions.enumerated()), id: \.offset) { index, condition in
                 Button(condition.title) { editor.removeCondition(at: index) }
             }
         }
-        .disabled(!editing || (editor.selectedRule?.visibility.conditions.isEmpty ?? true))
         Divider()
         Button("Move Rule Up") { editor.moveSelectedRule(by: -1) }
             .disabled(!editing || !editor.canMoveSelectedRule(by: -1))
@@ -208,15 +207,14 @@ private struct ScriptOptionCommands: View {
         let always = manifest?.showOutput == true
         Button("Choose Script Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
         Button("Use Default Script Icon") { app.request(.useDefaultIcon, in: .scripts) }.disabled(!selected)
-        Menu("Script Shows For") {
+        DimmableMenu("Script Shows For", enabled: selected) {
             ForEach(ScriptEditor.requirements, id: \.self) { requirement in
                 Toggle(ScriptEditor.requirementTitle(requirement), isOn: Binding(
                     get: { (manifest?.requires ?? Requirement.none) == (requirement ?? Requirement.none) },
                     set: { _ in app.request(.scriptRequirement(requirement), in: .scripts) }))
             }
         }
-        .disabled(!selected)
-        Menu("Script Shows In") {
+        DimmableMenu("Script Shows In", enabled: selected) {
             ForEach(MenuKind.allCases, id: \.self) { kind in
                 Toggle("Finder’s \(kind.title) Menu", isOn: Binding(
                     get: { manifest?.menus?.contains(kind) ?? true },
@@ -225,12 +223,10 @@ private struct ScriptOptionCommands: View {
                 .disabled((manifest?.menus ?? MenuKind.allCases) == [kind])
             }
         }
-        .disabled(!selected)
-        Menu("Script Output Window") {
+        DimmableMenu("Script Output Window", enabled: selected) {
             Toggle("Only on Failure", isOn: Binding(get: { !always }, set: { _ in app.request(.outputWindow(always: false), in: .scripts) }))
             Toggle("Always", isOn: Binding(get: { always }, set: { _ in app.request(.outputWindow(always: true), in: .scripts) }))
         }
-        .disabled(!selected)
         Button("Try Saving Script Options Again") { app.request(.saveScriptOptions, in: .scripts) }
             .disabled(!selected || app.scriptSelection.map { app.unsavedScriptManifests[$0] == nil } ?? true)
     }
@@ -376,7 +372,7 @@ private struct ViewMenuItems: View {
             .keyboardShortcut("p", modifiers: [.command, .option])
             .disabled(app.section != .menu || app.keyWindowMenu != nil || !app.menuEditor.previewFits)
         // The preview's own controls, so they can be found from the menu bar too.
-        Menu("Preview Selection") {
+        DimmableMenu("Preview Selection", enabled: previewShown) {
             ForEach(MenuEditorModel.builtInSamples, id: \.self) { path in
                 Toggle((path as NSString).lastPathComponent, isOn: Binding(
                     get: { app.menuEditor.previewSamples.map { $0.path(percentEncoded: false) } == [path] },
@@ -385,11 +381,12 @@ private struct ViewMenuItems: View {
             Divider()
             Button("Choose Files…") { app.menuEditor.choosePreviewFiles() }
         }
-        .disabled(!previewShown)
-        Picker("Preview Menu", selection: Binding(get: { app.menuEditor.previewKind }, set: { app.menuEditor.previewKind = $0 })) {
-            ForEach(MenuKind.allCases, id: \.self) { Text($0.title).tag($0) }
+        DimmableMenu("Preview Menu", enabled: previewShown) {
+            Picker("Preview Menu", selection: Binding(get: { app.menuEditor.previewKind }, set: { app.menuEditor.previewKind = $0 })) {
+                ForEach(MenuKind.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
         }
-        .disabled(!previewShown)
         Divider()
         Button("Make Text Bigger") { app.textScaleStep += 1 }
             .keyboardShortcut("+")
@@ -408,12 +405,11 @@ private struct ViewMenuItems: View {
         .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut("r") : nil)
         // Setup's Fix buttons, for whatever needs attention.
         let fixes = app.health.checks.compactMap { check in check.fix.map { (check.title, $0) } }
-        Menu("Fix Setup") {
+        DimmableMenu("Fix Setup", enabled: !fixes.isEmpty) {
             ForEach(fixes, id: \.0) { title, fix in
                 Button("\(title): \(fix.title)") { app.health.perform(fix) }
             }
         }
-        .disabled(fixes.isEmpty)
         // Operations running in the background, as in the progress window and the menu bar
         // item; ⌘. stops the first unless a command window's own Stop is in front.
         // One Stop for the oldest operation that can stop (the progress window lists them
@@ -466,6 +462,29 @@ private struct HelpMenuItems: View {
             app.windows.show(id: "shortcuts-reference", title: "Keyboard Shortcuts", size: CGSize(width: 560, height: 640)) {
                 ShortcutsReference()
             }
+        }
+    }
+}
+
+/// A submenu that shows dimmed when it doesn't apply. In the menu bar, SwiftUI's `.disabled`
+/// on a `Menu` dims its items but leaves the submenu itself looking available; a dimmed item
+/// with the same title stands in for it instead.
+private struct DimmableMenu<Content: View>: View {
+    let title: String
+    let enabled: Bool
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, enabled: Bool, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.enabled = enabled
+        self.content = content
+    }
+
+    var body: some View {
+        if enabled {
+            Menu(title, content: content)
+        } else {
+            Button(title) {}.disabled(true)
         }
     }
 }

@@ -311,14 +311,20 @@ struct TemplatesPane: View {
 
     private var addTile: some View {
         Button { importing = true } label: {
+            // While files are dragged over the grid, the tile changes more than its colour: it
+            // fills, its outline turns solid and heavier, and it says what releasing will do.
             VStack(spacing: 4) {
-                Image(systemName: "plus").font(.title2)
-                Text("Drop files here\nor click to add").font(.caption).multilineTextAlignment(.center)
+                Image(systemName: dropTargeted ? "plus.circle.fill" : "plus").font(.title2)
+                Text(dropTargeted ? "Release to add" : "Drop files here\nor click to add").font(.caption).multilineTextAlignment(.center)
             }
-            .foregroundStyle(Color.secondaryText)
+            .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondaryText)
             .frame(maxWidth: .infinity, minHeight: 104)
-            .background(RoundedRectangle(cornerRadius: 10).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.5)))
+            .background {
+                RoundedRectangle(cornerRadius: 10).fill(dropTargeted ? Color.accentColor.opacity(0.12) : .clear)
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(style: StrokeStyle(lineWidth: dropTargeted ? 2.5 : 1.5, dash: dropTargeted ? [] : [5, 4]))
+                    .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.5))
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Add template")

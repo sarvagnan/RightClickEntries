@@ -199,7 +199,7 @@ final class JobCenter {
         if let again { journal.append(again) }
         if !failures.isEmpty {
             fail("Couldn’t fully redo \(entry.title): " + failures.map { "\(URL(filePath: $0.path).lastPathComponent): \($0.message)" }
-                .joined(separator: "; "))
+                .joined(separator: "; ") + ". The rest was redone. Check the items listed in Finder; they may have been moved or changed since, and Undo reverses what was redone.")
         }
     }
 
