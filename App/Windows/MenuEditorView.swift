@@ -250,7 +250,9 @@ final class MenuEditorModel {
         selection = layout.rules.first?.id
     }
 
-    var context: MenuContext { publisher.makeContext() }
+    /// Cached per publish (the menu bar reads it on every rebuild; making it reads folders and
+    /// asks Launch Services for installed apps). Publishing follows Scripts and Templates changes.
+    var context: MenuContext { publisher.currentContext() }
 }
 
 /// Finder Menu: rules on the left, the selected rule in the middle, and a preview of the
