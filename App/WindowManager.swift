@@ -132,7 +132,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
     /// last left. Only one open window can own the saved frame; others of the same kind open
     /// at it and cascade, without saving.
     private func restoreFrame(of window: NSWindow, kind: String) {
-        let name = "FinderTools \(kind)"
+        let name = "RightClickTools \(kind)"
         // Restore first: taking the autosave name saves the current frame over the old one.
         let restored = window.setFrameUsingName(name)
         if !window.setFrameAutosaveName(name), restored {

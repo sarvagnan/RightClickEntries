@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FinderToolsCore
+@testable import RightClickToolsCore
 
 // MARK: Folder compare and sync
 

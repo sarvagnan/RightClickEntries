@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FinderToolsCore
+@testable import RightClickToolsCore
 
 struct CommandURLTests {
     @Test func roundTripsAwkwardPathsAndActions() throws {
@@ -11,7 +11,7 @@ struct CommandURLTests {
             folder: "/tmp/"
         )
         let url = try CommandURL.encode(envelope)
-        #expect(url.scheme == "findertools")
+        #expect(url.scheme == "rightclicktools")
         #expect(try CommandURL.decode(url) == envelope)
     }
 
@@ -34,7 +34,7 @@ struct CommandURLTests {
 
     @Test func versionErrorWinsOverUnknownFields() throws {
         let json = #"{"protocolVersion":99,"action":{"fromTheFuture":{}},"menuKind":0}"#
-        let url = URL(string: "findertools://run?p=\(Data(json.utf8).base64URLEncodedString())")!
+        let url = URL(string: "rightclicktools://run?p=\(Data(json.utf8).base64URLEncodedString())")!
         #expect(throws: CommandURL.DecodeError.versionMismatch(received: 99, expected: CommandEnvelope.currentProtocolVersion)) {
             try CommandURL.decode(url)
         }
@@ -42,10 +42,10 @@ struct CommandURLTests {
 
     @Test(arguments: [
         "https://run?p=e30",
-        "findertools://other?p=e30",
-        "findertools://run",
-        "findertools://run?p=!!!",
-        "findertools://run?p=e30",  // "{}"
+        "rightclicktools://other?p=e30",
+        "rightclicktools://run",
+        "rightclicktools://run?p=!!!",
+        "rightclicktools://run?p=e30",  // "{}"
     ])
     func rejectsMalformedURLs(_ string: String) {
         #expect(throws: CommandURL.DecodeError.self) { try CommandURL.decode(URL(string: string)!) }

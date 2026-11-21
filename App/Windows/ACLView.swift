@@ -1,4 +1,4 @@
-import FinderToolsCore
+import RightClickToolsCore
 import Observation
 import SwiftUI
 

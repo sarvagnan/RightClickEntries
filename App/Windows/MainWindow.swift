@@ -1,5 +1,5 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import SwiftUI
 
 /// The sections of the main RightClickTools window.

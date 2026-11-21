@@ -1,6 +1,6 @@
-name: FinderTools
+name: RightClickTools
 options:
-  bundleIdPrefix: local.findertools
+  bundleIdPrefix: local.rightclicktools
   deploymentTarget:
     macOS: "27.0"
   createIntermediateGroups: true
@@ -18,17 +18,17 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
 
 packages:
-  FinderToolsCore:
-    path: Packages/FinderToolsCore
+  RightClickToolsCore:
+    path: Packages/RightClickToolsCore
 
 targets:
-  FinderTools:
+  RightClickTools:
     type: application
     platform: macOS
     sources: [App]
     dependencies:
-      - package: FinderToolsCore
-      - target: FinderToolsExtension
+      - package: RightClickToolsCore
+      - target: RightClickToolsExtension
     info:
       path: App/Info.plist
       properties:
@@ -64,29 +64,27 @@ targets:
             NSSendFileTypes: [public.item]
             NSRequiredContext: {}
         CFBundleURLTypes:
-          - CFBundleURLName: local.findertools.command
-            CFBundleURLSchemes: [findertools]
+          - CFBundleURLName: local.rightclicktools.command
+            CFBundleURLSchemes: [rightclicktools]
     entitlements:
-      path: App/FinderTools.entitlements
+      path: App/RightClickTools.entitlements
       properties:
         # Lets the hardened runtime send Apple Events to Finder (for keyboard shortcuts).
         com.apple.security.automation.apple-events: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools
-        # The app is named RightClickTools; the targets and identifiers keep the old name.
-        PRODUCT_NAME: RightClickTools
+        PRODUCT_BUNDLE_IDENTIFIER: local.rightclicktools.RightClickTools
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # A slightly deeper blue than the system's in Light, so white labels on accent
         # fills (default buttons, selected segments) reach 4.5:1; Dark keeps the system blue.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
-  FinderToolsExtension:
+  RightClickToolsExtension:
     type: app-extension
     platform: macOS
     sources: [Extension]
     dependencies:
-      - package: FinderToolsCore
+      - package: RightClickToolsCore
     info:
       path: Extension/Info.plist
       properties:
@@ -98,33 +96,33 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderSync
           NSExtensionAttributes: {}
     entitlements:
-      path: Extension/FinderToolsExtension.entitlements
+      path: Extension/RightClickToolsExtension.entitlements
       properties:
         com.apple.security.app-sandbox: true
         # Reads the host's MenuConfig.json. Replace with an App Group once there's a Team ID.
         com.apple.security.temporary-exception.files.home-relative-path.read-only:
-          - /Library/Application Support/FinderTools/
+          - /Library/Application Support/RightClickTools/
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools.Extension
+        PRODUCT_BUNDLE_IDENTIFIER: local.rightclicktools.RightClickTools.Extension
 
   # Drives the real Finder. Run only in the VM: scripts/vm-check.sh
-  FinderToolsUITests:
+  RightClickToolsUITests:
     type: bundle.ui-testing
     platform: macOS
     sources: [UITests]
     dependencies:
-      - target: FinderTools
+      - target: RightClickTools
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.findertools.FinderTools.UITests
+        PRODUCT_BUNDLE_IDENTIFIER: local.rightclicktools.RightClickTools.UITests
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:
-  FinderTools:
+  RightClickTools:
     build:
       targets:
-        FinderTools: all
-        FinderToolsUITests: [test]
+        RightClickTools: all
+        RightClickToolsUITests: [test]
     test:
-      targets: [FinderToolsUITests]
+      targets: [RightClickToolsUITests]

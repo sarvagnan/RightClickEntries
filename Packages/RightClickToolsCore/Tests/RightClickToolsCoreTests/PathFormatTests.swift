@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FinderToolsCore
+@testable import RightClickToolsCore
 
 struct PathFormatTests {
     static let startup = VolumeInfo(mountPath: "/", name: "Macintosh HD")

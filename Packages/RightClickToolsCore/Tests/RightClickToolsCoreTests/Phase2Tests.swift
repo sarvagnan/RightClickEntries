@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FinderToolsCore
+@testable import RightClickToolsCore
 
 extension Fixture {
     func read(_ name: String) -> String? {

@@ -8,11 +8,11 @@ import XCTest
 /// fixtures below and makes sure the host app is not running before the first test.
 @MainActor
 final class FinderMenuTests: XCTestCase, FinderDriving {
-    static let hostID = "local.findertools.FinderTools"
-    static let fixtures = "/Users/Shared/FinderToolsFixtures"
+    static let hostID = "local.rightclicktools.RightClickTools"
+    static let fixtures = "/Users/Shared/RightClickToolsFixtures"
     static let externalVolume = "/Volumes/FTExternal"
     /// A folder with only a couple of items, so there’s empty space to right-click.
-    static let roomy = "/Users/Shared/FinderToolsFixtures/Roomy"
+    static let roomy = "/Users/Shared/RightClickToolsFixtures/Roomy"
 
     let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
     let host = XCUIApplication(bundleIdentifier: hostID)
@@ -85,7 +85,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         clearPasteboard()
         file.rightClick()
         choose("Copy Path", "Shell-Escaped Path")
-        try expectPasteboard(#"/Users/Shared/FinderToolsFixtures/café\ with\ space.txt"#)
+        try expectPasteboard(#"/Users/Shared/RightClickToolsFixtures/café\ with\ space.txt"#)
 
         clearPasteboard()
         file.rightClick()
@@ -415,10 +415,10 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     /// Calls the Copy POSIX Path service the way the Services menu does.
     func test80_servicesCopyPath() throws {
         if !hostIsRunning {
-            host.launchArguments = ["-FinderTools.openSection", "none"]
+            host.launchArguments = ["-RightClickTools.openSection", "none"]
             host.launch()
         }
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name("FinderToolsServiceTest"))
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("RightClickToolsServiceTest"))
         pasteboard.clearContents()
         pasteboard.writeObjects([URL(filePath: "\(Self.fixtures)/abc.txt") as NSURL])
         clearPasteboard()

@@ -1,5 +1,5 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import SwiftUI
 
 // Small pieces shared by the main window and the command windows.

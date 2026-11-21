@@ -1,11 +1,11 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import os
 
-/// Sends a command to the host app over the `findertools://` URL scheme. macOS launches
+/// Sends a command to the host app over the `rightclicktools://` URL scheme. macOS launches
 /// the host if it isn’t running.
 enum Forwarder {
-    private static let log = Logger(subsystem: "local.findertools.FinderTools.Extension", category: "Forwarder")
+    private static let log = Logger(subsystem: "local.rightclicktools.RightClickTools.Extension", category: "Forwarder")
 
     static func send(_ envelope: CommandEnvelope) {
         let url: URL

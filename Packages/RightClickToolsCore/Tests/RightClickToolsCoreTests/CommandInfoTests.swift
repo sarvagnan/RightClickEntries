@@ -1,4 +1,4 @@
-import FinderToolsCore
+import RightClickToolsCore
 import Testing
 
 struct CommandInfoTests {

@@ -1,5 +1,5 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import Observation
 import SwiftUI
 import UserNotifications
@@ -192,8 +192,8 @@ final class AppModel {
     }
 
     /// Opens the Command Guide, at `command` if one is given.
-    /// The link that opens a Command Guide page (`findertools://guide/<command>`).
-    static func guideLink(_ command: BuiltIn) -> String { "findertools://guide/\(command.rawValue)" }
+    /// The link that opens a Command Guide page (`rightclicktools://guide/<command>`).
+    static func guideLink(_ command: BuiltIn) -> String { "rightclicktools://guide/\(command.rawValue)" }
 
     /// Help ▸ Copy Link to Guide Page, the Guide row's context menu and Edit ▸ Copy in its list.
     func copyGuideLink(_ command: BuiltIn) {

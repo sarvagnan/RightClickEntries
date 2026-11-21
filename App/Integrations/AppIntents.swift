@@ -1,6 +1,6 @@
 import AppIntents
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import UniformTypeIdentifiers
 
 // Actions for Shortcuts (and therefore Finder’s Quick Actions, via a shortcut that takes files).
@@ -119,7 +119,7 @@ struct CompressIntent: AppIntent {
     }
 }
 
-struct FinderToolsShortcuts: AppShortcutsProvider {
+struct RightClickToolsShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: CopyPathIntent(), phrases: ["Copy path with \(.applicationName)"],
                     shortTitle: "Copy Path", systemImageName: "doc.plaintext")

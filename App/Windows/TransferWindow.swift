@@ -1,4 +1,4 @@
-import FinderToolsCore
+import RightClickToolsCore
 import SwiftUI
 
 struct TransferConflictView: View {

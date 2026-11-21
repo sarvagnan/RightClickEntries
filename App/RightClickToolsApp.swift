@@ -1,9 +1,9 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import SwiftUI
 
 @main
-struct FinderToolsApp: App {
+struct RightClickToolsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     /// General ▸ Show in menu bar. When it’s off, the app opens from Applications, Spotlight or
     /// its Open RightClickTools shortcut, and long jobs still show the progress window.
@@ -24,9 +24,16 @@ struct FinderToolsApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let app = AppModel()
+    let app: AppModel
     private static let launchedBeforeKey = "launchedBefore"
     private var refreshTimer: Timer?
+
+    override init() {
+        // Before AppModel reads its settings.
+        LegacyMigration.run()
+        app = AppModel()
+        super.init()
+    }
 
     /// Registered before launch finishes so the URL that launched the app isn’t missed.
     /// An Apple Event handler is used instead of `onOpenURL` because this app has no
@@ -62,8 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         let firstLaunch = !UserDefaults.standard.bool(forKey: Self.launchedBeforeKey)
         UserDefaults.standard.set(true, forKey: Self.launchedBeforeKey)
-        // `-FinderTools.openSection <section>|none` overrides this (used by the UI tests).
-        let requested = UserDefaults.standard.string(forKey: "FinderTools.openSection")
+        // `-RightClickTools.openSection <section>|none` overrides this (used by the UI tests).
+        let requested = UserDefaults.standard.string(forKey: "RightClickTools.openSection")
         Task {
             await app.health.refresh()
             if let requested {
@@ -146,8 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
         guard let string = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
               let url = URL(string: string) else { return }
-        // findertools://guide/<command> opens the Command Guide at that command's page.
-        if url.scheme == "findertools", url.host == "guide" {
+        // rightclicktools://guide/<command> opens the Command Guide at that command's page.
+        if url.scheme == "rightclicktools", url.host == "guide" {
             app.showGuide(url.pathComponents.dropFirst().first.flatMap(BuiltIn.init(rawValue:)))
             return
         }

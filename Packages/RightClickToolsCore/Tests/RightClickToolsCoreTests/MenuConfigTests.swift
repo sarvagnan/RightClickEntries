@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FinderToolsCore
+@testable import RightClickToolsCore
 
 struct MenuConfigTests {
     let config = MenuConfig.makeDefault(templates: ["Text File.txt", "Notes.md"],

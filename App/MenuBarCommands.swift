@@ -1,4 +1,4 @@
-import FinderToolsCore
+import RightClickToolsCore
 import SwiftUI
 
 /// The app’s commands in the menu bar, which shows while one of its windows is open. Every

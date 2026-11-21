@@ -1,4 +1,4 @@
-import FinderToolsCore
+import RightClickToolsCore
 import SwiftUI
 
 /// Operations that can be undone, newest first. Only the newest can be undone, so changes

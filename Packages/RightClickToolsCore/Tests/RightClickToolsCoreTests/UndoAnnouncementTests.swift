@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FinderToolsCore
+@testable import RightClickToolsCore
 
 struct UndoAnnouncementTests {
     @Test func roundTripsTitlesWithTabsAndAccents() {

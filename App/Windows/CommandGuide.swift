@@ -1,4 +1,4 @@
-import FinderToolsCore
+import RightClickToolsCore
 import SwiftUI
 
 /// What every built-in command does and how, with what can be undone and when it asks for

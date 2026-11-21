@@ -1,4 +1,4 @@
-import FinderToolsCore
+import RightClickToolsCore
 import SwiftUI
 
 /// Every RightClickTools command, acting on what's selected in Finder. Finder's own menu bar

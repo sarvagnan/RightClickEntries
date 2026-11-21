@@ -1,5 +1,5 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import Synchronization
 
 /// Turns the menu config into an NSMenu.
@@ -63,7 +63,7 @@ enum MenuBuilder {
 /// only in the host's memory, so nothing about it is on disk.
 final class UndoCache: Sendable {
     static let shared = UndoCache()
-    static let hostID = "local.findertools.FinderTools"
+    static let hostID = "local.rightclicktools.RightClickTools"
 
     private let state = Mutex<UndoAnnouncement.State?>(nil)
     private let observer = Mutex<NSObjectProtocol?>(nil)

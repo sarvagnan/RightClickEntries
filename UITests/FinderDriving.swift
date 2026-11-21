@@ -14,7 +14,7 @@ extension FinderDriving {
     @discardableResult
     func openMain(_ section: String) -> XCUIElement {
         if !hostIsRunning {
-            host.launchArguments = ["-FinderTools.openSection", section]
+            host.launchArguments = ["-RightClickTools.openSection", section]
             host.launch()
         } else {
             let statusItem = host.statusItems.firstMatch

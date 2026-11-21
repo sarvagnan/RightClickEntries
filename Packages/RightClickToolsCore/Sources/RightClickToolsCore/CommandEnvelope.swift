@@ -51,9 +51,9 @@ public struct CommandEnvelope: Codable, Equatable, Sendable {
     }
 }
 
-/// Encodes envelopes as `findertools://run?p=<base64url JSON>` and back.
+/// Encodes envelopes as `rightclicktools://run?p=<base64url JSON>` and back.
 public enum CommandURL {
-    public static let scheme = "findertools"
+    public static let scheme = "rightclicktools"
     static let host = "run"
     static let payloadKey = "p"
 

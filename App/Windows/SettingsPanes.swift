@@ -1,5 +1,5 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers

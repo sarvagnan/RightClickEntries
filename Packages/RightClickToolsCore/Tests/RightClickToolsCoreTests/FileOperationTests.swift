@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import FinderToolsCore
+@testable import RightClickToolsCore
 
 /// A fresh temporary folder per test, removed afterwards.
 final class Fixture {

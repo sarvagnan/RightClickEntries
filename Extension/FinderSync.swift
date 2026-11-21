@@ -1,6 +1,6 @@
 import AppKit
 import FinderSync
-import FinderToolsCore
+import RightClickToolsCore
 import os
 
 /// Builds Finder’s menus from the host’s config and forwards clicks to the host app.
@@ -9,7 +9,7 @@ import os
 /// Finder may run an item’s action on a different instance from the one that built the
 /// menu, so everything the action needs is packed into the item’s tag.
 final class FinderSync: FIFinderSync {
-    private static let log = Logger(subsystem: "local.findertools.FinderTools.Extension", category: "FinderSync")
+    private static let log = Logger(subsystem: "local.rightclicktools.RightClickTools.Extension", category: "FinderSync")
     private var log: Logger { Self.log }
     private var observers: [NSObjectProtocol] = []
 

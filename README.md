@@ -2,14 +2,14 @@
 
 A native macOS app that adds file tools to Finder's right-click menu and toolbar, built for personal use. The full plan is in [docs/plan.html](docs/plan.html).
 
-The app was called Finder Tools at first. Only its name changed: the project, targets, bundle identifiers, `findertools://` links and the `~/Library/Application Support/FinderTools` folder keep the old name.
+The app was called Finder Tools at first. On its first launch as RightClickTools it moves the old settings (`local.findertools.FinderTools`) and `~/Library/Application Support/FinderTools` across to the new names. The development VM keeps its old name, `findertools-ui`.
 
 ## Layout
 
 - `App/`: the RightClickTools app: a main window for editing everything, a menu bar item, and the windows Finder's commands open. It isn't sandboxed and does all the work.
-- `Extension/`: the Finder Sync extension. It's sandboxed, only builds menus and forwards clicks over `findertools://`.
-- `Packages/FinderToolsCore/`: the shared models and engines, with no UI.
-- `project.yml`: the XcodeGen spec. `FinderTools.xcodeproj` and the Info.plists are generated from it and not committed.
+- `Extension/`: the Finder Sync extension. It's sandboxed, only builds menus and forwards clicks over `rightclicktools://`.
+- `Packages/RightClickToolsCore/`: the shared models and engines, with no UI.
+- `project.yml`: the XcodeGen spec. `RightClickTools.xcodeproj` and the Info.plists are generated from it and not committed.
 
 ## What's in the menu
 
@@ -50,7 +50,7 @@ While a RightClickTools window is open, the app's menu bar has every command the
 - **Edit:** Undo and Redo for text and for changes in Finder Menu; Undo <operation> in Finder ⌥⌘Z and Redo ⇧⌥⌘Z for file operations, Undo History… and Clear Undo History; Find Command… ⌘F (the Command Guide's search); Spelling and Grammar, Substitutions, Transformations and Speech for text fields.
 - **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘6, Show/Hide Menu Preview ⌥⌘P, Make Text Bigger ⌘+ / Smaller ⌘− / Actual Size ⌘0 (enlarges what you read in every window: the Guide, previews, tables and output), and Check Setup Again ⌘R.
 - **Rule** (the Finder Menu editor): Add Command… ⇧⌘K, Add App…, Add Script, Add Submenu…, Add Separator, Add Condition; Move Item Up/Down ⌥⌘↑/↓, Hide Item's Icon, Remove Item; Turn Rule On/Off, Duplicate Rule ⌘D, Delete Rule; Reset Finder Menu to Standard…, which asks first.
-- **Help:** RightClickTools Help opens the Command Guide. A page's context menu copies a link to it (`findertools://guide/<command>`).
+- **Help:** RightClickTools Help opens the Command Guide. A page's context menu copies a link to it (`rightclicktools://guide/<command>`).
 
 While a command window (Rename, Show Sizes, Checksums, Access Control, Compare Folders, script output, Dates, Permissions) is in front, the menu bar's fifth menu holds that window's commands instead of Rule. Help ▸ Keyboard Shortcuts lists every shortcut. Adding, renaming, duplicating or trashing templates and scripts, and changing a script's options, can be undone with Edit ▸ Undo.
 
@@ -92,7 +92,7 @@ Undo works for owner, permission and ACL changes, and asks for the password agai
 
 ### Scripts
 
-Put scripts in `~/Library/Application Support/FinderTools/Scripts`. Supported types are executables, `.sh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`.
+Put scripts in `~/Library/Application Support/RightClickTools/Scripts`. Supported types are executables, `.sh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`.
 
 An optional `<script file>.json` beside a script sets its title, icon, which menus it appears in, what selection it needs and which file extensions it accepts. It can also open an output window, which always opens when a script fails. The folder's `README.txt` has the details.
 
@@ -113,7 +113,7 @@ Long jobs show progress in the menu bar and, after a second, in a small progress
 
 7z support uses `7zz` from Homebrew (`brew install sevenzip`), or a copy bundled in the app's Resources.
 
-The host app writes the menu to `~/Library/Application Support/FinderTools/MenuConfig.json`, and New File templates live in `Templates/` next to it. Add, remove or rename a template and the menu updates. The sandboxed extension reads that folder through a read-only `temporary-exception` entitlement, because an App Group needs a Team ID.
+The host app writes the menu to `~/Library/Application Support/RightClickTools/MenuConfig.json`, and New File templates live in `Templates/` next to it. Add, remove or rename a template and the menu updates. The sandboxed extension reads that folder through a read-only `temporary-exception` entitlement, because an App Group needs a Team ID.
 
 RightClickTools keeps no log of what it does. Successes are silent, as with Finder's own commands; a failure shows as a notification. The menu bar icon switches to a warning triangle when a Setup check needs attention. Setup checks:
 - that the extension is enabled;
@@ -133,7 +133,7 @@ brew install xcodegen
 Run only the `/Applications` copy. The script unregisters the build-folder copy so pluginkit doesn't load the wrong extension. To check which copy is live:
 
 ```sh
-pluginkit -mAvvv -p com.apple.FinderSync | grep -A1 findertools
+pluginkit -mAvvv -p com.apple.FinderSync | grep -A1 rightclicktools
 ```
 
 ## UI grading
@@ -141,18 +141,18 @@ pluginkit -mAvvv -p com.apple.FinderSync | grep -A1 findertools
 `docs/ui-grades/` holds grading rounds against the UI guidelines in `~/Documents/UI guidelines`: two independent graders, an evidence ledger and a comparison. The evidence comes from `UITests/GradingTests.swift`, which runs only on request:
 
 ```sh
-FINDERTOOLS_GRADING=1 scripts/vm-check.sh <empty-dir>                              # Light Mode
-FINDERTOOLS_GRADING=1 FINDERTOOLS_APPEARANCE=dark scripts/vm-check.sh <empty-dir>  # Dark Mode
+RIGHTCLICKTOOLS_GRADING=1 scripts/vm-check.sh <empty-dir>                              # Light Mode
+RIGHTCLICKTOOLS_GRADING=1 RIGHTCLICKTOOLS_APPEARANCE=dark scripts/vm-check.sh <empty-dir>  # Dark Mode
 ```
 
-It captures every screen at its default and minimum size, and records each main task step by step. In those runs the app also times its own responses (`App/Measure.swift`, off unless the `FinderTools.measure` default is set); the times are in `diagnostics/measure.txt`. Add `FINDERTOOLS_CONFIGURATION=Release` to test a Release build, for timings closer to what people get.
+It captures every screen at its default and minimum size, and records each main task step by step. In those runs the app also times its own responses (`App/Measure.swift`, off unless the `RightClickTools.measure` default is set); the times are in `diagnostics/measure.txt`. Add `RIGHTCLICKTOOLS_CONFIGURATION=Release` to test a Release build, for timings closer to what people get.
 
 ## Tests
 
 Core logic, on this Mac:
 
 ```sh
-cd Packages/FinderToolsCore && swift test
+cd Packages/RightClickToolsCore && swift test
 ```
 
 The Finder checks right-click files in a real Finder and read the clipboard, so they run in a throwaway macOS VM with [Tart](https://tart.run) and never touch this Mac's Finder or screen. One-time setup (the base image is a ~32 GB download):
@@ -169,10 +169,10 @@ The VM uses this Mac's Xcode through a read-only share, and Automation Mode is e
 scripts/vm-check.sh /tmp/findertools-check     # an empty output folder
 ```
 
-This Mac builds the app and the `FinderToolsUITests` bundle. A fresh copy of the VM then:
+This Mac builds the app and the `RightClickToolsUITests` bundle. A fresh copy of the VM then:
 
 - installs the app in its `/Applications` and enables the extension;
-- creates fixtures in `/Users/Shared/FinderToolsFixtures` and mounts a disk image as `/Volumes/FTExternal`;
+- creates fixtures in `/Users/Shared/RightClickToolsFixtures` and mounts a disk image as `/Volumes/FTExternal`;
 - restarts Finder with the host app quit;
 - runs the tests.
 

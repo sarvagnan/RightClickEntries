@@ -1,5 +1,5 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers

@@ -1,12 +1,12 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 import os
 
 /// Validates commands from the extension and runs them.
 @MainActor
 final class CommandRouter {
     private unowned let app: AppModel
-    private let log = Logger(subsystem: "local.findertools.FinderTools", category: "CommandRouter")
+    private let log = Logger(subsystem: "local.rightclicktools.RightClickTools", category: "CommandRouter")
 
     init(app: AppModel) {
         self.app = app

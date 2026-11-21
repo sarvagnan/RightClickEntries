@@ -4,7 +4,7 @@
 # is never touched.
 #
 #   scripts/vm-check.sh <empty-output-dir>
-#   FINDERTOOLS_VM=<vm-name> scripts/vm-check.sh <dir>     # default: findertools-ui
+#   RIGHTCLICKTOOLS_VM=<vm-name> scripts/vm-check.sh <dir>     # default: findertools-ui
 set -euo pipefail
 [ "$#" -eq 1 ] || { echo "usage: $0 <empty-output-dir>" >&2; exit 2; }
 cd "$(dirname "$0")/.."
@@ -13,7 +13,7 @@ out="$1"
 mkdir -p "$out"
 [ -z "$(ls -A "$out")" ] || { echo "$out is not empty" >&2; exit 2; }
 out="$(cd "$out" && pwd)"
-vm="${FINDERTOOLS_VM:-findertools-ui}"
+vm="${RIGHTCLICKTOOLS_VM:-findertools-ui}"
 command -v tart >/dev/null || { echo "vm-check needs tart" >&2; exit 2; }
 tart get "$vm" >/dev/null 2>&1 || { echo "No VM named $vm; run scripts/vm-prepare.sh first" >&2; exit 2; }
 
@@ -31,23 +31,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# FINDERTOOLS_CONFIGURATION=Release tests a Release build, for timings closer to what people
+# RIGHTCLICKTOOLS_CONFIGURATION=Release tests a Release build, for timings closer to what people
 # get; the default is Debug.
-config="${FINDERTOOLS_CONFIGURATION:-Debug}"
+config="${RIGHTCLICKTOOLS_CONFIGURATION:-Debug}"
 case "$config" in Debug) derived=build/vm-derived ;; Release) derived=build/vm-derived-release ;;
-    *) echo "FINDERTOOLS_CONFIGURATION must be Debug or Release" >&2; exit 2 ;; esac
+    *) echo "RIGHTCLICKTOOLS_CONFIGURATION must be Debug or Release" >&2; exit 2 ;; esac
 echo "Building ($config)…"
 xcodegen generate --quiet
-xcodebuild build-for-testing -project FinderTools.xcodeproj -scheme FinderTools -configuration "$config" \
+xcodebuild build-for-testing -project RightClickTools.xcodeproj -scheme RightClickTools -configuration "$config" \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" \
     > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
 mkdir "$run/products"
-# FINDERTOOLS_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.
-[ -z "${FINDERTOOLS_ONLY:-}" ] || echo "$FINDERTOOLS_ONLY" > "$run/only"
-# FINDERTOOLS_GRADING=1 runs only the grading captures (UITests/GradingTests.swift);
-# FINDERTOOLS_APPEARANCE=dark runs in Dark Mode.
-[ -z "${FINDERTOOLS_GRADING:-}" ] || touch "$run/grading"
-[ "${FINDERTOOLS_APPEARANCE:-light}" != dark ] || touch "$run/dark"
+# RIGHTCLICKTOOLS_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.
+[ -z "${RIGHTCLICKTOOLS_ONLY:-}" ] || echo "$RIGHTCLICKTOOLS_ONLY" > "$run/only"
+# RIGHTCLICKTOOLS_GRADING=1 runs only the grading captures (UITests/GradingTests.swift);
+# RIGHTCLICKTOOLS_APPEARANCE=dark runs in Dark Mode.
+[ -z "${RIGHTCLICKTOOLS_GRADING:-}" ] || touch "$run/grading"
+[ "${RIGHTCLICKTOOLS_APPEARANCE:-light}" != dark ] || touch "$run/dark"
 cp -R "$derived/Build/Products/." "$run/products/"
 echo "$config" > "$run/configuration"
 

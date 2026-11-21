@@ -1,6 +1,6 @@
 import AppKit
 import FinderSync
-import FinderToolsCore
+import RightClickToolsCore
 import Observation
 
 /// The checks on the System Setup page.
@@ -20,7 +20,7 @@ final class HealthMonitor {
         var fix: Fix?
     }
 
-    nonisolated static let extensionID = "local.findertools.FinderTools.Extension"
+    nonisolated static let extensionID = "local.rightclicktools.RightClickTools.Extension"
 
     private(set) var checks: [Check] = []
     private(set) var lastRefresh: Date?
@@ -88,7 +88,7 @@ final class HealthMonitor {
     }
 
     private var embeddedExtension: URL {
-        Bundle.main.builtInPlugInsURL!.appending(path: "FinderToolsExtension.appex", directoryHint: .isDirectory)
+        Bundle.main.builtInPlugInsURL!.appending(path: "RightClickToolsExtension.appex", directoryHint: .isDirectory)
     }
 
     private func registeredCopy(_ registrations: [String]) -> Check {

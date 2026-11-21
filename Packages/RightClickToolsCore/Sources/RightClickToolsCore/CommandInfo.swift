@@ -76,7 +76,7 @@ extension BuiltIn {
         case .newFile:
             CommandInfo(
                 summary: "Creates a new file here from one of your templates.",
-                details: "Copies the template from ~/Library/Application Support/FinderTools/Templates into the folder. If the name is taken, it adds a number. Add, rename and edit templates in the Templates section of the RightClickTools window.",
+                details: "Copies the template from ~/Library/Application Support/RightClickTools/Templates into the folder. If the name is taken, it adds a number. Add, rename and edit templates in the Templates section of the RightClickTools window.",
                 undo: "No. Move the new file to the Trash.", needs: "A folder: a window’s background, the sidebar or the toolbar.")
         case .makeSymlink:
             CommandInfo(

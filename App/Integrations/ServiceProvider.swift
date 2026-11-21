@@ -1,5 +1,5 @@
 import AppKit
-import FinderToolsCore
+import RightClickToolsCore
 
 /// Commands in the Services menu (Finder ▸ Services, or right-click ▸ Services), declared under
 /// NSServices in Info.plist. Shortcuts can be assigned in System Settings ▸ Keyboard.
