@@ -5,14 +5,7 @@ import SwiftUI
 /// action in the windows is here too, dimmed where it doesn’t apply, so each has a fixed
 /// place, a shortcut where it’s common, and a name that Help’s search can find.
 struct MenuBarCommands: Commands {
-    @AppStorage("guideSearch") private var guideSearch = ""
-    @AppStorage("commandPickerSearch") private var pickerSearch = ""
     let app: AppModel
-
-    /// The Finder Menu editor's preview is on screen, so its controls apply.
-    private var previewShown: Bool {
-        app.section == .menu && app.keyWindowMenu == nil && app.showsMenuPreview && app.menuEditor.previewFits
-    }
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
@@ -23,155 +16,23 @@ struct MenuBarCommands: Commands {
         // MARK: File
 
         CommandGroup(replacing: .newItem) {
-            Button("New Rule") {
-                app.showMain(.menu)
-                app.menuEditor.addRule()
-            }
-            .keyboardShortcut("n")
-            // Not while Edit Submenu is open: a new rule would close the sheet and lose its edits.
-            .disabled(app.menuEditor.submenuSheet != nil)
-            Menu("New Script") {
-                Button("Shell Script") { app.request(.newScript("sh"), in: .scripts) }
-                Button("Python Script") { app.request(.newScript("py"), in: .scripts) }
-                Button("AppleScript") { app.request(.newScript("applescript"), in: .scripts) }
-            }
-            Button("Add Template Files…") { app.request(.addTemplates, in: .templates) }
-                .keyboardShortcut("n", modifiers: [.command, .option])
-            Divider()
-            Button("Open in \(Editing.editorName)") { fileRequest(.editSelected) }
-                .keyboardShortcut("o")
-                .disabled(!hasFileSelection)
-            Button("Show in Finder") { fileRequest(.revealSelected) }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!hasFileSelection)
-            Button("Rename Template…") { fileRequest(.renameSelected) }
-                .disabled(!(app.section == .templates && app.templateSelection != nil))
-            Button("Duplicate Template") { fileRequest(.duplicateSelected) }
-                .disabled(!(app.section == .templates && app.templateSelection != nil))
-            Button("Move to Trash") { fileRequest(.trashSelected) }
-                .disabled(!hasFileSelection)
-            Divider()
-            // The selected script's options (Scripts section), dimmed otherwise.
-            ScriptOptionCommands(app: app)
-            Divider()
-            Button("Open Scripts Folder") { NSWorkspace.shared.open(ScriptCatalog.folder) }
-            Button("Open Templates Folder") { app.openTemplatesFolder() }
+            FileMenuItems(app: app)
         }
 
         // MARK: Edit
 
         CommandGroup(replacing: .undoRedo) {
-            UndoCommands(app: app, editing: app.textEditing)
-            Divider()
-            let last = app.jobs.undoable.last
-            Button(last.map { $0.undoTitle(" in Finder") } ?? "Undo File Change") {
-                Task { await app.jobs.undoLast() }
-            }
-            .keyboardShortcut("z", modifiers: [.command, .option])
-            .disabled(last == nil || app.jobs.undoing)
-            let redo = app.jobs.redoable
-            Button(redo.map { $0.redoTitle(" in Finder") } ?? "Redo File Change") {
-                Task { await app.jobs.redoLast() }
-            }
-            .keyboardShortcut("z", modifiers: [.command, .option, .shift])
-            .disabled(redo == nil || app.jobs.undoing)
-            Button("Undo History") { app.showMain(.undo) }
-            Button("Clear Undo History…") { app.confirmClearUndo() }
-                .disabled(last == nil)
+            EditUndoMenuItems(app: app)
         }
 
         CommandGroup(after: .pasteboard) {
-            Divider()
-            Menu("Find") {
-                // Find… searches script output (dimmed elsewhere); ⌘F goes to it there and to
-                // Find Command… otherwise. The items stay the same either way.
-                let output = app.keyWindowID?.hasPrefix("script-") == true
-                Button("Find…") { Self.findPanel(.showFindInterface) }
-                    .keyboardShortcut(output ? KeyboardShortcut("f") : nil)
-                    .disabled(!output)
-                Button("Find Next") { Self.findPanel(.nextMatch) }
-                    .keyboardShortcut("g")
-                    .disabled(!output)
-                Button("Find Previous") { Self.findPanel(.previousMatch) }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
-                    .disabled(!output)
-                Divider()
-                Button("Find Command…") { app.request(.focusSearch, in: .guide) }
-                    .keyboardShortcut(output ? nil : KeyboardShortcut("f"))
-                // The Clear Search buttons: the Add Command picker's while it's open, else the Guide's.
-                Button("Clear Search") { if pickerSearch.isEmpty { guideSearch = "" } else { pickerSearch = "" } }
-                    .disabled(guideSearch.isEmpty && pickerSearch.isEmpty)
-            }
-            TextMenus(state: app.textEditing)
+            EditFindMenuItems(app: app)
         }
 
         // MARK: View
 
         CommandGroup(replacing: .sidebar) {
-            Button(app.sidebarVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar") {
-                withAnimation { app.sidebarVisibility = app.sidebarVisibility == .detailOnly ? .all : .detailOnly }
-            }
-            .keyboardShortcut("s", modifiers: [.control, .command])
-            Divider()
-            ForEach(Array(MainSection.sidebar.enumerated()), id: \.element) { index, section in
-                Button(section.title) { app.showMain(section) }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
-            }
-            Divider()
-            Button(app.showsMenuPreview && app.menuEditor.previewFits ? "Hide Menu Preview" : "Show Menu Preview") { app.showsMenuPreview.toggle() }
-                .keyboardShortcut("p", modifiers: [.command, .option])
-                .disabled(app.section != .menu || app.keyWindowMenu != nil || !app.menuEditor.previewFits)
-            // The preview's own controls, so they can be found from the menu bar too.
-            Menu("Preview Selection") {
-                ForEach(MenuEditorModel.builtInSamples, id: \.self) { path in
-                    Toggle((path as NSString).lastPathComponent, isOn: Binding(
-                        get: { app.menuEditor.previewSamples.map { $0.path(percentEncoded: false) } == [path] },
-                        set: { _ in app.menuEditor.previewSample(path) }))
-                }
-                Divider()
-                Button("Choose Files…") { app.menuEditor.choosePreviewFiles() }
-            }
-            .disabled(!previewShown)
-            Picker("Preview Menu", selection: Binding(get: { app.menuEditor.previewKind }, set: { app.menuEditor.previewKind = $0 })) {
-                ForEach(MenuKind.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            .disabled(!previewShown)
-            Divider()
-            Button("Make Text Bigger") { app.textScaleStep += 1 }
-                .keyboardShortcut("+")
-                .disabled(app.textScaleStep >= TextScale.steps.count - 1)
-            Button("Make Text Smaller") { app.textScaleStep -= 1 }
-                .keyboardShortcut("-")
-                .disabled(app.textScaleStep <= 0)
-            Button("Actual Size") { app.textScaleStep = 0 }
-                .keyboardShortcut("0")
-                .disabled(app.textScaleStep == 0)
-            Divider()
-            Button("Check Setup Again") {
-                app.showSetup()
-            }
-            // A command window's own ⌘R (Scan Again, Compare Again) wins while it's in front.
-            .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut("r") : nil)
-            // Setup's Fix buttons, for whatever needs attention.
-            let fixes = app.health.checks.compactMap { check in check.fix.map { (check.title, $0) } }
-            Menu("Fix Setup") {
-                ForEach(fixes, id: \.0) { title, fix in
-                    Button("\(title): \(fix.title)") { app.health.perform(fix) }
-                }
-            }
-            .disabled(fixes.isEmpty)
-            // Operations running in the background, as in the progress window and the menu bar
-            // item; ⌘. stops the first unless a command window's own Stop is in front.
-            // One Stop for the oldest operation that can stop (the progress window lists them
-            // all), dimmed when there's none, so the menu keeps its shape.
-            Divider()
-            let stoppable = app.jobs.jobs.first(where: \.canStop)
-            Button(stoppable.map { "Stop \($0.title)" } ?? "Stop") { stoppable?.cancel.cancel() }
-                .disabled(stoppable == nil)
-                .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
-            Button("Show Progress") { app.showProgress() }
-                .disabled(app.jobs.jobs.isEmpty)
-            Divider()
+            ViewMenuItems(app: app)
         }
 
         // MARK: Finder Selection
@@ -185,52 +46,12 @@ struct MenuBarCommands: Commands {
         // The same Rule menu in every section, dimmed outside Finder Menu; the other sections'
         // commands are in File, Edit, View and Help, which keep their items too.
         CommandMenu(app.keyWindowMenu?.title ?? "Rule") {
-            if let menu = app.keyWindowMenu {
-                WindowMenuItems(items: menu.items)
-            } else {
-                RuleCommands(app: app, editor: app.menuEditor)
-            }
+            FifthMenuItems(app: app)
         }
 
         CommandGroup(replacing: .help) {
-            Button("Finder Tools Help") { app.showGuide() }
-            // The Command Guide's buttons for the command it shows.
-            Button("Show \(app.guideCommand?.plainTitle ?? "Command") in Finder Menu Editor") { app.showMain(.menu) }
-                .disabled(app.section != .guide || app.guideCommand == nil)
-            Button("Add a Keyboard Shortcut for \(app.guideCommand?.plainTitle ?? "Command")…") { app.showSettings(.shortcuts) }
-                .disabled(app.section != .guide || !HotKeyCommand.allCases.contains { $0.builtIn == app.guideCommand })
-            Divider()
-            // The frontmost command window's own page in the Command Guide (its ? button),
-            // dimmed when no command window is in front.
-            let command = app.keyWindowID.flatMap { app.windowCommands[$0] }
-            Button(command.map { "\($0.plainTitle) Help" } ?? "Command Window Help") { command.map { app.showGuide($0) } }
-                .disabled(command == nil)
-            Button("Set Shortcuts for Services…") {
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
-            }
-            Button("Keyboard Shortcuts") {
-                app.windows.show(id: "shortcuts-reference", title: "Keyboard Shortcuts", size: CGSize(width: 560, height: 640)) {
-                    ShortcutsReference()
-                }
-            }
+            HelpMenuItems(app: app)
         }
-    }
-
-    /// Sends a find-bar action to the focused text view (script output).
-    private static func findPanel(_ action: NSTextFinder.Action) {
-        let item = NSMenuItem()
-        item.tag = action.rawValue
-        NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: item)
-    }
-
-    /// A script or template is selected in its own section.
-    private var hasFileSelection: Bool {
-        (app.section == .scripts && app.scriptSelection != nil) || (app.section == .templates && app.templateSelection != nil)
-    }
-
-    private func fileRequest(_ request: AppModel.PaneRequest) {
-        guard let section = app.section else { return }
-        app.request(request, in: section)
     }
 }
 
@@ -412,5 +233,239 @@ private struct ScriptOptionCommands: View {
         .disabled(!selected)
         Button("Try Saving Script Options Again") { app.request(.saveScriptOptions, in: .scripts) }
             .disabled(!selected || app.scriptSelection.map { app.unsavedScriptManifests[$0] == nil } ?? true)
+    }
+}
+
+// Each menu is its own view, so a change re-evaluates only the menus that read it (a
+// section change no longer rebuilds the whole menu bar).
+
+/// File: new items, the selected script or template, and the folders.
+private struct FileMenuItems: View {
+    let app: AppModel
+    /// A script or template is selected in its own section.
+    private var hasFileSelection: Bool {
+        (app.section == .scripts && app.scriptSelection != nil) || (app.section == .templates && app.templateSelection != nil)
+    }
+
+    private func fileRequest(_ request: AppModel.PaneRequest) {
+        guard let section = app.section else { return }
+        app.request(request, in: section)
+    }
+
+    var body: some View {
+        Button("New Rule") {
+            app.showMain(.menu)
+            app.menuEditor.addRule()
+        }
+        .keyboardShortcut("n")
+        // Not while Edit Submenu is open: a new rule would close the sheet and lose its edits.
+        .disabled(app.menuEditor.submenuSheet != nil)
+        Menu("New Script") {
+            Button("Shell Script") { app.request(.newScript("sh"), in: .scripts) }
+            Button("Python Script") { app.request(.newScript("py"), in: .scripts) }
+            Button("AppleScript") { app.request(.newScript("applescript"), in: .scripts) }
+        }
+        Button("Add Template Files…") { app.request(.addTemplates, in: .templates) }
+            .keyboardShortcut("n", modifiers: [.command, .option])
+        Divider()
+        Button("Open in \(Editing.editorName)") { fileRequest(.editSelected) }
+            .keyboardShortcut("o")
+            .disabled(!hasFileSelection)
+        Button("Show in Finder") { fileRequest(.revealSelected) }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(!hasFileSelection)
+        Button("Rename Template…") { fileRequest(.renameSelected) }
+            .disabled(!(app.section == .templates && app.templateSelection != nil))
+        Button("Duplicate Template") { fileRequest(.duplicateSelected) }
+            .disabled(!(app.section == .templates && app.templateSelection != nil))
+        Button("Move to Trash") { fileRequest(.trashSelected) }
+            .disabled(!hasFileSelection)
+        Divider()
+        // The selected script's options (Scripts section), dimmed otherwise.
+        ScriptOptionCommands(app: app)
+        Divider()
+        Button("Open Scripts Folder") { NSWorkspace.shared.open(ScriptCatalog.folder) }
+        Button("Open Templates Folder") { app.openTemplatesFolder() }
+    }
+}
+
+/// Edit: Undo and Redo, file changes in Finder, and the undo history.
+private struct EditUndoMenuItems: View {
+    let app: AppModel
+
+    var body: some View {
+        UndoCommands(app: app, editing: app.textEditing)
+        Divider()
+        let last = app.jobs.undoable.last
+        Button(last.map { $0.undoTitle(" in Finder") } ?? "Undo File Change") {
+            Task { await app.jobs.undoLast() }
+        }
+        .keyboardShortcut("z", modifiers: [.command, .option])
+        .disabled(last == nil || app.jobs.undoing)
+        let redo = app.jobs.redoable
+        Button(redo.map { $0.redoTitle(" in Finder") } ?? "Redo File Change") {
+            Task { await app.jobs.redoLast() }
+        }
+        .keyboardShortcut("z", modifiers: [.command, .option, .shift])
+        .disabled(redo == nil || app.jobs.undoing)
+        Button("Undo History") { app.showMain(.undo) }
+        Button("Clear Undo History…") { app.confirmClearUndo() }
+            .disabled(last == nil)
+    }
+}
+
+/// Edit ▸ Find, and the text menus.
+private struct EditFindMenuItems: View {
+    let app: AppModel
+    @AppStorage("guideSearch") private var guideSearch = ""
+    @AppStorage("commandPickerSearch") private var pickerSearch = ""
+
+    /// Sends a find-bar action to the focused text view (script output).
+    private static func findPanel(_ action: NSTextFinder.Action) {
+        let item = NSMenuItem()
+        item.tag = action.rawValue
+        NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: item)
+    }
+
+    var body: some View {
+        Divider()
+        Menu("Find") {
+            // Find… searches script output (dimmed elsewhere); ⌘F goes to it there and to
+            // Find Command… otherwise. The items stay the same either way.
+            let output = app.keyWindowID?.hasPrefix("script-") == true
+            Button("Find…") { Self.findPanel(.showFindInterface) }
+                .keyboardShortcut(output ? KeyboardShortcut("f") : nil)
+                .disabled(!output)
+            Button("Find Next") { Self.findPanel(.nextMatch) }
+                .keyboardShortcut("g")
+                .disabled(!output)
+            Button("Find Previous") { Self.findPanel(.previousMatch) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(!output)
+            Divider()
+            Button("Find Command…") { app.request(.focusSearch, in: .guide) }
+                .keyboardShortcut(output ? nil : KeyboardShortcut("f"))
+            // The Clear Search buttons: the Add Command picker's while it's open, else the Guide's.
+            Button("Clear Search") { if pickerSearch.isEmpty { guideSearch = "" } else { pickerSearch = "" } }
+                .disabled(guideSearch.isEmpty && pickerSearch.isEmpty)
+        }
+        TextMenus(state: app.textEditing)
+    }
+}
+
+/// View: the sidebar and sections, the menu preview, text size, setup and running work.
+private struct ViewMenuItems: View {
+    let app: AppModel
+    /// The Finder Menu editor's preview is on screen, so its controls apply.
+    private var previewShown: Bool {
+        app.section == .menu && app.keyWindowMenu == nil && app.showsMenuPreview && app.menuEditor.previewFits
+    }
+
+    var body: some View {
+        Button(app.sidebarVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar") {
+            withAnimation { app.sidebarVisibility = app.sidebarVisibility == .detailOnly ? .all : .detailOnly }
+        }
+        .keyboardShortcut("s", modifiers: [.control, .command])
+        Divider()
+        ForEach(Array(MainSection.sidebar.enumerated()), id: \.element) { index, section in
+            Button(section.title) { app.showMain(section) }
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+        }
+        Divider()
+        Button(app.showsMenuPreview && app.menuEditor.previewFits ? "Hide Menu Preview" : "Show Menu Preview") { app.showsMenuPreview.toggle() }
+            .keyboardShortcut("p", modifiers: [.command, .option])
+            .disabled(app.section != .menu || app.keyWindowMenu != nil || !app.menuEditor.previewFits)
+        // The preview's own controls, so they can be found from the menu bar too.
+        Menu("Preview Selection") {
+            ForEach(MenuEditorModel.builtInSamples, id: \.self) { path in
+                Toggle((path as NSString).lastPathComponent, isOn: Binding(
+                    get: { app.menuEditor.previewSamples.map { $0.path(percentEncoded: false) } == [path] },
+                    set: { _ in app.menuEditor.previewSample(path) }))
+            }
+            Divider()
+            Button("Choose Files…") { app.menuEditor.choosePreviewFiles() }
+        }
+        .disabled(!previewShown)
+        Picker("Preview Menu", selection: Binding(get: { app.menuEditor.previewKind }, set: { app.menuEditor.previewKind = $0 })) {
+            ForEach(MenuKind.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .disabled(!previewShown)
+        Divider()
+        Button("Make Text Bigger") { app.textScaleStep += 1 }
+            .keyboardShortcut("+")
+            .disabled(app.textScaleStep >= TextScale.steps.count - 1)
+        Button("Make Text Smaller") { app.textScaleStep -= 1 }
+            .keyboardShortcut("-")
+            .disabled(app.textScaleStep <= 0)
+        Button("Actual Size") { app.textScaleStep = 0 }
+            .keyboardShortcut("0")
+            .disabled(app.textScaleStep == 0)
+        Divider()
+        Button("Check Setup Again") {
+            app.showSetup()
+        }
+        // A command window's own ⌘R (Scan Again, Compare Again) wins while it's in front.
+        .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut("r") : nil)
+        // Setup's Fix buttons, for whatever needs attention.
+        let fixes = app.health.checks.compactMap { check in check.fix.map { (check.title, $0) } }
+        Menu("Fix Setup") {
+            ForEach(fixes, id: \.0) { title, fix in
+                Button("\(title): \(fix.title)") { app.health.perform(fix) }
+            }
+        }
+        .disabled(fixes.isEmpty)
+        // Operations running in the background, as in the progress window and the menu bar
+        // item; ⌘. stops the first unless a command window's own Stop is in front.
+        // One Stop for the oldest operation that can stop (the progress window lists them
+        // all), dimmed when there's none, so the menu keeps its shape.
+        Divider()
+        let stoppable = app.jobs.jobs.first(where: \.canStop)
+        Button(stoppable.map { "Stop \($0.title)" } ?? "Stop") { stoppable?.cancel.cancel() }
+            .disabled(stoppable == nil)
+            .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
+        Button("Show Progress") { app.showProgress() }
+            .disabled(app.jobs.jobs.isEmpty)
+        Divider()
+    }
+}
+
+/// The fifth menu: the frontmost command window's own menu, or Rule.
+private struct FifthMenuItems: View {
+    let app: AppModel
+
+    var body: some View {
+        if let menu = app.keyWindowMenu {
+            WindowMenuItems(items: menu.items)
+        } else {
+            RuleCommands(app: app, editor: app.menuEditor)
+        }
+    }
+}
+
+/// Help.
+private struct HelpMenuItems: View {
+    let app: AppModel
+
+    var body: some View {
+        Button("Finder Tools Help") { app.showGuide() }
+        // The Command Guide's buttons for the command it shows.
+        Button("Show \(app.guideCommand?.plainTitle ?? "Command") in Finder Menu Editor") { app.showMain(.menu) }
+            .disabled(app.section != .guide || app.guideCommand == nil)
+        Button("Add a Keyboard Shortcut for \(app.guideCommand?.plainTitle ?? "Command")…") { app.showSettings(.shortcuts) }
+            .disabled(app.section != .guide || !HotKeyCommand.allCases.contains { $0.builtIn == app.guideCommand })
+        Divider()
+        // The frontmost command window's own page in the Command Guide (its ? button),
+        // dimmed when no command window is in front.
+        let command = app.keyWindowID.flatMap { app.windowCommands[$0] }
+        Button(command.map { "\($0.plainTitle) Help" } ?? "Command Window Help") { command.map { app.showGuide($0) } }
+            .disabled(command == nil)
+        Button("Set Shortcuts for Services…") {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+        }
+        Button("Keyboard Shortcuts") {
+            app.windows.show(id: "shortcuts-reference", title: "Keyboard Shortcuts", size: CGSize(width: 560, height: 640)) {
+                ShortcutsReference()
+            }
+        }
     }
 }
