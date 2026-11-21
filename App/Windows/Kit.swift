@@ -401,7 +401,13 @@ struct WindowMenuItems: View {
             if item.isDivider {
                 Divider()
             } else if let children = item.children {
-                Menu(item.title) { WindowMenuItems(items: children) }.disabled(!item.enabled)
+                // A dimmed item stands in for a submenu that doesn't apply: `.disabled` on a
+                // menu-bar Menu dims its items but leaves the submenu looking available.
+                if item.enabled {
+                    Menu(item.title) { WindowMenuItems(items: children) }
+                } else {
+                    Button(item.title) {}.disabled(true)
+                }
             } else if let checked = item.checked {
                 Toggle(item.title, isOn: Binding(get: { checked }, set: { _ in item.action?() })).disabled(!item.enabled)
             } else if let key = item.key {

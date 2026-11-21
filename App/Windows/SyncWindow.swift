@@ -172,7 +172,7 @@ struct SyncView: View {
                 }
             } else {
                 Table(shown, selection: $selectedRow) {
-                    TableColumn("Include") { action in
+                    TableColumn("Included") { action in
                         Toggle("Include \(action.path)", isOn: enabled(action)).labelsHidden().toggleStyle(.checkbox)
                             .frame(maxWidth: .infinity)
                     }
