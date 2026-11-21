@@ -48,7 +48,7 @@ While a Finder Tools window is open, the app's menu bar has every command the wi
 - **Edit:** Undo and Redo for text and for changes in Finder Menu; Undo <operation> in Finder ⌥⌘Z and Redo ⇧⌥⌘Z for file operations, Undo History… and Clear Undo History; Find Command… ⌘F (the Command Guide's search); Spelling and Grammar, Substitutions, Transformations and Speech for text fields.
 - **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘6, Show/Hide Menu Preview ⌥⌘P, Make Text Bigger ⌘+ / Smaller ⌘− / Actual Size ⌘0 (enlarges what you read in every window: the Guide, previews, tables and output), and Check Setup Again ⌘R.
 - **Rule** (the Finder Menu editor): Add Command… ⇧⌘K, Add App…, Add Script, Add Submenu…, Add Separator, Add Condition; Move Item Up/Down ⌥⌘↑/↓, Hide Item's Icon, Remove Item; Turn Rule On/Off, Duplicate Rule ⌘D, Delete Rule; Reset Finder Menu to Standard…, which asks first.
-- **Help:** Finder Tools Help opens the Command Guide.
+- **Help:** Finder Tools Help opens the Command Guide. A page's context menu copies a link to it (`findertools://guide/<command>`).
 
 While a command window (Rename, Show Sizes, Checksums, Access Control, Compare Folders, script output, Dates, Permissions) is in front, the menu bar's fifth menu holds that window's commands instead of Rule. Help ▸ Keyboard Shortcuts lists every shortcut. Adding, renaming, duplicating or trashing templates and scripts, and changing a script's options, can be undone with Edit ▸ Undo.
 
@@ -143,7 +143,7 @@ FINDERTOOLS_GRADING=1 scripts/vm-check.sh <empty-dir>                           
 FINDERTOOLS_GRADING=1 FINDERTOOLS_APPEARANCE=dark scripts/vm-check.sh <empty-dir>  # Dark Mode
 ```
 
-It captures every screen at its default and minimum size, and records each main task step by step. In those runs the app also times its own responses (`App/Measure.swift`, off unless the `FinderTools.measure` default is set); the times are in `diagnostics/measure.txt`.
+It captures every screen at its default and minimum size, and records each main task step by step. In those runs the app also times its own responses (`App/Measure.swift`, off unless the `FinderTools.measure` default is set); the times are in `diagnostics/measure.txt`. Add `FINDERTOOLS_CONFIGURATION=Release` to test a Release build, for timings closer to what people get.
 
 ## Tests
 

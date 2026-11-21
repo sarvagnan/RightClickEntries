@@ -6,13 +6,25 @@ import SwiftUI
 /// bar and in the menu bar item. Grouped as in the Command Guide; submenus as in Finder's.
 struct FinderSelectionMenu: View {
     let app: AppModel
+    /// One level only: each command's submenu becomes a section headed by its title. For the
+    /// menu bar item, where this menu is already a submenu.
+    var flat = false
 
     var body: some View {
         let context = app.publisher.currentContext()
         ForEach(BuiltIn.Group.allCases, id: \.self) { group in
-            Section(group.rawValue) {
-                ForEach(BuiltIn.allCases.filter { $0.group == group }, id: \.self) { command in
-                    ForEach(Array(MenuLayout.nodes(for: command, context).enumerated()), id: \.offset) { _, node in
+            let nodes = BuiltIn.allCases.filter { $0.group == group }.flatMap { MenuLayout.nodes(for: $0, context) }
+            if flat {
+                ForEach(Array(Self.blocks(header: group.rawValue, nodes: nodes).enumerated()), id: \.offset) { _, block in
+                    Section(block.header) {
+                        ForEach(Array(block.nodes.enumerated()), id: \.offset) { _, node in
+                            FinderSelectionItem(node: node, app: app)
+                        }
+                    }
+                }
+            } else {
+                Section(group.rawValue) {
+                    ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
                         FinderSelectionItem(node: node, app: app)
                     }
                 }
@@ -21,7 +33,7 @@ struct FinderSelectionMenu: View {
         // Apps added to Finder's menu with Add ▸ App….
         let apps = app.publisher.customApps()
         if !apps.isEmpty {
-            Section("Your apps") {
+            Section("Your Apps") {
                 ForEach(apps, id: \.path) { appRef in
                     Button("Open in \(appRef.name)") { app.runOnFinderSelection(.openWith(appPath: appRef.path), title: "Open in \(appRef.name)") }
                 }
@@ -29,6 +41,26 @@ struct FinderSelectionMenu: View {
         }
         Divider()
         Button("Command Guide") { app.showGuide() }
+    }
+}
+
+extension FinderSelectionMenu {
+    struct Block { let header: String; let nodes: [MenuNode] }
+
+    /// The commands under `header`, then each submenu as its own headed block.
+    static func blocks(header: String, nodes: [MenuNode]) -> [Block] {
+        var plain: [MenuNode] = []
+        var submenus: [Block] = []
+        func walk(_ node: MenuNode) {
+            switch node {
+            case .entry: plain.append(node)
+            case .separator: break
+            case let .group(_, _, children): children.forEach(walk)
+            case let .submenu(title, _, children): submenus += blocks(header: title, nodes: children)
+            }
+        }
+        nodes.forEach(walk)
+        return (plain.isEmpty ? [] : [Block(header: header, nodes: plain)]) + submenus
     }
 }
 

@@ -10,10 +10,17 @@ struct CommandGuideView: View {
     /// How far the list was scrolled, kept between launches.
     @AppStorage("guideScrollOffset") private var savedOffset = -1.0
     @State private var position = ScrollPosition()
-    @FocusState private var searchFocused: Bool
+    @State private var focusSearch = false
 
     var body: some View {
         HStack(spacing: 0) {
+            VStack(spacing: 0) {
+            // In the list's column rather than the toolbar, where macOS draws the prompt
+            // below 4.5:1 whatever colour it's given.
+            SearchField(text: $search, prompt: "Search Commands", focusRequest: $focusSearch)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            Divider()
             ScrollViewReader { proxy in
             List(selection: $app.guideCommand) {
                 ForEach(BuiltIn.Group.allCases, id: \.self) { group in
@@ -44,9 +51,7 @@ struct CommandGuideView: View {
                 }
             }
             }
-            // The prompt in the secondary text colour, darker than the system placeholder.
-            .searchable(text: $search, placement: .toolbar, prompt: Text("Search Commands").foregroundStyle(Color.secondaryText))
-            .searchFocused($searchFocused)
+            }
             .frame(width: 250)
             Divider()
             Group {
@@ -77,7 +82,7 @@ struct CommandGuideView: View {
     private func handle(_ request: AppModel.PaneRequest?) {
         guard request == .focusSearch else { return }
         app.paneRequest = nil
-        searchFocused = true
+        focusSearch = true
     }
 
     private var matching: [BuiltIn] {
@@ -101,6 +106,11 @@ private struct GuideRow: View {
             .accessibilityIdentifier("guide-\(command.rawValue)")
             .contextMenu {
                 Button("Show in Finder Menu Editor") { app.showMain(.menu) }
+                // A link that opens this page, for notes or another app.
+                Button("Copy Link to This Page") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("findertools://guide/\(command.rawValue)", forType: .string)
+                }
                 if HotKeyCommand.allCases.contains(where: { $0.builtIn == command }) {
                     Button("Add a Keyboard Shortcut…") { app.showMain(.shortcuts) }
                 }

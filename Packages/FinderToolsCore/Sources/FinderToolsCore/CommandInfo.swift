@@ -47,11 +47,11 @@ extension BuiltIn {
     }
 
     public enum Group: String, CaseIterable, Sendable {
-        case files = "Paths and files"
+        case files = "Paths and Files"
         case change = "Change"
-        case inspect = "Inspect and compare"
+        case inspect = "Inspect and Compare"
         case archives = "Archives"
-        case transfer = "Copy and move"
+        case transfer = "Copy and Move"
         case scripts = "Scripts"
     }
 

@@ -156,7 +156,11 @@ final class JobCenter {
         undoing = true
         defer { undoing = false }
         await track("Undo \(entry.title)") { await reverseLast(entry) }
+        NotificationCenter.default.post(name: JobCenter.filesRestored, object: nil)
     }
+
+    /// Posted after an Undo or Redo, so windows showing the files (Compare Folders) look again.
+    static let filesRestored = Notification.Name("local.findertools.filesRestored")
 
     private func reverseLast(_ entry: JournalEntry) async {
         if let commands = entry.adminUndo, !commands.isEmpty {
@@ -186,6 +190,7 @@ final class JobCenter {
         undoing = true
         defer { undoing = false }
         await track("Redo \(entry.title)") { await reapplyLast(entry) }
+        NotificationCenter.default.post(name: JobCenter.filesRestored, object: nil)
     }
 
     private func reapplyLast(_ entry: JournalEntry) async {

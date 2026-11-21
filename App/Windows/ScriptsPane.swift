@@ -39,6 +39,7 @@ struct ScriptsPane: View {
     @State private var choosingSymbol = false
     let app: AppModel
     @Environment(\.undoManager) private var undoManager
+    @FocusState private var listFocused: Bool
     @State private var scripts: [Script] = []
     @State private var error: String?
     /// How far the list was scrolled, kept between launches.
@@ -67,9 +68,10 @@ struct ScriptsPane: View {
                     .draggable(script.url)
                     .tag(script.url)
                     .listRowBackground(script.url == app.scriptSelection
-                                       ? Color.clear.selectionBackground(true).padding(.horizontal, 6) : nil)
+                                       ? Color.clear.selectionBackground(true, emphasized: listFocused).padding(.horizontal, 6) : nil)
                 }
             }
+            .focused($listFocused)
             .accessibilityLabel("Scripts")
             // Double-click opens the script in the editor, as Return does.
             .contextMenu(forSelectionType: URL.self) { urls in
@@ -399,11 +401,11 @@ struct ScriptEditor: View {
     static func requirementTitle(_ requirement: Requirement?) -> String {
         switch requirement {
         case nil, .none?: "Anything"
-        case .selection?: "Something selected"
-        case .filesOnly?: "Files only"
+        case .selection?: "Something Selected"
+        case .filesOnly?: "Files Only"
         case .archives?: "Archives"
-        case .exactlyTwoFiles?: "Two files"
-        case .exactlyTwoFolders?: "Two folders"
+        case .exactlyTwoFiles?: "Two Files"
+        case .exactlyTwoFolders?: "Two Folders"
         }
     }
 

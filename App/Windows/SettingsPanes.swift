@@ -248,17 +248,17 @@ struct TemplatesPane: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 4)
-                    // Like a selected name in Finder: accent while the window is key, gray when not.
-                    .background(selected ? (windowIsKey ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)) : .clear,
+                    // Like a selected name in Finder: accent while the grid has focus, gray when not.
+                    .background(selected ? (windowIsKey && gridFocused ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)) : .clear,
                                 in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(selected && windowIsKey ? .white : .primary)
+                    .foregroundStyle(selected && windowIsKey && gridFocused ? .white : .primary)
             }
             Text(url.pathExtension.isEmpty ? "no extension" : ".\(url.pathExtension)")
                 .font(.caption).foregroundStyle(Color.secondaryText)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
-        .selectionBackground(selected, cornerRadius: 10)
+        .selectionBackground(selected, cornerRadius: 10, emphasized: gridFocused)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { Editing.open(url) }
         .onTapGesture {

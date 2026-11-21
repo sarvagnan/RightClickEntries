@@ -52,6 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = app.services
         NSUpdateDynamicServices()
         app.hotKeys.registerAll()
+        // Lists the users and groups ahead of time, so Permissions and Access Control open
+        // without waiting for the directory.
+        Task.detached(priority: .utility) { _ = ACL.principals() }
         // A launch from a Finder menu command isn’t a "default" launch, and neither is one at
         // login; don’t put a window over Finder then.
         let openedByUser = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
@@ -143,6 +146,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
         guard let string = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
               let url = URL(string: string) else { return }
+        // findertools://guide/<command> opens the Command Guide at that command's page.
+        if url.scheme == "findertools", url.host == "guide" {
+            app.showGuide(url.pathComponents.dropFirst().first.flatMap(BuiltIn.init(rawValue:)))
+            return
+        }
         app.router.handle(url)
     }
 }
@@ -177,7 +185,7 @@ struct StatusMenu: View {
             .disabled(redo == nil || app.jobs.undoing)
         Button("Undo History") { app.showMain(.undo) }
         Divider()
-        Menu("Finder Selection") { FinderSelectionMenu(app: app) }
+        Menu("Finder Selection") { FinderSelectionMenu(app: app, flat: true) }
         Divider()
         Button("Open Finder Tools") { app.showMain() }
             .keyboardShortcut("o")

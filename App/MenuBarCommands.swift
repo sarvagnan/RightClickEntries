@@ -148,8 +148,9 @@ private struct RuleCommands: View {
         // Each condition row's first picker: what it tests.
         DimmableMenu("Change Condition", enabled: editing && !(editor.selectedRule?.visibility.conditions.isEmpty ?? true)) {
             let conditions = editor.selectedRule?.visibility.conditions ?? []
+            // One level: a section per condition, headed by it, rather than a submenu each.
             ForEach(Array(conditions.enumerated()), id: \.offset) { index, condition in
-                Menu("\(index + 1). \(condition.title)") {
+                Section("\(index + 1). \(condition.title)") {
                     ForEach(ConditionField.allCases, id: \.self) { field in
                         Toggle(field.rawValue, isOn: Binding(get: { ConditionField(condition) == field },
                                                             set: { _ in editor.changeCondition(at: index, to: field) }))
@@ -454,6 +455,7 @@ private struct HelpMenuItems: View {
 
     var body: some View {
         Button("Finder Tools Help") { app.showGuide() }
+        Divider()
         // The Command Guide's buttons for the command it shows.
         Button("Show \(app.guideCommand?.plainTitle ?? "Command") in Finder Menu Editor") { app.showMain(.menu) }
             .disabled(app.section != .guide || app.guideCommand == nil)

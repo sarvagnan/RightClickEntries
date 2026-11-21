@@ -251,21 +251,14 @@ extension Color {
     /// A colour with a variant for each appearance: light, dark, and each with Increase
     /// Contrast on.
     private static func adaptive(light: NSColor, dark: NSColor, lightHigh: NSColor, darkHigh: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) {
-            case .darkAqua: dark
-            case .accessibilityHighContrastAqua: lightHigh
-            case .accessibilityHighContrastDarkAqua: darkHigh
-            default: light
-            }
-        })
+        Color(nsColor: NSColor.adaptive(light: light, dark: dark, lightHigh: lightHigh, darkHigh: darkHigh))
     }
 
     /// Secondary text that stays at 4.5:1 or better on window, form and list backgrounds in
     /// both appearances (the system’s secondary label is about 4:1 on white), and stronger
     /// still with Increase Contrast.
-    static let secondaryText = adaptive(light: NSColor(white: 0, alpha: 0.6), dark: NSColor(white: 1, alpha: 0.66),
-                                        lightHigh: NSColor(white: 0, alpha: 0.8), darkHigh: NSColor(white: 1, alpha: 0.85))
+    static let secondaryText = Color(nsColor: .readableSecondary)
+
     /// Green for success text, readable on white (the system green is about 2.2:1).
     static let successText = adaptive(light: NSColor(srgbRed: 0.10, green: 0.47, blue: 0.20, alpha: 1),
                                       dark: NSColor(srgbRed: 0.19, green: 0.82, blue: 0.35, alpha: 1),
@@ -281,6 +274,25 @@ extension Color {
                                      dark: NSColor(srgbRed: 1, green: 0.55, blue: 0.53, alpha: 1),
                                      lightHigh: NSColor(srgbRed: 0.55, green: 0.04, blue: 0.04, alpha: 1),
                                      darkHigh: NSColor(srgbRed: 1, green: 0.72, blue: 0.70, alpha: 1))
+}
+
+extension NSColor {
+    /// A colour with a variant for each appearance: light, dark, and each with Increase
+    /// Contrast on.
+    static func adaptive(light: NSColor, dark: NSColor, lightHigh: NSColor, darkHigh: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) {
+            case .darkAqua: dark
+            case .accessibilityHighContrastAqua: lightHigh
+            case .accessibilityHighContrastDarkAqua: darkHigh
+            default: light
+            }
+        }
+    }
+
+    /// The app's readable secondary text colour (`Color.secondaryText`).
+    static let readableSecondary = adaptive(light: NSColor(white: 0, alpha: 0.6), dark: NSColor(white: 1, alpha: 0.66),
+                                            lightHigh: NSColor(white: 0, alpha: 0.8), darkHigh: NSColor(white: 1, alpha: 0.85))
 }
 
 /// View ▸ Make Text Bigger / Smaller: how much the content text in every window is enlarged.
@@ -491,10 +503,12 @@ enum FileUndo {
 // MARK: Selection highlight
 
 /// The highlight for a selected item in a custom list or grid: the accent colour while the
-/// window is key, the system's gray when it isn't, like a native list.
+/// window is key and the list has keyboard focus, the system's gray otherwise, like a
+/// native list.
 private struct SelectionBackground: ViewModifier {
     let isSelected: Bool
     var cornerRadius: CGFloat = 6
+    var emphasized = true
     @Environment(\.controlActiveState) private var activeState
 
     func body(content: Content) -> some View {
@@ -503,15 +517,16 @@ private struct SelectionBackground: ViewModifier {
 
     private var fill: Color {
         guard isSelected else { return .clear }
-        return activeState == .key || activeState == .active
+        return emphasized && (activeState == .key || activeState == .active)
             ? Color.accentColor.opacity(0.18)
             : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
     }
 }
 
 extension View {
-    func selectionBackground(_ isSelected: Bool, cornerRadius: CGFloat = 6) -> some View {
-        modifier(SelectionBackground(isSelected: isSelected, cornerRadius: cornerRadius))
+    /// `emphasized` is whether the list or grid has keyboard focus.
+    func selectionBackground(_ isSelected: Bool, cornerRadius: CGFloat = 6, emphasized: Bool = true) -> some View {
+        modifier(SelectionBackground(isSelected: isSelected, cornerRadius: cornerRadius, emphasized: emphasized))
     }
 }
 
@@ -707,5 +722,55 @@ struct NamePopover: View {
     private func finish(_ save: (String) -> Void, _ name: String) {
         Self.drafts[key] = nil
         save(name)
+    }
+}
+
+// MARK: Search field with a readable prompt
+
+/// A search field for the top of a list. Its prompt is drawn in the readable secondary
+/// colour; the system's placeholder (and a toolbar `.searchable` prompt, which ignores
+/// styling) is about 3.9:1.
+struct SearchField: NSViewRepresentable {
+    @Binding var text: String
+    let prompt: String
+    /// Set to true to put the insertion point in the field; it's set back to false.
+    @Binding var focusRequest: Bool
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.delegate = context.coordinator
+        field.sendsSearchStringImmediately = true
+        field.placeholderAttributedString = NSAttributedString(string: prompt, attributes: [
+            .foregroundColor: NSColor.readableSecondary,
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+        ])
+        field.setAccessibilityLabel(prompt)
+        field.stringValue = text
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        if focusRequest {
+            DispatchQueue.main.async {
+                field.window?.makeFirstResponder(field)
+                focusRequest = false
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var parent: SearchField
+        init(parent: SearchField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField else { return }
+            parent.text = field.stringValue
+        }
+
+        func searchFieldDidEndSearching(_ sender: NSSearchField) { parent.text = "" }
     }
 }

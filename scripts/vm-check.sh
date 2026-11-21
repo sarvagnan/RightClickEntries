@@ -31,10 +31,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "Building…"
+# FINDERTOOLS_CONFIGURATION=Release tests a Release build, for timings closer to what people
+# get; the default is Debug.
+config="${FINDERTOOLS_CONFIGURATION:-Debug}"
+case "$config" in Debug) derived=build/vm-derived ;; Release) derived=build/vm-derived-release ;;
+    *) echo "FINDERTOOLS_CONFIGURATION must be Debug or Release" >&2; exit 2 ;; esac
+echo "Building ($config)…"
 xcodegen generate --quiet
-xcodebuild build-for-testing -project FinderTools.xcodeproj -scheme FinderTools \
-    -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/vm-derived \
+xcodebuild build-for-testing -project FinderTools.xcodeproj -scheme FinderTools -configuration "$config" \
+    -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" \
     > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
 mkdir "$run/products"
 # FINDERTOOLS_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.
@@ -43,7 +48,8 @@ mkdir "$run/products"
 # FINDERTOOLS_APPEARANCE=dark runs in Dark Mode.
 [ -z "${FINDERTOOLS_GRADING:-}" ] || touch "$run/grading"
 [ "${FINDERTOOLS_APPEARANCE:-light}" != dark ] || touch "$run/dark"
-cp -R build/vm-derived/Build/Products/. "$run/products/"
+cp -R "$derived/Build/Products/." "$run/products/"
+echo "$config" > "$run/configuration"
 
 # Two VMs at once (another project's, or a second run) starve each other and make Finder's
 # accessibility queries time out; macOS also caps how many VMs can run. Wait for a turn.

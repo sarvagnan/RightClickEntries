@@ -13,6 +13,7 @@ s() { echo admin | sudo -S -p "" "$@"; }
 rm -rf "$run"
 mkdir -p "$run" "$shared/run/diagnostics"
 ditto "$shared/run/products" "$run/products"
+config="$(cat "$shared/run/configuration" 2>/dev/null || echo Debug)"
 
 finish() {
     local diag="$shared/run/diagnostics"
@@ -34,7 +35,7 @@ trap finish EXIT
 
 # Install the app the same way scripts/install.sh does on a real Mac.
 s rm -rf /Applications/FinderTools.app
-s ditto "$run/products/Debug/FinderTools.app" /Applications/FinderTools.app
+s ditto "$run/products/$config/FinderTools.app" /Applications/FinderTools.app
 "$lsregister" -f /Applications/FinderTools.app
 # Right after boot the plug-in daemon can drop registrations, so retry until it's enabled.
 enabled=""
@@ -109,8 +110,8 @@ xctestruns=(*.xctestrun)
 # XCUITest resolves the host app through the xctestrun's target path. Point it at the
 # installed copy, and forget the build-products copy so only one app has this bundle ID.
 /usr/libexec/PlistBuddy -c "Set :FinderToolsUITests:UITargetAppPath /Applications/FinderTools.app" "${xctestruns[0]}"
-"$lsregister" -u "$run/products/Debug/FinderTools.app" 2>/dev/null || true
-rm -rf "$run/products/Debug/FinderTools.app"
+"$lsregister" -u "$run/products/$config/FinderTools.app" 2>/dev/null || true
+rm -rf "$run/products/$config/FinderTools.app"
 only=()
 grading=()
 allowance=180

@@ -234,6 +234,12 @@ struct SyncView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 500)
+        // An Undo or Redo may have changed either folder (the sync itself, or anything else):
+        // compare again so the list isn't stale.
+        .onReceive(NotificationCenter.default.publisher(for: JobCenter.filesRestored)) { _ in
+            guard !model.syncing else { return }
+            Task { await model.scan() }
+        }
         // Nothing changes while the sync runs (it shows in the progress window, with Stop).
         .disabled(model.syncing)
         .onDisappear { model.stopScanning() }

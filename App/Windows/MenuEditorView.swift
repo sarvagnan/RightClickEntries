@@ -193,7 +193,13 @@ final class MenuEditorModel {
 
     /// Earlier rules' items come first in Finder's menu.
     func moveSelectedRule(by offset: Int) {
-        guard canMoveSelectedRule(by: offset), let index = selectedIndex else { return }
+        selection.map { moveRule($0, by: offset) }
+    }
+
+    /// Moves the rule with `id`, without changing the selection (a right-clicked rule).
+    func moveRule(_ id: MenuRule.ID, by offset: Int) {
+        guard let index = layout.rules.firstIndex(where: { $0.id == id }),
+              layout.rules.indices.contains(index + offset) else { return }
         perform(offset < 0 ? "Move Rule Up" : "Move Rule Down") { layout.rules.swapAt(index, index + offset) }
     }
 
@@ -356,15 +362,10 @@ struct MenuEditorView: View {
                 .padding(.vertical, 3)
                 .tag(rule.id)
                 .contextMenu {
-                    Button("Move Up") {
-                        model.selection = rule.id
-                        model.moveSelectedRule(by: -1)
-                    }
+                    // On the right-clicked rule, leaving the selection where it was.
+                    Button("Move Up") { model.moveRule(rule.id, by: -1) }
                     .disabled(index == 0)
-                    Button("Move Down") {
-                        model.selection = rule.id
-                        model.moveSelectedRule(by: 1)
-                    }
+                    Button("Move Down") { model.moveRule(rule.id, by: 1) }
                     .disabled(index == model.layout.rules.count - 1)
                     Divider()
                     Button("Duplicate") { model.duplicate(rule.id) }
@@ -838,6 +839,9 @@ private struct ItemList: View {
     @State private var editingSubmenu: LayoutEntry.ID?
     @FocusState private var focused: LayoutEntry.ID?
     @State private var typeSelect = TypeSelect()
+    /// The item being dragged, and the row it's over, for the insertion line.
+    @State private var dragging: LayoutEntry.ID?
+    @State private var dropTarget: LayoutEntry.ID?
 
     var body: some View {
         if entries.isEmpty {
@@ -846,6 +850,8 @@ private struct ItemList: View {
         ForEach($entries) { $entry in
             ItemRow(entry: $entry,
                     isSelected: selection == entry.id,
+                    // The accent only while the list has keyboard focus, like a system list.
+                    emphasized: focused != nil,
                     editSubmenu: { editingSubmenu = entry.id },
                     move: { move(entry.id, by: $0) },
                     duplicate: { duplicate(entry.id) },
@@ -873,12 +879,27 @@ private struct ItemList: View {
                     editingSubmenu = entry.id
                     return .handled
                 }
-                .draggable(entry.id.uuidString)
+                .draggable(entry.id.uuidString) {
+                    Label(title(of: entry.item), systemImage: "line.3.horizontal")
+                        .padding(6)
+                        .onAppear { dragging = entry.id }
+                }
                 .dropDestination(for: String.self) { ids, _ in
+                    defer { dragging = nil; dropTarget = nil }
                     guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
                     guard let placed = drop(id, onto: entry.id) else { return false }
                     select(placed)  // the moved (or copied) item is the selection, as after Move Item Up/Down
                     return true
+                } isTargeted: { over in
+                    if over { dropTarget = entry.id } else if dropTarget == entry.id { dropTarget = nil }
+                }
+                // Where the item will land: above the row, or below it when moving an item down.
+                .overlay(alignment: insertionEdge(at: entry.id)) {
+                    if dropTarget == entry.id, dragging != entry.id || NSEvent.modifierFlags.contains(.option) {
+                        Capsule().fill(Color.accentColor).frame(height: 3).padding(.horizontal, 4)
+                            .offset(y: insertionEdge(at: entry.id) == .top ? -2 : 2)
+                            .accessibilityHidden(true)
+                    }
                 }
         }
         .onChange(of: focused) { if let focused { selection = focused } }
@@ -899,6 +920,15 @@ private struct ItemList: View {
     }
 
     private struct SubmenuID: Identifiable { let id: LayoutEntry.ID }
+
+    /// A moved item lands after a row below it and before a row above it; a copy (Option)
+    /// always goes before the row.
+    private func insertionEdge(at target: LayoutEntry.ID) -> Alignment {
+        guard !NSEvent.modifierFlags.contains(.option), let dragging,
+              let from = entries.firstIndex(where: { $0.id == dragging }),
+              let to = entries.firstIndex(where: { $0.id == target }), from < to else { return .top }
+        return .bottom
+    }
 
     private func select(_ id: LayoutEntry.ID) {
         selection = id
@@ -955,6 +985,7 @@ private struct ItemList: View {
 private struct ItemRow: View {
     @Binding var entry: LayoutEntry
     let isSelected: Bool
+    let emphasized: Bool
     let editSubmenu: () -> Void
     let move: (Int) -> Void
     let duplicate: () -> Void
@@ -1005,7 +1036,7 @@ private struct ItemRow: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .selectionBackground(isSelected)
+        .selectionBackground(isSelected, emphasized: emphasized)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(entry.item == .separator ? "Separator" : "\(title(of: entry.item)), \(kind)")

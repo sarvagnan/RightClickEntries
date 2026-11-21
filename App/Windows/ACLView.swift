@@ -10,7 +10,9 @@ final class ACLModel {
         didSet { registerUndo(from: oldValue) }
     }
     private(set) var original: [ACLEntry] = []
-    let principals: [ACLPrincipal]
+    /// The users and groups to choose from, loaded after the window opens: reading the
+    /// directory takes long enough to delay the window.
+    private(set) var principals: [ACLPrincipal] = []
     private(set) var error: String?
     var selection: ACLEntry.ID?
     var accessUser: ACLPrincipal?
@@ -19,10 +21,13 @@ final class ACLModel {
     init(url: URL) {
         self.url = url
         isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? url.hasDirectoryPath
-        principals = ACL.principals()
         needsAdmin = (try? FileAttributes.read(url))?.isOwnedByCurrentUser == false
         accessUser = ACL.user(named: NSUserName())
         reload()
+        Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) { ACL.principals() }.value
+            self?.principals = loaded
+        }
     }
 
     /// True while Apply is running (and asking for an administrator).
@@ -76,18 +81,23 @@ final class ACLModel {
         selection = entry.id
     }
 
-    func removeSelected() {
-        entries.removeAll { $0.id == selection }
-        selection = nil
+    /// Removes the entry with `id` (the selected one by default); a right-clicked entry other
+    /// than the selected one goes without changing the selection.
+    func remove(_ id: ACLEntry.ID? = nil) {
+        let target = id ?? selection
+        entries.removeAll { $0.id == target }
+        if selection == target { selection = nil }
     }
 
-    func canMove(by offset: Int) -> Bool {
-        guard let index = entries.firstIndex(where: { $0.id == selection }) else { return false }
+    func removeSelected() { remove() }
+
+    func canMove(_ id: ACLEntry.ID? = nil, by offset: Int) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == (id ?? selection) }) else { return false }
         return entries.indices.contains(index + offset)
     }
 
-    func move(by offset: Int) {
-        guard canMove(by: offset), let index = entries.firstIndex(where: { $0.id == selection }) else { return }
+    func move(_ id: ACLEntry.ID? = nil, by offset: Int) {
+        guard canMove(id, by: offset), let index = entries.firstIndex(where: { $0.id == (id ?? selection) }) else { return }
         entries.swapAt(index, index + offset)
     }
 
@@ -100,8 +110,8 @@ final class ACLModel {
     }
 
     /// Gives the selected entry one of the permission presets.
-    func setSelectedPermissions(_ permissions: Set<ACLPermission>) {
-        guard let index = entries.firstIndex(where: { $0.id == selection }) else { return }
+    func setSelectedPermissions(_ permissions: Set<ACLPermission>, of id: ACLEntry.ID? = nil) {
+        guard let index = entries.firstIndex(where: { $0.id == (id ?? selection) }) else { return }
         entries[index].permissions = permissions
     }
 
@@ -122,6 +132,18 @@ struct ACLView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // In the window rather than the toolbar: there macOS draws the selected segment
+            // grey, with white text below 4.5:1 in Dark, whatever tint it's given. A segmented
+            // picker rather than a TabView, which would take over the window title.
+            Picker("View", selection: $showingAccess) {
+                Text("Entries").tag(false)
+                Text("Who Can Do What").tag(true)
+            }
+            .pickerStyle(.segmented).tint(.accentFill)
+            .labelsHidden()
+            .fixedSize()
+            .padding(.vertical, 10)
+            Divider()
             Group {
                 // While Apply runs, the entries can't change under it.
                 if showingAccess { accessTab } else { entriesTab.disabled(model.applying) }
@@ -193,17 +215,6 @@ struct ACLView: View {
             .button(applyTitle, key: .return, enabled: model.hasChanges && !model.applying) { onApply(model) },
         ])
         .toolbar {
-            ToolbarItem {
-                // A segmented picker rather than a TabView, which would take over the window title.
-                Picker("View", selection: $showingAccess) {
-                    Text("Entries").tag(false)
-                    Text("Who Can Do What").tag(true)
-                }
-                .pickerStyle(.segmented).tint(.accentFill)
-                .labelsHidden()
-                .fixedSize()
-            }
-            ToolbarSpacer(.flexible)
             ToolbarItem(placement: .primaryAction) {
                 Button(applyTitle) { onApply(model) }
                     .buttonStyle(.glassProminent)
@@ -218,6 +229,21 @@ struct ACLView: View {
     private var entriesTab: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
+                // Above the list, not at the window's bottom edge, which may be off-screen.
+                HStack {
+                    Button { model.add() } label: { Image(systemName: "plus") }.help("Add an entry").accessibilityLabel("Add entry")
+                    Button { model.removeSelected() } label: { Image(systemName: "minus") }
+                        .disabled(model.selection == nil).help("Remove this entry").accessibilityLabel("Remove entry")
+                    Spacer()
+                    Button { model.move(by: -1) } label: { Image(systemName: "chevron.up") }
+                        .disabled(!model.canMove(by: -1)).help("Move this entry up; earlier entries win").accessibilityLabel("Move up")
+                    Button { model.move(by: 1) } label: { Image(systemName: "chevron.down") }
+                        .disabled(!model.canMove(by: 1)).help("Move this entry down").accessibilityLabel("Move down")
+                }
+                .buttonStyle(.borderless)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                Divider()
                 List(selection: $model.selection) {
                     ForEach(model.entries) { entry in
                         HStack(spacing: 8) {
@@ -240,19 +266,20 @@ struct ACLView: View {
                         .padding(.vertical, 2)
                         .tag(entry.id)
                         .contextMenu {
-                            Button("Move Entry Up") { model.selection = entry.id; model.move(by: -1) }
+                            // On the right-clicked entry, leaving the selection where it was.
+                            Button("Move Entry Up") { model.move(entry.id, by: -1) }
                                 .disabled(model.entries.first?.id == entry.id || model.applying)
-                            Button("Move Entry Down") { model.selection = entry.id; model.move(by: 1) }
+                            Button("Move Entry Down") { model.move(entry.id, by: 1) }
                                 .disabled(model.entries.last?.id == entry.id || model.applying)
                             Menu("Permissions Preset") {
-                                Button("Read Only") { model.selection = entry.id; model.setSelectedPermissions(ACLPermission.readOnly) }
-                                Button("Read & Write") { model.selection = entry.id; model.setSelectedPermissions(ACLPermission.readWrite) }
-                                Button("All") { model.selection = entry.id; model.setSelectedPermissions(Set(ACLPermission.allCases)) }
-                                Button("None") { model.selection = entry.id; model.setSelectedPermissions([]) }
+                                Button("Read Only") { model.setSelectedPermissions(ACLPermission.readOnly, of: entry.id) }
+                                Button("Read & Write") { model.setSelectedPermissions(ACLPermission.readWrite, of: entry.id) }
+                                Button("All") { model.setSelectedPermissions(Set(ACLPermission.allCases), of: entry.id) }
+                                Button("None") { model.setSelectedPermissions([], of: entry.id) }
                             }
                             .disabled(model.applying)
                             Divider()
-                            Button("Remove Entry") { model.selection = entry.id; model.removeSelected() }
+                            Button("Remove Entry") { model.remove(entry.id) }
                                 .disabled(model.applying)
                         }
                     }
@@ -264,18 +291,6 @@ struct ACLView: View {
                                                description: Text("Only the Unix permissions apply. Add an entry to allow or deny someone more."))
                     }
                 }
-                HStack {
-                    Button { model.add() } label: { Image(systemName: "plus") }.help("Add an entry").accessibilityLabel("Add entry")
-                    Button { model.removeSelected() } label: { Image(systemName: "minus") }
-                        .disabled(model.selection == nil).help("Remove this entry").accessibilityLabel("Remove entry")
-                    Spacer()
-                    Button { model.move(by: -1) } label: { Image(systemName: "chevron.up") }
-                        .disabled(!model.canMove(by: -1)).help("Move this entry up; earlier entries win").accessibilityLabel("Move up")
-                    Button { model.move(by: 1) } label: { Image(systemName: "chevron.down") }
-                        .disabled(!model.canMove(by: 1)).help("Move this entry down").accessibilityLabel("Move down")
-                }
-                .buttonStyle(.borderless)
-                .padding(10)
             }
             .frame(width: 260)
             Divider()

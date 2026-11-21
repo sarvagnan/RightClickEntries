@@ -1,5 +1,6 @@
 import CMembership
 import Foundation
+import Synchronization
 
 public struct ACLPrincipal: Hashable, Codable, Sendable, Identifiable {
     public var name: String
@@ -243,7 +244,20 @@ public enum ACL {
 
     /// Local users and groups for the picker. Names starting with "_" are system accounts and
     /// are left out unless asked for.
+    /// The last listing, kept for five minutes: reading the directory takes long enough to
+    /// delay a window, and the Permissions and Access Control windows each ask for it.
+    private static let principalCache = Mutex<[Bool: (at: Date, list: [ACLPrincipal])]>([:])
+
     public static func principals(includeSystem: Bool = false) -> [ACLPrincipal] {
+        if let cached = principalCache.withLock({ $0[includeSystem] }), Date().timeIntervalSince(cached.at) < 300 {
+            return cached.list
+        }
+        let list = listPrincipals(includeSystem: includeSystem)
+        principalCache.withLock { $0[includeSystem] = (Date(), list) }
+        return list
+    }
+
+    private static func listPrincipals(includeSystem: Bool) -> [ACLPrincipal] {
         var users: Set<String> = []
         setpwent()
         while let entry = getpwent() { users.insert(String(cString: entry.pointee.pw_name)) }
