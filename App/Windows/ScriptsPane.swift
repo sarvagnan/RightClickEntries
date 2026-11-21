@@ -110,12 +110,15 @@ struct ScriptsPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // A message is about the script it came from: selecting another clears it (a script
+        // with unsaved options still says so, below, when selected again).
+        .onChange(of: app.scriptSelection) { error = nil }
         .safeAreaInset(edge: .bottom) {
             if let error {
                 HStack {
                     Text(error).font(.callout).foregroundStyle(Color.dangerText)
                     Spacer()
-                    // Options kept after a failed save can be saved again from here or Script ▸ Try Saving Again.
+                    // Options kept after a failed save can be saved again from here or File ▸ Try Saving Script Options Again.
                     if let selected, app.unsavedScriptManifests[selected.url] != nil {
                         Button("Try Saving Again") { app.request(.saveScriptOptions, in: .scripts) }
                     }
@@ -256,7 +259,7 @@ struct ScriptEditor: View {
     @Environment(\.undoManager) private var undoManager
     @AppStorage("showsScriptEnvironment") private var showsEnvironment = false
     @State private var extensions: String
-    /// Kept by the pane, so Script ▸ Choose Icon… can open the picker.
+    /// Kept by the pane, so File ▸ Choose Script Icon… can open the picker.
     @Binding var choosingSymbol: Bool
 
     init(script: Script, onError: @escaping (String?) -> Void, choosingSymbol: Binding<Bool>) {
@@ -339,7 +342,7 @@ struct ScriptEditor: View {
             .formStyle(.grouped)
             .readableWidth(640)
         }
-        // Script ▸ Use Default Icon and Output Window, from the menu bar.
+        // File ▸ Use Default Script Icon, Script Shows For/In and Script Output Window, from the menu bar.
         .onChange(of: AppModel.current?.paneRequest) {
             switch AppModel.current?.paneRequest {
             case .useDefaultIcon: manifest.symbol = nil

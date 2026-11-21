@@ -81,11 +81,11 @@ final class AppModel {
         case addTemplates
         /// File-menu commands for the script or template selected in its section.
         case editSelected, revealSelected, renameSelected, duplicateSelected, trashSelected
-        /// Script ▸ Choose Icon…, Use Default Icon and Output Window for the selected script.
+        /// File ▸ Choose Script Icon…, Use Default Script Icon and Script Output Window.
         case chooseIcon, useDefaultIcon, outputWindow(always: Bool)
-        /// Script ▸ Shows For and Shows In (the Selection picker and the Menus checkboxes).
+        /// File ▸ Script Shows For and Script Shows In (the Selection picker and the Menus checkboxes).
         case scriptRequirement(Requirement?), scriptMenu(MenuKind)
-        /// Script ▸ Try Saving Again, after the selected script's options couldn't be saved.
+        /// File ▸ Try Saving Script Options Again, after the selected script's options couldn't be saved.
         case saveScriptOptions
         /// Edit ▸ Find in the Command Guide.
         case focusSearch

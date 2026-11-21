@@ -598,7 +598,7 @@ private struct StepRow: View {
             Text("with").foregroundStyle(Color.secondaryText)
             // Left empty, the match is removed: the prompt reads "with Nothing".
             TextField("Replace with", text: $rule.replacement, prompt: .hint("Nothing")).frame(minWidth: 90)
-                .help(rule.kind == .regex ? "Leave empty to remove the match; $1, $2 … put back the pattern's groups"
+                .help(rule.kind == .regex ? "Leave empty to remove the match; $1, $2 … put back the pattern’s groups"
                                           : "Leave empty to remove what Find matches")
                 .accessibilityLabel("Replace with, step \(number); empty removes the match")
                 .accessibilityIdentifier("rule-replacement")

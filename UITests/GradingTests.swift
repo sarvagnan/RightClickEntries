@@ -163,14 +163,16 @@ final class GradingTests: XCTestCase, FinderDriving {
                 host.typeKey(.escape, modifierFlags: [])
             }
         }
-        // The fifth menu follows the section: Setup above, and here Rule, Script, Template and History.
-        for (section, title) in [("menu", "Rule"), ("scripts", "Script"), ("templates", "Template"), ("undo", "History")] {
+        // The menus keep their items in every section and dim what doesn't apply (above, with
+        // Setup in front). Here the same menus where their section's items apply: Rule in the
+        // Finder Menu section, File with a script selected in Scripts.
+        for (section, title, name) in [("menu", "Rule", "Rule"), ("scripts", "File", "File-scripts")] {
             selectSection(section, in: main)
             sleep(1)
             if openMenuBarItem(title) {
                 sleep(1)
-                capture(XCUIScreen.main, "menu-\(title)")
-                attach(host.menuBars.firstMatch.menuBarItems[title].debugDescription, named: "\(appearance)-tree-menu-\(title).txt")
+                capture(XCUIScreen.main, "menu-\(name)")
+                attach(host.menuBars.firstMatch.menuBarItems[title].debugDescription, named: "\(appearance)-tree-menu-\(name).txt")
                 host.typeKey(.escape, modifierFlags: [])
             }
         }

@@ -554,6 +554,20 @@ private struct ConditionRow: View {
     let remove: () -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row
+            // A pattern that can't be used says so under its field, rather than matching nothing.
+            if case let .nameMatches(pattern) = condition, !pattern.isEmpty, (try? NSRegularExpression(pattern: pattern)) == nil {
+                Label("This isn’t a valid pattern, so the rule would never match. Check for an unmatched bracket or parenthesis, or a stray backslash.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(Color.dangerText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 6) {
             Picker("Test", selection: Binding(get: { ConditionField(condition) },
                                               set: { if $0 != ConditionField(condition) { condition = $0.defaultCondition } })) {
@@ -825,8 +839,8 @@ private struct ItemList: View {
                 .draggable(entry.id.uuidString)
                 .dropDestination(for: String.self) { ids, _ in
                     guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
-                    guard drop(id, onto: entry.id) else { return false }
-                    select(id)  // the moved item is the selection, as after Move Item Up/Down
+                    guard let placed = drop(id, onto: entry.id) else { return false }
+                    select(placed)  // the moved (or copied) item is the selection, as after Move Item Up/Down
                     return true
                 }
         }
@@ -875,15 +889,22 @@ private struct ItemList: View {
         if selection == id { selection = entries.indices.contains(index) ? entries[index].id : entries.last?.id }
     }
 
-    /// Moves the dragged item to where `target` is.
-    private func drop(_ id: LayoutEntry.ID, onto target: LayoutEntry.ID) -> Bool {
-        guard id != target, let from = entries.firstIndex(where: { $0.id == id }),
-              let to = entries.firstIndex(where: { $0.id == target }) else { return false }
+    /// Moves the dragged item to where `target` is, or with Option held, puts a copy there,
+    /// as in Finder. Returns the item now at the drop point.
+    private func drop(_ id: LayoutEntry.ID, onto target: LayoutEntry.ID) -> LayoutEntry.ID? {
+        guard let from = entries.firstIndex(where: { $0.id == id }),
+              let to = entries.firstIndex(where: { $0.id == target }) else { return nil }
+        if NSEvent.modifierFlags.contains(.option) {
+            let copy = LayoutEntry(entries[from].item, hideIcon: entries[from].hideIcon)
+            change("Copy Item") { entries.insert(copy, at: to) }
+            return copy.id
+        }
+        guard id != target else { return nil }
         change("Move Item") {
             let entry = entries.remove(at: from)
             entries.insert(entry, at: to)
         }
-        return true
+        return id
     }
 }
 

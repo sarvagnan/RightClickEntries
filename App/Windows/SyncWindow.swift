@@ -244,8 +244,8 @@ struct SyncView: View {
         .toolbar {
             // Two separate controls, each labelled the same way.
             ToolbarItem {
-                Button { showingOptions = true } label: { Label("Options", systemImage: "line.3.horizontal.decrease.circle") }
-                    .labelStyle(.titleAndIcon)
+                Button { showingOptions = true } label: { Label("Comparison Options", systemImage: "line.3.horizontal.decrease.circle") }
+                    .labelStyle(.iconOnly)
                     .help("Choose names to skip, and whether to compare file contents")
                     .popover(isPresented: $showingOptions, arrowEdge: .bottom) { options }
             }

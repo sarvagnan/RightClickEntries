@@ -91,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         titles += NamePopover.unfinished.map { "\($0) (name not saved)" }
         if let submenu = SubmenuEditor.unfinished { titles.append("Edit Submenu “\(submenu)”") }
         titles += app.unsavedScriptManifests.keys.map { "Scripts (\($0.lastPathComponent) options not saved)" }.sorted()
-        guard !titles.isEmpty else { return .terminateNow }
+        guard !titles.isEmpty else { return askAboutRunningWork() }
         let alert = NSAlert()
         alert.messageText = titles.count == 1 ? "Quit and discard your changes in “\(titles[0])”?"
                                               : "Quit and discard your changes in \(titles.count) windows?"
@@ -102,7 +102,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         let escape = WindowManager.escapeChoosesFirstButton(of: alert)
         defer { NSEvent.removeMonitor(escape) }
-        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+        return alert.runModal() == .alertSecondButtonReturn ? askAboutRunningWork() : .terminateCancel
+    }
+
+    /// Quitting while a copy, move or other operation runs could leave it half done: ask, with
+    /// Keep Working the default, or finish the work and then quit.
+    private func askAboutRunningWork() -> NSApplication.TerminateReply {
+        let running = app.jobs.jobs
+        guard !running.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = running.count == 1 ? "“\(running[0].title)” is still running."
+                                               : "\(running.count) operations are still running."
+        alert.informativeText = "Quitting now could leave \(running.count == 1 ? "it" : "them") half done. "
+            + "Finish and Quit waits until \(running.count == 1 ? "it’s" : "they’re") done, then quits."
+        alert.addButton(withTitle: "Keep Working")
+        alert.addButton(withTitle: "Finish and Quit")
+        NSApp.activate()
+        let escape = WindowManager.escapeChoosesFirstButton(of: alert)
+        defer { NSEvent.removeMonitor(escape) }
+        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        // Shows the work's progress meanwhile; quits once the last operation ends.
+        app.showProgress()
+        Task { @MainActor [app] in
+            while !app.jobs.jobs.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

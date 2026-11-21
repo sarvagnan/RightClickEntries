@@ -51,6 +51,9 @@ struct MenuBarCommands: Commands {
             Button("Move to Trash") { fileRequest(.trashSelected) }
                 .disabled(!hasFileSelection)
             Divider()
+            // The selected script's options (Scripts section), dimmed otherwise.
+            ScriptOptionCommands(app: app)
+            Divider()
             Button("Open Scripts Folder") { NSWorkspace.shared.open(ScriptCatalog.folder) }
             Button("Open Templates Folder") { app.openTemplatesFolder() }
         }
@@ -148,6 +151,14 @@ struct MenuBarCommands: Commands {
             }
             // A command window's own ⌘R (Scan Again, Compare Again) wins while it's in front.
             .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut("r") : nil)
+            // Setup's Fix buttons, for whatever needs attention.
+            let fixes = app.health.checks.compactMap { check in check.fix.map { (check.title, $0) } }
+            Menu("Fix Setup") {
+                ForEach(fixes, id: \.0) { title, fix in
+                    Button("\(title): \(fix.title)") { app.health.perform(fix) }
+                }
+            }
+            .disabled(fixes.isEmpty)
             // Operations running in the background, as in the progress window and the menu bar
             // item; ⌘. stops the first unless a command window's own Stop is in front.
             // With nothing running, a dimmed Stop keeps the group in place.
@@ -173,19 +184,11 @@ struct MenuBarCommands: Commands {
 
         // MARK: Rule, or the frontmost command window's own menu
 
-        CommandMenu(app.keyWindowMenu?.title ?? sectionMenuTitle) {
+        // The same Rule menu in every section, dimmed outside Finder Menu; the other sections'
+        // commands are in File, Edit, View and Help, which keep their items too.
+        CommandMenu(app.keyWindowMenu?.title ?? "Rule") {
             if let menu = app.keyWindowMenu {
                 WindowMenuItems(items: menu.items)
-            } else if app.section == .guide {
-                GuideCommands(app: app)
-            } else if app.section == .scripts {
-                ScriptCommands(app: app)
-            } else if app.section == .setup {
-                SetupCommands(app: app)
-            } else if app.section == .templates {
-                TemplateCommands(app: app)
-            } else if app.section == .undo {
-                HistoryCommands(app: app)
             } else {
                 RuleCommands(app: app, editor: app.menuEditor)
             }
@@ -193,6 +196,12 @@ struct MenuBarCommands: Commands {
 
         CommandGroup(replacing: .help) {
             Button("Finder Tools Help") { app.showGuide() }
+            // The Command Guide's buttons for the command it shows.
+            Button("Show \(app.guideCommand?.plainTitle ?? "Command") in Finder Menu Editor") { app.showMain(.menu) }
+                .disabled(app.section != .guide || app.guideCommand == nil)
+            Button("Add a Keyboard Shortcut for \(app.guideCommand?.plainTitle ?? "Command")…") { app.showSettings(.shortcuts) }
+                .disabled(app.section != .guide || !HotKeyCommand.allCases.contains { $0.builtIn == app.guideCommand })
+            Divider()
             // The frontmost command window's own page in the Command Guide (its ? button).
             if let command = app.keyWindowID.flatMap({ app.windowCommands[$0] }) {
                 Button("\(command.plainTitle) Help") { app.showGuide(command) }
@@ -213,18 +222,6 @@ struct MenuBarCommands: Commands {
         let item = NSMenuItem()
         item.tag = action.rawValue
         NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: item)
-    }
-
-    /// The fifth menu's title for the main window's section.
-    private var sectionMenuTitle: String {
-        switch app.section {
-        case .guide: "Command"
-        case .scripts: "Script"
-        case .setup: "Setup"
-        case .templates: "Template"
-        case .undo: "History"
-        default: "Rule"
-        }
     }
 
     /// A script or template is selected in its own section.
@@ -364,41 +361,20 @@ private struct RuleCommands: View {
 }
 
 /// The Command Guide's commands, for the command it shows.
-private struct GuideCommands: View {
+/// The selected script's options, in the File menu: dimmed unless a script is selected in
+/// the Scripts section.
+private struct ScriptOptionCommands: View {
     let app: AppModel
 
     var body: some View {
-        let command = app.guideCommand
-        Button("Show in Finder Menu Editor") { app.showMain(.menu) }
-            .disabled(command == nil)
-        Button("Add a Keyboard Shortcut…") { app.showSettings(.shortcuts) }
-            .disabled(!HotKeyCommand.allCases.contains { $0.builtIn == command })
-        Divider()
-        Button("Find Command…") { app.request(.focusSearch, in: .guide) }
-    }
-}
-
-/// The Scripts section's commands, for the selected script.
-private struct ScriptCommands: View {
-    let app: AppModel
-
-    var body: some View {
-        let selected = app.scriptSelection != nil
-        Menu("New Script") {
-            Button("Shell Script") { app.request(.newScript("sh"), in: .scripts) }
-            Button("Python Script") { app.request(.newScript("py"), in: .scripts) }
-            Button("AppleScript") { app.request(.newScript("applescript"), in: .scripts) }
-        }
-        Divider()
-        Button("Open in \(Editing.editorName)") { app.request(.editSelected, in: .scripts) }.disabled(!selected)
-        Button("Show in Finder") { app.request(.revealSelected, in: .scripts) }.disabled(!selected)
-        Button("Choose Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
-        Button("Use Default Icon") { app.request(.useDefaultIcon, in: .scripts) }.disabled(!selected)
-        Button("Try Saving Again") { app.request(.saveScriptOptions, in: .scripts) }
-            .disabled(app.scriptSelection.map { app.unsavedScriptManifests[$0] == nil } ?? true)
-        let always = app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest.showOutput == true
-        let manifest = app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest
-        Menu("Shows For") {
+        let selected = app.section == .scripts && app.scriptSelection != nil
+        // The options as the editor shows them: unsaved ones if a save failed, else as saved.
+        let manifest = app.scriptSelection.flatMap { app.unsavedScriptManifests[$0] }
+            ?? app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest
+        let always = manifest?.showOutput == true
+        Button("Choose Script Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
+        Button("Use Default Script Icon") { app.request(.useDefaultIcon, in: .scripts) }.disabled(!selected)
+        Menu("Script Shows For") {
             ForEach(ScriptEditor.requirements, id: \.self) { requirement in
                 Toggle(ScriptEditor.requirementTitle(requirement), isOn: Binding(
                     get: { (manifest?.requires ?? Requirement.none) == (requirement ?? Requirement.none) },
@@ -406,7 +382,7 @@ private struct ScriptCommands: View {
             }
         }
         .disabled(!selected)
-        Menu("Shows In") {
+        Menu("Script Shows In") {
             ForEach(MenuKind.allCases, id: \.self) { kind in
                 Toggle("Finder’s \(kind.title) Menu", isOn: Binding(
                     get: { manifest?.menus?.contains(kind) ?? true },
@@ -416,63 +392,12 @@ private struct ScriptCommands: View {
             }
         }
         .disabled(!selected)
-        Menu("Output Window") {
+        Menu("Script Output Window") {
             Toggle("Only on Failure", isOn: Binding(get: { !always }, set: { _ in app.request(.outputWindow(always: false), in: .scripts) }))
             Toggle("Always", isOn: Binding(get: { always }, set: { _ in app.request(.outputWindow(always: true), in: .scripts) }))
         }
         .disabled(!selected)
-        Divider()
-        Button("Move to Trash") { app.request(.trashSelected, in: .scripts) }.disabled(!selected)
-    }
-}
-
-/// The Templates section's commands, for the selected template.
-private struct TemplateCommands: View {
-    let app: AppModel
-
-    var body: some View {
-        let selected = app.templateSelection != nil
-        Button("Add Template Files…") { app.request(.addTemplates, in: .templates) }
-        Divider()
-        Button("Open in \(Editing.editorName)") { app.request(.editSelected, in: .templates) }.disabled(!selected)
-        Button("Show in Finder") { app.request(.revealSelected, in: .templates) }.disabled(!selected)
-        Button("Rename Template…") { app.request(.renameSelected, in: .templates) }.disabled(!selected)
-        Button("Duplicate Template") { app.request(.duplicateSelected, in: .templates) }.disabled(!selected)
-        Divider()
-        Button("Move to Trash") { app.request(.trashSelected, in: .templates) }.disabled(!selected)
-        Divider()
-        Button("Open Templates Folder") { app.openTemplatesFolder() }
-    }
-}
-
-/// The Undo section's commands: the newest change, and clearing the list.
-private struct HistoryCommands: View {
-    let app: AppModel
-
-    var body: some View {
-        let last = app.jobs.undoable.last
-        Button(last.map { $0.undoTitle() } ?? "Undo File Change") { Task { await app.jobs.undoLast() } }
-            .disabled(last == nil)
-        Divider()
-        Button("Clear Undo History…") { app.confirmClearUndo() }
-            .disabled(app.jobs.undoable.isEmpty)
-    }
-}
-
-/// Setup's commands: check again, and each fix the checks offer.
-private struct SetupCommands: View {
-    let app: AppModel
-
-    var body: some View {
-        Button("Check Again") { app.showSetup() }
-        let fixes = app.health.checks.compactMap { check in check.fix.map { (check.title, $0) } }
-        if !fixes.isEmpty {
-            Divider()
-            ForEach(fixes, id: \.0) { title, fix in
-                Section(title) {
-                    Button(fix.title) { app.health.perform(fix) }
-                }
-            }
-        }
+        Button("Try Saving Script Options Again") { app.request(.saveScriptOptions, in: .scripts) }
+            .disabled(!selected || app.scriptSelection.map { app.unsavedScriptManifests[$0] == nil } ?? true)
     }
 }
