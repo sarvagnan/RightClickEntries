@@ -17,9 +17,14 @@ struct CommandGuideView: View {
             VStack(spacing: 0) {
             // In the list's column rather than the toolbar, where macOS draws the prompt
             // below 4.5:1 whatever colour it's given.
-            SearchField(text: $search, prompt: "Search Commands", focusRequest: $focusSearch)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+            // A label that stays once something is typed; the prompt says what's searched.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Search Commands").font(.callout).foregroundStyle(Color.secondaryText)
+                    .accessibilityHidden(true)
+                SearchField(text: $search, prompt: "Name or what it does", label: "Search Commands", focusRequest: $focusSearch)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             Divider()
             ScrollViewReader { proxy in
             List(selection: $app.guideCommand) {
@@ -37,6 +42,11 @@ struct CommandGuideView: View {
                 }
             }
             .accessibilityLabel("Commands")
+            // Edit ▸ Copy copies the selected page's link.
+            .onCopyCommand {
+                guard let command = app.guideCommand else { return [] }
+                return [NSItemProvider(object: AppModel.guideLink(command) as NSString)]
+            }
             .scrollPosition($position)
             .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in savedOffset = y }
             // Back where it was left; or, when a ? button opened it at a command, at that command.
@@ -107,10 +117,7 @@ private struct GuideRow: View {
             .contextMenu {
                 Button("Show in Finder Menu Editor") { app.showMain(.menu) }
                 // A link that opens this page, for notes or another app.
-                Button("Copy Link to This Page") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("findertools://guide/\(command.rawValue)", forType: .string)
-                }
+                Button("Copy Link to This Page") { app.copyGuideLink(command) }
                 if HotKeyCommand.allCases.contains(where: { $0.builtIn == command }) {
                     Button("Add a Keyboard Shortcut…") { app.showMain(.shortcuts) }
                 }

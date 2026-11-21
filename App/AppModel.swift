@@ -192,6 +192,15 @@ final class AppModel {
     }
 
     /// Opens the Command Guide, at `command` if one is given.
+    /// The link that opens a Command Guide page (`findertools://guide/<command>`).
+    static func guideLink(_ command: BuiltIn) -> String { "findertools://guide/\(command.rawValue)" }
+
+    /// Help ▸ Copy Link to Guide Page, the Guide row's context menu and Edit ▸ Copy in its list.
+    func copyGuideLink(_ command: BuiltIn) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(Self.guideLink(command), forType: .string)
+    }
+
     func showGuide(_ command: BuiltIn? = nil) {
         guard !submenuSheetBlocks(.guide) else { return }
         if let command {

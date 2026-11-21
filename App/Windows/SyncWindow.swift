@@ -109,6 +109,12 @@ final class SyncModel {
 }
 
 struct SyncView: View {
+    /// Puts the item on the pasteboard, to paste in Finder.
+    static func copyFile(_ url: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([url as NSURL])
+    }
+
     @State var model: SyncModel
     let onApply: (SyncModel) -> Void
     @State private var filter: DiffKind?
@@ -191,6 +197,8 @@ struct SyncView: View {
                         Toggle("Include in Sync", isOn: enabled(action))
                         Divider()
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        // The item itself, as dragging it out does; paste it in Finder.
+                        Button("Copy") { Self.copyFile(url) }
                         Button("Copy Path") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(url.path(percentEncoded: false), forType: .string)
@@ -198,6 +206,8 @@ struct SyncView: View {
                     }
                 }
                 .alternatingRowBackgrounds(.disabled)
+                // Edit ▸ Copy copies the selected item, as dragging it out does.
+                .onCopyCommand { selectedURL.map { [.file($0)] } ?? [] }
                 .overlay {
                     if model.actions.isEmpty, let synced = model.synced {
                         EmptyState("Sync Complete", systemImage: "checkmark.circle",
@@ -250,6 +260,7 @@ struct SyncView: View {
             .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: selectedURL != nil) {
                 selectedURL.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
             },
+            .button("Copy Item", enabled: selectedURL != nil) { selectedURL.map(Self.copyFile) },
             .button("Copy Path", key: "c", modifiers: [.command, .option], enabled: selectedURL != nil) {
                 guard let url = selectedURL else { return }
                 NSPasteboard.general.clearContents()

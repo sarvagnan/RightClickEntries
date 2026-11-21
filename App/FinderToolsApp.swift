@@ -162,16 +162,15 @@ struct StatusMenu: View {
         // The same items every time, dimmed when they don't apply.
         Button(app.health.hasFailures ? "Setup Needs Attention" : "Setup Is Ready") { app.showSetup() }
         Divider()
-        Section("In Progress") {
-            if app.jobs.jobs.isEmpty {
-                Button("Nothing Running") {}.disabled(true)
+        // Running work, without a section heading: macOS draws menu headings too faint to read.
+        if app.jobs.jobs.isEmpty {
+            Button("Nothing Running") {}.disabled(true)
+        }
+        ForEach(app.jobs.jobs) { job in
+            Button("Stop \(job.title)" + (job.fraction.map { " (\(Int($0 * 100))%)" } ?? "")) {
+                job.cancel.cancel()
             }
-            ForEach(app.jobs.jobs) { job in
-                Button("Stop \(job.title)" + (job.fraction.map { " (\(Int($0 * 100))%)" } ?? "")) {
-                    job.cancel.cancel()
-                }
-                .disabled(!job.canStop)
-            }
+            .disabled(!job.canStop)
         }
         Divider()
         // The same shortcuts as Edit ▸ Undo/Redo … in Finder, so one action has one shortcut.

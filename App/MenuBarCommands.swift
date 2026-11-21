@@ -148,13 +148,13 @@ private struct RuleCommands: View {
         // Each condition row's first picker: what it tests.
         DimmableMenu("Change Condition", enabled: editing && !(editor.selectedRule?.visibility.conditions.isEmpty ?? true)) {
             let conditions = editor.selectedRule?.visibility.conditions ?? []
-            // One level: a section per condition, headed by it, rather than a submenu each.
+            // One level, numbered as the condition rows are: "2. Name" makes condition 2 test
+            // the name. No section headings: macOS draws those too faint to read.
             ForEach(Array(conditions.enumerated()), id: \.offset) { index, condition in
-                Section("\(index + 1). \(condition.title)") {
-                    ForEach(ConditionField.allCases, id: \.self) { field in
-                        Toggle(field.rawValue, isOn: Binding(get: { ConditionField(condition) == field },
-                                                            set: { _ in editor.changeCondition(at: index, to: field) }))
-                    }
+                if index > 0 { Divider() }
+                ForEach(ConditionField.allCases, id: \.self) { field in
+                    Toggle("\(index + 1). \(field.rawValue)", isOn: Binding(get: { ConditionField(condition) == field },
+                                                                         set: { _ in editor.changeCondition(at: index, to: field) }))
                 }
             }
         }
@@ -461,6 +461,8 @@ private struct HelpMenuItems: View {
             .disabled(app.section != .guide || app.guideCommand == nil)
         Button("Add a Keyboard Shortcut for \(app.guideCommand?.plainTitle ?? "Command")…") { app.showSettings(.shortcuts) }
             .disabled(app.section != .guide || !HotKeyCommand.allCases.contains { $0.builtIn == app.guideCommand })
+        Button("Copy Link to \(app.guideCommand?.plainTitle ?? "Command") Guide Page") { app.guideCommand.map(app.copyGuideLink) }
+            .disabled(app.section != .guide || app.guideCommand == nil)
         Divider()
         // The frontmost command window's own page in the Command Guide (its ? button),
         // dimmed when no command window is in front.

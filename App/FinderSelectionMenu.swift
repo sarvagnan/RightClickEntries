@@ -6,37 +6,34 @@ import SwiftUI
 /// bar and in the menu bar item. Grouped as in the Command Guide; submenus as in Finder's.
 struct FinderSelectionMenu: View {
     let app: AppModel
-    /// One level only: each command's submenu becomes a section headed by its title. For the
-    /// menu bar item, where this menu is already a submenu.
+    /// One level only: each command's submenu items are listed in its place, named with the
+    /// command ("Copy Path: POSIX Path"). For the menu bar item, where this menu is already a
+    /// submenu.
     var flat = false
 
     var body: some View {
         let context = app.publisher.currentContext()
-        ForEach(BuiltIn.Group.allCases, id: \.self) { group in
+        // Groups as in the Command Guide, set apart by separators. No section headings: macOS
+        // draws menu headings too faint to read (about 2:1).
+        ForEach(Array(BuiltIn.Group.allCases.enumerated()), id: \.offset) { index, group in
+            if index > 0 { Divider() }
             let nodes = BuiltIn.allCases.filter { $0.group == group }.flatMap { MenuLayout.nodes(for: $0, context) }
             if flat {
-                ForEach(Array(Self.blocks(header: group.rawValue, nodes: nodes).enumerated()), id: \.offset) { _, block in
-                    Section(block.header) {
-                        ForEach(Array(block.nodes.enumerated()), id: \.offset) { _, node in
-                            FinderSelectionItem(node: node, app: app)
-                        }
-                    }
+                ForEach(Array(Self.flatten(nodes).enumerated()), id: \.offset) { _, item in
+                    FinderSelectionItem(node: .entry(item.entry), app: app, title: item.title)
                 }
             } else {
-                Section(group.rawValue) {
-                    ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
-                        FinderSelectionItem(node: node, app: app)
-                    }
+                ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
+                    FinderSelectionItem(node: node, app: app)
                 }
             }
         }
         // Apps added to Finder's menu with Add ▸ App….
         let apps = app.publisher.customApps()
         if !apps.isEmpty {
-            Section("Your Apps") {
-                ForEach(apps, id: \.path) { appRef in
-                    Button("Open in \(appRef.name)") { app.runOnFinderSelection(.openWith(appPath: appRef.path), title: "Open in \(appRef.name)") }
-                }
+            Divider()
+            ForEach(apps, id: \.path) { appRef in
+                Button("Open in \(appRef.name)") { app.runOnFinderSelection(.openWith(appPath: appRef.path), title: "Open in \(appRef.name)") }
             }
         }
         Divider()
@@ -45,22 +42,16 @@ struct FinderSelectionMenu: View {
 }
 
 extension FinderSelectionMenu {
-    struct Block { let header: String; let nodes: [MenuNode] }
-
-    /// The commands under `header`, then each submenu as its own headed block.
-    static func blocks(header: String, nodes: [MenuNode]) -> [Block] {
-        var plain: [MenuNode] = []
-        var submenus: [Block] = []
-        func walk(_ node: MenuNode) {
+    /// Every entry, in order, with a submenu's entries named after it ("Copy Path: POSIX Path").
+    static func flatten(_ nodes: [MenuNode], prefix: String? = nil) -> [(entry: MenuEntry, title: String)] {
+        nodes.flatMap { node -> [(entry: MenuEntry, title: String)] in
             switch node {
-            case .entry: plain.append(node)
-            case .separator: break
-            case let .group(_, _, children): children.forEach(walk)
-            case let .submenu(title, _, children): submenus += blocks(header: title, nodes: children)
+            case let .entry(entry): [(entry, prefix.map { "\($0): \(entry.title)" } ?? entry.title)]
+            case .separator: []
+            case let .group(_, _, children): flatten(children, prefix: prefix)
+            case let .submenu(title, _, children): flatten(children, prefix: prefix.map { "\($0): \(title)" } ?? title)
             }
         }
-        nodes.forEach(walk)
-        return (plain.isEmpty ? [] : [Block(header: header, nodes: plain)]) + submenus
     }
 }
 
@@ -68,6 +59,8 @@ extension FinderSelectionMenu {
 private struct FinderSelectionItem: View {
     let node: MenuNode
     let app: AppModel
+    /// The entry's title as shown, when it differs from its own (a flattened submenu's).
+    var title: String? = nil
 
     private func shortcut(for action: MenuAction) -> KeyboardShortcut? {
         let terminal = app.publisher.terminal
@@ -79,7 +72,7 @@ private struct FinderSelectionItem: View {
         switch node {
         case let .entry(entry):
             Button { app.runOnFinderSelection(entry.action, title: entry.title) } label: {
-                if let symbol = entry.symbolName { Label(entry.title, systemImage: symbol) } else { Text(entry.title) }
+                if let symbol = entry.symbolName { Label(title ?? entry.title, systemImage: symbol) } else { Text(title ?? entry.title) }
             }
             // The global shortcut set for this command in Settings, shown where the command is.
             .keyboardShortcut(shortcut(for: entry.action))

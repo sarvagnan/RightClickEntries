@@ -733,6 +733,8 @@ struct NamePopover: View {
 struct SearchField: NSViewRepresentable {
     @Binding var text: String
     let prompt: String
+    /// The field's accessibility name, matching its visible label.
+    var label: String? = nil
     /// Set to true to put the insertion point in the field; it's set back to false.
     @Binding var focusRequest: Bool
 
@@ -744,7 +746,7 @@ struct SearchField: NSViewRepresentable {
             .foregroundColor: NSColor.readableSecondary,
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
         ])
-        field.setAccessibilityLabel(prompt)
+        field.setAccessibilityLabel(label ?? prompt)
         field.stringValue = text
         return field
     }

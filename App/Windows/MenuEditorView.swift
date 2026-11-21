@@ -483,7 +483,11 @@ private struct RuleEditor: View {
                 }
             }
             Section {
-                ItemList(entries: $rule.entries, scripts: scripts, selection: $model.selectedItem, model: model)
+                // One form row holding the whole list: the grouped form pads each of its own
+                // rows to about 49 pt, so items stacked inside one row keep a list's rhythm.
+                VStack(spacing: 0) {
+                    ItemList(entries: $rule.entries, scripts: scripts, selection: $model.selectedItem, model: model)
+                }
             } header: {
                 HStack {
                     Text("Items")
@@ -858,8 +862,11 @@ private struct ItemList: View {
                     // Items in a submenu keep no icon setting, so the sheet doesn't offer it.
                     toggleIcon: model == nil ? nil : { toggleIcon(entry.id) },
                     remove: { remove(entry.id) })
-                // A list rhythm rather than the form's tall rows, so more items show at once.
-                .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+                // About 30 pt a row, a list's rhythm, with a hairline between rows.
+                .padding(.vertical, 1)
+                .overlay(alignment: .bottom) {
+                    if entry.id != entries.last?.id { Divider().padding(.leading, 34) }
+                }
                 .focusable()
                 .focused($focused, equals: entry.id)
                 .onTapGesture { select(entry.id) }
@@ -1168,7 +1175,9 @@ struct SubmenuEditor: View {
                     }
                 }
                 Section {
-                    ItemList(entries: $sheet.entries, scripts: scripts, selection: $sheet.selection, model: nil)
+                    VStack(spacing: 0) {
+                        ItemList(entries: $sheet.entries, scripts: scripts, selection: $sheet.selection, model: nil)
+                    }
                 } header: {
                     HStack {
                         Text("Items")
