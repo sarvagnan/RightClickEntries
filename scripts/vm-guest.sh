@@ -14,6 +14,7 @@ rm -rf "$run"
 mkdir -p "$run" "$shared/run/diagnostics"
 ditto "$shared/run/products" "$run/products"
 config="$(cat "$shared/run/configuration" 2>/dev/null || echo Debug)"
+edition="$(cat "$shared/run/edition" 2>/dev/null || echo developerid)"
 
 finish() {
     local diag="$shared/run/diagnostics"
@@ -83,6 +84,50 @@ fi
 # Dark runs switch appearance inside the tests (GradingTests.testG00_appearance).
 defaults delete -g AppleInterfaceStyle 2>/dev/null || true
 
+# Scripts for ScriptTests: a folder to run them in, and every script type and option
+# (scripts/vm-fixtures/Scripts) in the edition's Scripts folder.
+lab=/Users/Shared/RightClickEntriesScriptsLab
+rm -rf "$lab"
+mkdir -p "$lab/FolderA" "$lab/FolderB"
+echo one > "$lab/one two.txt"
+echo three > "$lab/three.txt"
+echo '# Notes' > "$lab/notes.md"
+(cd "$lab" && zip -q bundle.zip three.txt)
+# Starts the host without a window and waits until it has published a menu with the test
+# scripts, then quits it.
+publish() {
+    open -a /Applications/RightClickEntries.app --args -RightClickEntries.openSection none
+    for ((i = 0; i < 30; i++)); do
+        if grep -qs "$1" "$config_file"; then break; fi
+        sleep 1
+    done
+    sleep 2
+    osascript -e "tell application id \"$app_id\" to quit" 2>/dev/null || true
+    for ((i = 0; i < 15; i++)); do pgrep -xq RightClickEntries || break; sleep 1; done
+}
+if [ "$edition" = appstore ]; then
+    # It can only read its Application Scripts folder, so it can't put the example there itself.
+    scripts_dir="$HOME/Library/Application Scripts/$app_id"
+    config_file="$HOME/Library/Group Containers/KWC2STWM87.$app_id/Library/Application Support/RightClickEntries/MenuConfig.json"
+    mkdir -p "$scripts_dir"
+    printf '#!/bin/bash\nwc -l "$@"\n' > "$scripts_dir/Count Lines.sh"
+    chmod +x "$scripts_dir/Count Lines.sh"
+    echo '{ "showOutput": true, "requires": "filesOnly" }' > "$scripts_dir/Count Lines.sh.json"
+else
+    scripts_dir="$HOME/Library/Application Support/RightClickEntries/Scripts"
+    config_file="$HOME/Library/Application Support/RightClickEntries/MenuConfig.json"
+    # The first launch puts the example script in the Scripts folder.
+    publish "Count Lines"
+fi
+ditto "$shared/repo/scripts/vm-fixtures/Scripts" "$scripts_dir"
+osacompile -o "$scripts_dir/Compiled Args.scpt" "$scripts_dir/Compiled Args.applescript.source"
+osacompile -l JavaScript -o "$scripts_dir/Compiled JavaScript.scpt" "$scripts_dir/Compiled JavaScript.jxa.source"
+rm "$scripts_dir/"*.source
+# Python's first start is slow (Xcode's python3 comes over the shared folder).
+python3 -c pass || true
+publish "Workflow Args"
+grep -qs "Workflow Args" "$config_file" || echo "Couldn't confirm the published menu has the test scripts" >&2
+
 # Restart Finder so it loads the extension and sees the new volume; the host stays quit.
 osascript -e "tell application id \"$app_id\" to quit" 2>/dev/null || true
 # Finder sometimes takes a while to bring extensions up after a restart; give it two tries.
@@ -106,7 +151,7 @@ sleep 20
 
 cd "$run/products"
 # Only this scheme's: a build folder can still hold one from before a rename.
-xctestruns=(RightClickEntries_*.xctestrun)
+if [ "$edition" = appstore ]; then xctestruns=("RightClickEntries AppStore_"*.xctestrun); else xctestruns=(RightClickEntries_*.xctestrun); fi
 [ "${#xctestruns[@]}" -eq 1 ] || { echo 'Expected one xctestrun' >&2; exit 1; }
 # XCUITest resolves the host app through the xctestrun's target path. Point it at the
 # installed copy, and forget the build-products copy so only one app has this bundle ID.
@@ -114,10 +159,10 @@ xctestruns=(RightClickEntries_*.xctestrun)
 "$lsregister" -u "$run/products/$config/RightClickEntries.app" 2>/dev/null || true
 rm -rf "$run/products/$config/RightClickEntries.app"
 only=()
-grading=()
+grading=(TEST_RUNNER_FT_EDITION="$edition")
 allowance=180
 if [ -f "$shared/run/grading" ]; then
-    grading=(TEST_RUNNER_FT_GRADING=1)
+    grading+=(TEST_RUNNER_FT_GRADING=1)
     if [ -f "$shared/run/dark" ]; then
         grading+=(TEST_RUNNER_FT_APPEARANCE=dark)
         only+=("-only-testing:RightClickEntriesUITests/GradingTests/testG00_appearance")
@@ -131,7 +176,10 @@ if [ -f "$shared/run/grading" ]; then
     fi
 elif [ -f "$shared/run/only" ]; then
     IFS=',' read -ra names < "$shared/run/only"
-    for name in "${names[@]}"; do only+=("-only-testing:RightClickEntriesUITests/FinderMenuTests/$name"); done
+    for name in "${names[@]}"; do
+        case "$name" in [A-Z]*) only+=("-only-testing:RightClickEntriesUITests/$name") ;;
+            *) only+=("-only-testing:RightClickEntriesUITests/FinderMenuTests/$name") ;; esac
+    done
 fi
 env "${grading[@]+"${grading[@]}"}" xcodebuild test-without-building -xctestrun "${xctestruns[0]}" "${only[@]+"${only[@]}"}" \
     -destination 'platform=macOS' -parallel-testing-enabled NO \

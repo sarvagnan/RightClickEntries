@@ -280,3 +280,32 @@ struct ACLTests {
         #expect(!principals.contains { $0.name.hasPrefix("_") })
     }
 }
+
+struct ScriptManifestTests {
+    private func decode(_ json: String) throws -> ScriptManifest {
+        try JSONDecoder().decode(ScriptManifest.self, from: Data(json.utf8))
+    }
+
+    @Test func menusReadByNameOrNumber() throws {
+        #expect(try decode(#"{ "menus": ["container", "Sidebar"] }"#).menus == [.container, .sidebar])
+        #expect(try decode(#"{ "menus": [0, 3] }"#).menus == [.items, .toolbar])
+        #expect(throws: DecodingError.self) { try decode(#"{ "menus": ["desktop"] }"#) }
+    }
+
+    @Test func menusWrittenByName() throws {
+        let data = try JSONEncoder().encode(ScriptManifest(menus: [.items, .toolbar]))
+        #expect(String(decoding: data, as: UTF8.self).contains(#"["items","toolbar"]"#))
+        #expect(try JSONDecoder().decode(ScriptManifest.self, from: data).menus == [.items, .toolbar])
+    }
+
+    @Test func zshRunsWithZshAndShebangScriptsRunDirectly() throws {
+        let f = try Fixture()
+        let envelope = CommandEnvelope(action: .copyPath(.posix), menuKind: .items, selection: ["/tmp/a"], folder: "/tmp")
+        let zsh = try f.file("Scripts/join.zsh", "print ok")
+        #expect(ScriptCatalog.command(for: Script(url: zsh, kind: .shell, manifest: .init()), envelope: envelope).executable == "/bin/zsh")
+        let shebang = try f.file("Scripts/run.sh", "#!/bin/zsh\nprint ok\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shebang.path(percentEncoded: false))
+        let command = ScriptCatalog.command(for: Script(url: shebang, kind: .shell, manifest: .init()), envelope: envelope)
+        #expect(command.executable == PathFormat.posixPath(shebang) && command.arguments == ["/tmp/a"])
+    }
+}

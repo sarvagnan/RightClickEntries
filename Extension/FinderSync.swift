@@ -83,12 +83,13 @@ final class FinderSync: FIFinderSync {
         Forwarder.send(envelope)
     }
 
-    /// Finder keeps the window’s selection while you right-click empty space or the sidebar,
-    /// so those menus act on the folder instead.
+    /// Finder keeps the window’s selection while you right-click empty space, so that menu
+    /// acts on the folder instead. For the sidebar, Finder reports the item right-clicked
+    /// as the selection (and the window's folder as the target).
     private func selection(for kind: MenuKind) -> [URL] {
         switch kind {
-        case .items, .toolbar: FIFinderSyncController.default().selectedItemURLs() ?? []
-        case .container, .sidebar: []
+        case .items, .toolbar, .sidebar: FIFinderSyncController.default().selectedItemURLs() ?? []
+        case .container: []
         }
     }
 }

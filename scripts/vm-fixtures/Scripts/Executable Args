@@ -1,0 +1,4 @@
+#!/bin/sh
+# No extension: runs because it's executable.
+IFS='|'
+printf '%s' "executable|$*" | /usr/bin/pbcopy

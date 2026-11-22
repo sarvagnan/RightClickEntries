@@ -21,6 +21,56 @@ public struct ScriptManifest: Codable, Equatable, Sendable {
         self.extensions = extensions
         self.showOutput = showOutput
     }
+
+    private enum CodingKeys: String, CodingKey { case title, symbol, menus, requires, extensions, showOutput }
+
+    // Menus are written by name ("items", "container", "sidebar", "toolbar"), as the README
+    // shows. Numbers, which earlier versions of the Scripts pane wrote, still read.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        symbol = try container.decodeIfPresent(String.self, forKey: .symbol)
+        requires = try container.decodeIfPresent(Requirement.self, forKey: .requires)
+        extensions = try container.decodeIfPresent([String].self, forKey: .extensions)
+        showOutput = try container.decodeIfPresent(Bool.self, forKey: .showOutput)
+        if let names = try? container.decodeIfPresent([String].self, forKey: .menus) {
+            menus = try names.map { name in
+                guard let kind = MenuKind.named(name) else {
+                    throw DecodingError.dataCorruptedError(forKey: .menus, in: container,
+                                                           debugDescription: "Unknown menu “\(name)”: use items, container, sidebar or toolbar.")
+                }
+                return kind
+            }
+        } else {
+            menus = try container.decodeIfPresent([MenuKind].self, forKey: .menus)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(symbol, forKey: .symbol)
+        try container.encodeIfPresent(menus?.map(\.name), forKey: .menus)
+        try container.encodeIfPresent(requires, forKey: .requires)
+        try container.encodeIfPresent(extensions, forKey: .extensions)
+        try container.encodeIfPresent(showOutput, forKey: .showOutput)
+    }
+}
+
+extension MenuKind {
+    /// The name a script's manifest uses.
+    public var name: String {
+        switch self {
+        case .items: "items"
+        case .container: "container"
+        case .sidebar: "sidebar"
+        case .toolbar: "toolbar"
+        }
+    }
+
+    public static func named(_ name: String) -> MenuKind? {
+        allCases.first { $0.name == name.lowercased() }
+    }
 }
 
 public struct Script: Equatable, Sendable {
@@ -105,7 +155,9 @@ public enum ScriptCatalog {
           FT_TARGET_DIR  the folder you right-clicked in
           FT_MENU_KIND   items, container, sidebar or toolbar
 
-        AppleScript and JavaScript get the paths as the run handler’s argument list.
+        AppleScript and JavaScript get the paths as the run handler’s argument list. The
+        App Store edition runs JavaScript only when it's saved from Script Editor as a script
+        (.scpt), not as text (.jxa).
         Automator workflows get them as input.
 
         Optional settings go in "<script file name>.json" next to the script, for example
@@ -118,12 +170,24 @@ public enum ScriptCatalog {
         """.utf8).write(to: folder.appending(path: "README.txt"))
     }
 
+    /// Whether the file is executable and starts with #!.
+    static func hasShebang(_ url: URL) -> Bool {
+        let path = url.path(percentEncoded: false)
+        guard FileManager.default.isExecutableFile(atPath: path), let handle = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 2)) == Data("#!".utf8)
+    }
+
     /// The command for running `script` on a selection.
     public static func command(for script: Script, envelope: CommandEnvelope) -> ArchiveCommand {
         let paths = envelope.items.map { PathFormat.posixPath($0) }
         let path = PathFormat.posixPath(script.url)
         let (executable, arguments): (String, [String]) = switch script.kind {
         case .executable: (path, paths)
+        // A script with a #! line and execute permission names its own interpreter, which is
+        // how the App Store edition runs every shell and Python script.
+        case .shell where hasShebang(script.url), .python where hasShebang(script.url): (path, paths)
+        case .shell where script.url.pathExtension.lowercased() == "zsh": ("/bin/zsh", [path] + paths)
         case .shell: ("/bin/bash", [path] + paths)
         case .python: ("/usr/bin/env", ["python3", path] + paths)
         case .appleScript: ("/usr/bin/osascript", [path] + paths)
@@ -205,7 +269,13 @@ public enum UserScriptRunner {
             return 1
 
         case .appleScript, .javaScript:
-            let task = try NSUserAppleScriptTask(url: script.url)
+            let task: NSUserAppleScriptTask
+            do {
+                task = try NSUserAppleScriptTask(url: script.url)
+            } catch where script.kind == .javaScript {
+                // macOS runs only compiled scripts this way; JavaScript saved as text won't open.
+                throw ScriptError(description: javaScriptAsText)
+            }
             // The run handler gets the paths as its argument list, as with osascript.
             let event = NSAppleEventDescriptor(eventClass: fourCharCode("aevt"), eventID: fourCharCode("oapp"),
                                                targetDescriptor: nil, returnID: -1, // kAutoGenerateReturnID
@@ -225,7 +295,9 @@ public enum UserScriptRunner {
 
         case .workflow:
             let task = try NSUserAutomatorTask(url: script.url)
-            let input = paths.map { URL(filePath: $0) } as NSArray
+            // Paths, as the Developer ID download passes them: URLs would reach a Run Shell
+            // Script action as file:// strings.
+            let input = paths as NSArray
             let (result, failure): (String?, Error?) = await withCheckedContinuation { continuation in
                 task.execute(withInput: input) { value, error in
                     continuation.resume(returning: (value.map { String(describing: $0) }, error))
@@ -248,6 +320,13 @@ public enum UserScriptRunner {
         }
         return text + "\n"
     }
+
+    struct ScriptError: LocalizedError {
+        let description: String
+        var errorDescription: String? { description }
+    }
+
+    static let javaScriptAsText = "The App Store edition can’t run JavaScript saved as text. Open it in Script Editor and save it as a script (.scpt), or make it an executable file that starts with #!/usr/bin/osascript -l JavaScript."
 
     static func fourCharCode(_ string: String) -> UInt32 {
         string.utf8.reduce(0) { $0 << 8 | UInt32($1) }

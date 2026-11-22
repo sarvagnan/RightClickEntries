@@ -92,9 +92,9 @@ Undo works for owner, permission and ACL changes, and asks for the password agai
 
 ### Scripts
 
-Put scripts in `~/Library/Application Support/RightClickEntries/Scripts`. Supported types are executables, `.sh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`.
+Put scripts in `~/Library/Application Support/RightClickEntries/Scripts`. Supported types are executables, `.sh`/`.bash`/`.zsh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`. A shell or Python script with a `#!` line and execute permission runs with the interpreter it names; otherwise `.zsh` runs with zsh, other shell scripts with bash, and `.py` with `python3`. From the sidebar's menu, a script gets the sidebar item right-clicked.
 
-An optional `<script file>.json` beside a script sets its title, icon, which menus it appears in, what selection it needs and which file extensions it accepts. It can also open an output window, which always opens when a script fails. The folder's `README.txt` has the details.
+An optional `<script file>.json` beside a script sets its title, icon, which menus it appears in, what selection it needs and which file extensions it accepts. It can also open an output window, which always opens when a script fails. Menus are named `items`, `container`, `sidebar` and `toolbar`. The folder's `README.txt` has the details.
 
 ### Folder sync
 
@@ -167,12 +167,15 @@ The VM uses this Mac's Xcode through a read-only share, and Automation Mode is e
 
 ```sh
 scripts/vm-check.sh /tmp/findertools-check     # an empty output folder
+RIGHTCLICKENTRIES_ONLY=ScriptTests scripts/vm-check.sh <dir>                                   # just the script checks
+RIGHTCLICKENTRIES_EDITION=appstore scripts/vm-check.sh <dir>                                   # the App Store edition's script checks
 ```
 
 This Mac builds the app and the `RightClickEntriesUITests` bundle. A fresh copy of the VM then:
 
 - installs the app in its `/Applications` and enables the extension;
 - creates fixtures in `/Users/Shared/RightClickEntriesFixtures` and mounts a disk image as `/Volumes/FTExternal`;
+- puts a script of every type and option (`scripts/vm-fixtures/Scripts`, each putting its arguments on the clipboard) in the edition's Scripts folder, with a folder to run them in at `/Users/Shared/RightClickEntriesScriptsLab`, and starts the app once so its menu lists them;
 - restarts Finder with the host app quit;
 - runs the tests.
 
@@ -180,7 +183,7 @@ The copy is deleted afterwards. The output folder holds `Tests.xcresult`, the ex
 
 ## Signing
 
-Builds are signed as team `KWC2STWM87`: everyday builds (Xcode, `install.sh`) with Apple Development, releases with Developer ID. Because the identity is stable, Full Disk Access and other privacy grants survive rebuilds. The VM test builds stay ad hoc. The Developer ID extension reads the host's settings through a read-only sandbox exception, which Developer ID distribution allows.
+Builds are signed as team `KWC2STWM87`: everyday builds (Xcode, `install.sh`) with Apple Development, releases with Developer ID. Because the identity is stable, Full Disk Access and other privacy grants survive rebuilds. The VM test builds stay ad hoc, except the App Store edition's, which its App Group needs signed by the team. The Developer ID extension reads the host's settings through a read-only sandbox exception, which Developer ID distribution allows.
 
 ## App Store edition
 
@@ -188,7 +191,7 @@ The `AppStore Debug` and `AppStore Release` configurations (scheme `RightClickEn
 
 - Files: the app reaches only folders the user picks in an open panel, kept as security-scoped bookmarks (`App/FileAccess.swift`). Setup asks for the home folder; other places are asked for on first use.
 - Settings: the menu config and templates live in the App Group `KWC2STWM87.com.sarvagnan.RightClickEntries`, shared with the extension. After the home folder is allowed, the app offers to bring over the Developer ID copy's settings (`App/DeveloperIDImport.swift`).
-- Scripts run from `~/Library/Application Scripts/com.sarvagnan.RightClickEntries` through `NSUserScriptTask` (`UserScriptRunner`), with the selected paths as arguments but no environment variables. Shell and Python scripts need a `#!` line and execute permission.
+- Scripts run from `~/Library/Application Scripts/com.sarvagnan.RightClickEntries` through `NSUserScriptTask` (`UserScriptRunner`), with the selected paths as arguments but no environment variables. Shell and Python scripts need a `#!` line and execute permission. JavaScript must be saved from Script Editor as a compiled script (`.scpt`): macOS won't open a `.jxa` text file this way, and the output window says so. Automator workflows get the paths as text.
 - Left out: shortcuts and the Finder Selection menu that read Finder's selection (Apple Events), admin actions (App Review Guideline 2.4.5(v)), outside compare tools, and Homebrew's 7-Zip (so 7z and password-protected archives).
 
 To try it locally:

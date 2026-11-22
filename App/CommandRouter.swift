@@ -407,7 +407,7 @@ final class CommandRouter {
                 model.finish(status)
                 if status != 0 {
                     if !showOutput { showWindow() }
-                    fail("\(script.title) exited with status \(status). Its output window shows what it printed; to change the script, select it in RightClickEntries ▸ Scripts and choose Open in \(Editing.editorName).")
+                    fail(alertIfSilenced: false, "\(script.title) exited with status \(status). Its output window shows what it printed; to change the script, select it in RightClickEntries ▸ Scripts and choose Open in \(Editing.editorName).")
                 }
             case .failure(is CancellationError):
                 model.finish(nil, cancelled: true)
@@ -415,7 +415,7 @@ final class CommandRouter {
                 model.finish(nil)
                 model.append(error.localizedDescription)
                 if !showOutput { showWindow() }
-                fail("Couldn’t run \(script.title): \(error.localizedDescription)")
+                fail(alertIfSilenced: false, "Couldn’t run \(script.title): \(error.localizedDescription)")
             }
         }
     }
@@ -522,9 +522,11 @@ final class CommandRouter {
     }
 
     /// Failures show as a notification; successes stay quiet, as Finder’s own commands do.
-    private func fail(_ message: String) {
+    /// `alertIfSilenced` false: a window already shows the failure, so with notifications off
+    /// there's no alert as well.
+    private func fail(alertIfSilenced: Bool = true, _ message: String) {
         log.error("\(message, privacy: .private)")
-        Notifier.post(message)
+        Notifier.post(message, alertIfSilenced: alertIfSilenced)
     }
 
     private func count(_ urls: [URL], _ noun: String) -> String {
@@ -538,9 +540,11 @@ final class CommandRouter {
 
 extension MenuAction {
     /// Whether the command reads or changes files, so the App Store edition needs access first.
+    /// Scripts run outside the sandbox (from the Application Scripts folder) and only get the
+    /// paths, so they need none.
     var touchesFiles: Bool {
         switch self {
-        case .copyPath, .undo: false
+        case .copyPath, .undo, .runScript: false
         default: true
         }
     }

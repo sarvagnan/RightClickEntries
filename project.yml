@@ -155,7 +155,11 @@ schemes:
     build:
       targets:
         RightClickEntries: all
+        RightClickEntriesUITests: [test]
     run:
       config: AppStore Debug
+    test:
+      config: AppStore Debug
+      targets: [RightClickEntriesUITests]
     archive:
       config: AppStore Release

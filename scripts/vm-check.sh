@@ -5,6 +5,7 @@
 #
 #   scripts/vm-check.sh <empty-output-dir>
 #   RIGHTCLICKENTRIES_VM=<vm-name> scripts/vm-check.sh <dir>     # default: findertools-ui
+#   RIGHTCLICKENTRIES_EDITION=appstore scripts/vm-check.sh <dir> # the App Store edition's scripts
 set -euo pipefail
 [ "$#" -eq 1 ] || { echo "usage: $0 <empty-output-dir>" >&2; exit 2; }
 cd "$(dirname "$0")/.."
@@ -36,14 +37,29 @@ trap cleanup EXIT
 config="${RIGHTCLICKENTRIES_CONFIGURATION:-Debug}"
 case "$config" in Debug) derived=build/vm-derived ;; Release) derived=build/vm-derived-release ;;
     *) echo "RIGHTCLICKENTRIES_CONFIGURATION must be Debug or Release" >&2; exit 2 ;; esac
-echo "Building ($config)…"
+scheme=RightClickEntries
+signing=(CODE_SIGN_IDENTITY=-)
+# RIGHTCLICKENTRIES_EDITION=appstore tests the sandboxed App Store edition. Its App Group needs
+# a team signature, so it's signed with Apple Development rather than ad hoc. Its other Finder
+# checks would stop at the folder-access panel, so only the script checks run by default.
+edition="${RIGHTCLICKENTRIES_EDITION:-developerid}"
+case "$edition" in
+    developerid) ;;
+    appstore)
+        scheme="RightClickEntries AppStore"; config="AppStore $config"; derived="$derived-appstore"; signing=()
+        RIGHTCLICKENTRIES_ONLY="${RIGHTCLICKENTRIES_ONLY:-ScriptTests}" ;;
+    *) echo "RIGHTCLICKENTRIES_EDITION must be developerid or appstore" >&2; exit 2 ;;
+esac
+echo "Building $scheme ($config)…"
 xcodegen generate --quiet
-xcodebuild build-for-testing -project RightClickEntries.xcodeproj -scheme RightClickEntries -configuration "$config" \
+xcodebuild build-for-testing -project RightClickEntries.xcodeproj -scheme "$scheme" -configuration "$config" \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" \
-    CODE_SIGN_IDENTITY=- \
+    "${signing[@]+"${signing[@]}"}" \
     > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
 mkdir "$run/products"
-# RIGHTCLICKENTRIES_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.
+# RIGHTCLICKENTRIES_ONLY=test05_newFileFromTemplate,test90_... runs just those tests (of
+# FinderMenuTests); a name starting with a capital, such as ScriptTests or
+# ScriptTests/testS04_zsh, is a class or a test in another class.
 [ -z "${RIGHTCLICKENTRIES_ONLY:-}" ] || echo "$RIGHTCLICKENTRIES_ONLY" > "$run/only"
 # RIGHTCLICKENTRIES_GRADING=1 runs only the grading captures (UITests/GradingTests.swift);
 # RIGHTCLICKENTRIES_APPEARANCE=dark runs in Dark Mode.
@@ -51,6 +67,7 @@ mkdir "$run/products"
 [ "${RIGHTCLICKENTRIES_APPEARANCE:-light}" != dark ] || touch "$run/dark"
 cp -R "$derived/Build/Products/." "$run/products/"
 echo "$config" > "$run/configuration"
+echo "$edition" > "$run/edition"
 
 # Two VMs at once (another project's, or a second run) starve each other and make Finder's
 # accessibility queries time out; macOS also caps how many VMs can run. Wait for a turn.
