@@ -17,6 +17,8 @@ struct TemplatesPane: View {
     @State private var columns = 1
     @Environment(\.undoManager) private var undoManager
     @Environment(\.controlActiveState) private var activeState
+    /// Templates is the main window's current section (panes stay alive while hidden).
+    @Environment(\.isActivePane) private var isActive
 
     private var windowIsKey: Bool { activeState == .key || activeState == .active }
     @State private var typeSelect = TypeSelect()
@@ -156,35 +158,44 @@ struct TemplatesPane: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { add(urls) }
         }
-        .toolbar {
-            PaneTitle("Templates")
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { importing = true } label: { Label("Add Files…", systemImage: "plus") }
-                    .help("Add files as templates")
-                Button { app.openTemplatesFolder() } label: { Label("Open Templates Folder", systemImage: "folder") }
-                    .help("Open the Templates folder in Finder")
-            }
-        }
         .onAppear {
             reload()
-            // Resume a rename that was still being typed when the section closed.
-            if let draft = app.templateRenameDraft, names.contains(draft.template) {
-                startRename(draft.template)
-                newName = draft.name
-                commitRename(keepingDraft: true)
+            if isActive { resumeRename() }
+        }
+        .onChange(of: isActive) { _, active in
+            if active {
+                reload()
+                resumeRename()
+                handle(app.paneRequest)
+            } else {
+                finishRename()
             }
-            app.templateRenameDraft = nil
         }
-        // Leaving the section finishes a rename like clicking elsewhere does; a name that
-        // can't be used is kept and comes back with the section.
-        .onDisappear {
-            if let old = renaming, !commitRename() { app.templateRenameDraft = (old, newName) }
-        }
+        // Closing the window ends the pane.
+        .onDisappear { finishRename() }
         .onChange(of: app.publisher.revision) { reload() }
     }
 
-    /// File-menu commands, from the menu bar.
+    /// Resumes a rename that was still being typed when the window closed, or that couldn't
+    /// be applied when the section was left.
+    private func resumeRename() {
+        if let draft = app.templateRenameDraft, names.contains(draft.template) {
+            startRename(draft.template)
+            newName = draft.name
+            commitRename(keepingDraft: true)
+        }
+        app.templateRenameDraft = nil
+    }
+
+    /// Leaving the section finishes a rename like clicking elsewhere does; a name that can't
+    /// be used is kept and comes back with the section.
+    private func finishRename() {
+        if let old = renaming, !commitRename() { app.templateRenameDraft = (old, newName) }
+    }
+
+    /// File-menu commands, from the menu bar, when Templates is the current section.
     private func handle(_ request: AppModel.PaneRequest?) {
+        guard isActive else { return }
         switch request {
         case .addTemplates: importing = true
         case .editSelected: if let selection { Editing.open(folder.appending(path: selection)) }
@@ -726,6 +737,20 @@ struct GeneralSettings: View {
         } catch {
             loginNote = "Couldn’t change the login item: \(error.localizedDescription) Try again, or add RightClickTools in System Settings ▸ General ▸ Login Items & Extensions."
             opensAtLogin = service.status == .enabled
+        }
+    }
+}
+
+/// Templates' toolbar (see `MainToolbar`).
+struct TemplatesToolbar: ToolbarContent {
+    let app: AppModel
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { app.request(.addTemplates, in: .templates) } label: { Label("Add Files…", systemImage: "plus") }
+                .help("Add files as templates")
+            Button { app.openTemplatesFolder() } label: { Label("Open Templates Folder", systemImage: "folder") }
+                .help("Open the Templates folder in Finder")
         }
     }
 }

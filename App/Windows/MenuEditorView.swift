@@ -277,8 +277,6 @@ struct MenuEditorView: View {
     @Bindable var model: MenuEditorModel
     /// View ▸ Show/Hide Menu Preview.
     var showsPreview = true
-    /// Asks before resetting.
-    let onReset: () -> Void
     @Environment(\.undoManager) private var undoManager
     /// How far the rules list was scrolled, kept between launches.
     @AppStorage("rulesListScrollOffset") private var rulesOffset = -1.0
@@ -309,40 +307,6 @@ struct MenuEditorView: View {
         .onGeometryChange(for: Bool.self) { $0.size.width >= 880 } action: { model.previewFits = $0 }
         .onAppear { model.undoManager = undoManager }
         .onChange(of: undoManager) { model.undoManager = undoManager }
-        .toolbar {
-            PaneTitle("Finder Menu")
-            // Showing the preview is a view setting, so it sits apart from the rule commands.
-            ToolbarItem(placement: .primaryAction) {
-                // Brings the menu preview back (or hides it); the same as View ▸ Show Menu Preview.
-                // Off and dimmed when the window is too narrow for it, so it never claims to show
-                // a preview that isn't there.
-                // A plain button, not a filled toggle, so it doesn't outweigh New Rule.
-                Button { AppModel.current?.showsMenuPreview = !(showsPreview && model.previewFits) } label: {
-                    Label(showsPreview && model.previewFits ? "Hide Preview" : "Show Preview", systemImage: "sidebar.trailing")
-                }
-                .accessibilityValue(showsPreview && model.previewFits ? "Shown" : "Hidden")
-                .disabled(!model.previewFits)
-                .help(!model.previewFits ? "Make the window wider to show the menu preview"
-                      : showsPreview ? "Hide the menu preview" : "Show the menu preview")
-            }
-            ToolbarSpacer(.fixed)
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { model.addRule() } label: { Label("New Rule", systemImage: "plus") }
-                    .labelStyle(.titleAndIcon)
-                    .help("Add a rule")
-                    .accessibilityIdentifier("add-rule")
-                Menu {
-                    Button("Duplicate Rule") { model.selection.map(model.duplicate) }.disabled(model.selection == nil)
-                    Button("Delete Rule") { model.selection.map(model.remove) }.disabled(model.selection == nil)
-                    Divider()
-                    Button("Reset Finder Menu to Standard") { onReset() }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
-                }
-                .help("More commands for rules")
-                .accessibilityIdentifier("menu-more")
-            }
-        }
     }
 
     private var rulesList: some View {
@@ -1332,4 +1296,45 @@ private struct MenuPreview: View {
         }
     }
 
+}
+
+/// Finder Menu's toolbar (see `MainToolbar`).
+struct FinderMenuToolbar: ToolbarContent {
+    let app: AppModel
+    private var model: MenuEditorModel { app.menuEditor }
+    private var previewShown: Bool { app.showsMenuPreview && model.previewFits }
+
+    var body: some ToolbarContent {
+        // Showing the preview is a view setting, so it sits apart from the rule commands.
+        ToolbarItem(placement: .primaryAction) {
+            // Brings the menu preview back (or hides it); the same as View ▸ Show Menu Preview.
+            // Off and dimmed when the window is too narrow for it, so it never claims to show
+            // a preview that isn't there.
+            // A plain button, not a filled toggle, so it doesn't outweigh New Rule.
+            Button { app.showsMenuPreview = !previewShown } label: {
+                Label(previewShown ? "Hide Preview" : "Show Preview", systemImage: "sidebar.trailing")
+            }
+            .accessibilityValue(previewShown ? "Shown" : "Hidden")
+            .disabled(!model.previewFits)
+            .help(!model.previewFits ? "Make the window wider to show the menu preview"
+                  : app.showsMenuPreview ? "Hide the menu preview" : "Show the menu preview")
+        }
+        ToolbarSpacer(.fixed)
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { model.addRule() } label: { Label("New Rule", systemImage: "plus") }
+                .labelStyle(.titleAndIcon)
+                .help("Add a rule")
+                .accessibilityIdentifier("add-rule")
+            Menu {
+                Button("Duplicate Rule") { model.selection.map(model.duplicate) }.disabled(model.selection == nil)
+                Button("Delete Rule") { model.selection.map(model.remove) }.disabled(model.selection == nil)
+                Divider()
+                Button("Reset Finder Menu to Standard") { app.resetMenu() }
+            } label: {
+                Label("More", systemImage: "ellipsis.circle")
+            }
+            .help("More commands for rules")
+            .accessibilityIdentifier("menu-more")
+        }
+    }
 }

@@ -34,16 +34,6 @@ struct SetupView: View {
         .formStyle(.grouped)
         .readableWidth(680)
         .overlay { if app.health.checks.isEmpty { ProgressView("Checking…") } }
-        .toolbar {
-            PaneTitle("Setup")
-            ToolbarItem(placement: .primaryAction) {
-                Button { Task { await app.health.refresh() } } label: {
-                    Label("Check Again", systemImage: "arrow.clockwise")
-                }
-                .labelStyle(.titleAndIcon)
-                .keyboardShortcut("r")
-            }
-        }
         .frame(minWidth: 520, minHeight: 380)
     }
 
@@ -106,6 +96,21 @@ extension HealthMonitor.Fix {
         case .registerExtension: "Register Extension"
         case .revealApp: "Show in Finder"
         case .copySevenZipInstall: "Copy Install Command"
+        }
+    }
+}
+
+/// Setup's toolbar (see `MainToolbar`).
+struct SetupToolbar: ToolbarContent {
+    let app: AppModel
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button { Task { await app.health.refresh() } } label: {
+                Label("Check Again", systemImage: "arrow.clockwise")
+            }
+            .labelStyle(.titleAndIcon)
+            .keyboardShortcut("r")
         }
     }
 }

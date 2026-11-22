@@ -77,8 +77,12 @@ struct MainWindowView: View {
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
         } detail: {
-            detail
+            // Each section's pane is built once and kept; see PaneContainer.swift.
+            PaneHost(app: app, section: app.section ?? .menu)
+                // Panes run under the toolbar, as a SwiftUI pane did.
+                .ignoresSafeArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .toolbar { MainToolbar(app: app) }
         }
         .frame(minWidth: 900, minHeight: 620)
     }
@@ -99,18 +103,6 @@ struct MainWindowView: View {
         }
         .tag(section)
         .accessibilityIdentifier("section-\(section.rawValue)")
-    }
-
-    @ViewBuilder private var detail: some View {
-        switch app.section ?? .menu {
-        case .menu: MenuEditorView(model: app.menuEditor, showsPreview: app.showsMenuPreview, onReset: app.resetMenu)
-        case .scripts: ScriptsPane(app: app)
-        case .templates: TemplatesPane(app: app)
-        case .shortcuts, .general: MenuEditorView(model: app.menuEditor, onReset: app.resetMenu)
-        case .undo: UndoPane(jobs: app.jobs)
-        case .setup: SetupView(app: app)
-        case .guide: CommandGuideView(app: app)
-        }
     }
 }
 

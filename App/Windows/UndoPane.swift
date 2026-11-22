@@ -53,13 +53,6 @@ struct UndoPane: View {
                 .readableWidth(700)
             }
         }
-        .toolbar {
-            PaneTitle("Undo History")
-            ToolbarItem(placement: .primaryAction) {
-                Button("Clear Undo History…") { AppModel.current?.confirmClearUndo() }
-                    .disabled(jobs.undoable.isEmpty)
-            }
-        }
     }
 
     private func symbol(_ entry: JournalEntry) -> String {
@@ -93,5 +86,17 @@ struct UndoPane: View {
             counts[kind, default: 0] += 1
         }
         return counts.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+    }
+}
+
+/// Undo History's toolbar (see `MainToolbar`).
+struct UndoToolbar: ToolbarContent {
+    let jobs: JobCenter
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button("Clear Undo History…") { AppModel.current?.confirmClearUndo() }
+                .disabled(jobs.undoable.isEmpty)
+        }
     }
 }

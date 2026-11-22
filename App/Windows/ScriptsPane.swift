@@ -39,6 +39,8 @@ struct ScriptsPane: View {
     @State private var choosingSymbol = false
     let app: AppModel
     @Environment(\.undoManager) private var undoManager
+    /// Scripts is the main window's current section (panes stay alive while hidden).
+    @Environment(\.isActivePane) private var isActive
     @FocusState private var listFocused: Bool
     @State private var scripts: [Script] = []
     @State private var error: String?
@@ -138,31 +140,12 @@ struct ScriptsPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.bar)
             }
         }
-        .toolbar {
-            PaneTitle("Scripts")
-            ToolbarItemGroup(placement: .primaryAction) {
-                Menu {
-                    Button("Shell Script") { create("sh") }
-                    Button("Python Script") { create("py") }
-                    Button("AppleScript") { create("applescript") }
-                } label: {
-                    Label("New Script", systemImage: "plus")
-                }
-                .help("Make a new script")
-                .accessibilityIdentifier("new-script")
-                Button { NSWorkspace.shared.open(ScriptCatalog.folder) } label: {
-                    Label("Open Scripts Folder", systemImage: "folder")
-                }
-                .help("Open the Scripts folder in Finder")
-                Button { trashSelected() } label: {
-                    Label("Move to Trash", systemImage: "trash")
-                }
-                .disabled(selected == nil)
-                .help("Move the script to the Trash")
-                .accessibilityIdentifier("trash-script")
-            }
-        }
         .onAppear {
+            reload()
+            handle(app.paneRequest)
+        }
+        .onChange(of: isActive) { _, active in
+            guard active else { return }
             reload()
             handle(app.paneRequest)
         }
@@ -183,8 +166,9 @@ struct ScriptsPane: View {
         self.error = "Couldn’t \(action): \(problem.message) \(problem.advice)"
     }
 
-    /// File-menu commands, from the menu bar.
+    /// File-menu commands, from the menu bar, when Scripts is the current section.
     private func handle(_ request: AppModel.PaneRequest?) {
+        guard isActive else { return }
         switch request {
         case let .newScript(ext): create(ext)
         case .editSelected: if let selected { Editing.open(selected.url) }
@@ -559,4 +543,34 @@ private struct SymbolPicker: View {
 /// A stable target for undo registrations made by views.
 final class UndoBox: NSObject, Sendable {
     static let shared = UndoBox()
+}
+
+/// Scripts' toolbar (see `MainToolbar`). Its commands go through the same requests as the
+/// File menu's.
+struct ScriptsToolbar: ToolbarContent {
+    let app: AppModel
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Menu {
+                Button("Shell Script") { app.request(.newScript("sh"), in: .scripts) }
+                Button("Python Script") { app.request(.newScript("py"), in: .scripts) }
+                Button("AppleScript") { app.request(.newScript("applescript"), in: .scripts) }
+            } label: {
+                Label("New Script", systemImage: "plus")
+            }
+            .help("Make a new script")
+            .accessibilityIdentifier("new-script")
+            Button { NSWorkspace.shared.open(ScriptCatalog.folder) } label: {
+                Label("Open Scripts Folder", systemImage: "folder")
+            }
+            .help("Open the Scripts folder in Finder")
+            Button { app.request(.trashSelected, in: .scripts) } label: {
+                Label("Move to Trash", systemImage: "trash")
+            }
+            .disabled(app.scriptSelection == nil)
+            .help("Move the script to the Trash")
+            .accessibilityIdentifier("trash-script")
+        }
+    }
 }

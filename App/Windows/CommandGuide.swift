@@ -11,6 +11,8 @@ struct CommandGuideView: View {
     @AppStorage("guideScrollOffset") private var savedOffset = -1.0
     @State private var position = ScrollPosition()
     @State private var focusSearch = false
+    /// The Guide is the main window's current section (panes stay alive while hidden).
+    @Environment(\.isActivePane) private var isActive
     /// A clicked command, highlighted before its page is built.
     @State private var pendingCommand: PendingSelection<BuiltIn?>?
 
@@ -76,9 +78,9 @@ struct CommandGuideView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .toolbar { PaneTitle("Command Guide") }
         .onAppear { handle(app.paneRequest) }
         .onChange(of: app.paneRequest) { handle(app.paneRequest) }
+        .onChange(of: isActive) { if isActive { handle(app.paneRequest) } }
     }
 
     private func restoreScroll(_ proxy: ScrollViewProxy) {
@@ -92,7 +94,7 @@ struct CommandGuideView: View {
 
     /// Edit ▸ Find ▸ Find Command…
     private func handle(_ request: AppModel.PaneRequest?) {
-        guard request == .focusSearch else { return }
+        guard isActive, request == .focusSearch else { return }
         app.paneRequest = nil
         focusSearch = true
     }
