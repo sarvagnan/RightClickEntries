@@ -97,6 +97,10 @@ enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
 
     var id: UInt32 { UInt32(Self.allCases.firstIndex(of: self)! + 1) }
 
+    /// The App Store edition can't ask Finder what's selected (that takes Apple Events, which
+    /// its sandbox allows only with an exception), so only Open RightClickEntries is offered.
+    static var available: [HotKeyCommand] { Edition.isAppStore ? [.openWindow] : allCases }
+
     /// What it does to Finder’s selection; nil for Open RightClickEntries.
     func action(terminal: AppRef) -> MenuAction? {
         switch self {
@@ -148,7 +152,7 @@ final class HotKeyCenter {
         for ref in registered.values { UnregisterEventHotKey(ref) }
         registered = [:]
         unavailable = []
-        for (command, combo) in combos {
+        for (command, combo) in combos where HotKeyCommand.available.contains(command) {
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: OSType(0x4654_6C6B), id: command.id)  // "FTlk"
             if RegisterEventHotKey(combo.keyCode, combo.modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr, let ref {

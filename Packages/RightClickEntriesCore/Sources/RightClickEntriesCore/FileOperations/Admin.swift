@@ -49,6 +49,8 @@ public enum Admin {
         "set -e\n" + commands.map { $0.map(quote).joined(separator: " ") }.joined(separator: "\n") + "\n"
     }
 
+    public static let appStoreRefusal = "This needs an administrator, which the App Store edition of RightClickEntries can’t ask for. Change it in Finder’s Get Info window, or use the edition from GitHub."
+
     public struct Failure: Error, CustomStringConvertible, Sendable {
         public var description: String
         public var cancelled: Bool
@@ -59,6 +61,8 @@ public enum Admin {
     /// is dismissed.
     public static func run(_ commands: [Command], reason: String) throws {
         guard !commands.isEmpty else { return }
+        // App Store apps may not ask for root (App Review Guideline 2.4.5(v)).
+        if Edition.isAppStore { throw Failure(description: appStoreRefusal, cancelled: false) }
         let folder = FileManager.default.temporaryDirectory.appending(path: "ft-admin-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])

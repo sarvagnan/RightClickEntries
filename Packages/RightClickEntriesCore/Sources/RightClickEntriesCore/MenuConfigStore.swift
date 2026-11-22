@@ -2,12 +2,22 @@ import Foundation
 
 /// Where the host keeps the menu config and templates.
 ///
-/// Until there’s a Team ID for an App Group, the extension reads this folder through a
-/// read-only sandbox exception (`temporary-exception.files.home-relative-path.read-only`).
+/// The Developer ID build uses `~/Library/Application Support/RightClickEntries`, which its
+/// extension reads through a read-only sandbox exception. The App Store edition uses the
+/// same path inside the App Group container the app and extension share.
 public enum MenuConfigStore {
-    /// `~/Library/Application Support/RightClickEntries`, using the real home folder even inside
-    /// the extension’s sandbox, where `NSHomeDirectory()` points at its container.
+    /// The folder, using the real home folder even inside a sandbox, where
+    /// `NSHomeDirectory()` points at the container.
     public static var directory: URL {
+        if let group = Edition.appGroup,
+           let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
+            return container.appending(path: "Library/Application Support/RightClickEntries", directoryHint: .isDirectory)
+        }
+        return developerIDDirectory
+    }
+
+    /// Where the Developer ID build keeps it; the App Store edition imports from here.
+    public static var developerIDDirectory: URL {
         realHomeDirectory.appending(path: "Library/Application Support/RightClickEntries", directoryHint: .isDirectory)
     }
 

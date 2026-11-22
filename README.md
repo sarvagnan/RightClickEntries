@@ -180,7 +180,24 @@ The copy is deleted afterwards. The output folder holds `Tests.xcresult`, the ex
 
 ## Signing
 
-Builds are signed as team `KWC2STWM87`: everyday builds (Xcode, `install.sh`) with Apple Development, releases with Developer ID. Because the identity is stable, Full Disk Access and other privacy grants survive rebuilds. The VM test builds stay ad hoc. The extension still reads the host's settings through a read-only sandbox exception, which Developer ID distribution allows; an App Store edition would need an App Group instead.
+Builds are signed as team `KWC2STWM87`: everyday builds (Xcode, `install.sh`) with Apple Development, releases with Developer ID. Because the identity is stable, Full Disk Access and other privacy grants survive rebuilds. The VM test builds stay ad hoc. The Developer ID extension reads the host's settings through a read-only sandbox exception, which Developer ID distribution allows.
+
+## App Store edition
+
+The `AppStore Debug` and `AppStore Release` configurations (scheme `RightClickEntries AppStore`) build the Mac App Store edition from the same code. It's sandboxed with no exceptions (`Entitlements/AppStore-*.entitlements`), and `Edition.isAppStore` switches the differences at run time:
+
+- Files: the app reaches only folders the user picks in an open panel, kept as security-scoped bookmarks (`App/FileAccess.swift`). Setup asks for the home folder; other places are asked for on first use.
+- Settings: the menu config and templates live in the App Group `KWC2STWM87.com.sarvagnan.RightClickEntries`, shared with the extension. After the home folder is allowed, the app offers to bring over the Developer ID copy's settings (`App/DeveloperIDImport.swift`).
+- Scripts run from `~/Library/Application Scripts/com.sarvagnan.RightClickEntries` through `NSUserScriptTask` (`UserScriptRunner`), with the selected paths as arguments but no environment variables. Shell and Python scripts need a `#!` line and execute permission.
+- Left out: shortcuts and the Finder Selection menu that read Finder's selection (Apple Events), admin actions (App Review Guideline 2.4.5(v)), outside compare tools, and Homebrew's 7-Zip (so 7z and password-protected archives).
+
+To try it locally:
+
+```sh
+xcodebuild -project RightClickEntries.xcodeproj -scheme "RightClickEntries AppStore" -configuration "AppStore Debug" \
+  -derivedDataPath build/DerivedData build
+scripts/install.sh "build/DerivedData/Build/Products/AppStore Debug/RightClickEntries.app"
+```
 
 ## Releasing
 

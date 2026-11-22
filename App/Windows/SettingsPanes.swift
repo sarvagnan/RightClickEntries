@@ -509,7 +509,7 @@ struct ShortcutsPane: View {
     var body: some View {
         Form {
             Section {
-                ForEach(HotKeyCommand.allCases, id: \.self) { command in
+                ForEach(HotKeyCommand.available, id: \.self) { command in
                     LabeledContent {
                         HStack(spacing: 4) {
                             ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
@@ -563,7 +563,7 @@ struct ShortcutsPane: View {
             .divider("shortcuts"),
             // Each row's ⓧ button.
             .menu("Remove Shortcut", enabled: !app.hotKeys.combos.isEmpty,
-                  HotKeyCommand.allCases.filter { app.hotKeys.combos[$0] != nil }.map { command in
+                  HotKeyCommand.available.filter { app.hotKeys.combos[$0] != nil }.map { command in
                       .button(command.title) { app.hotKeys.combos[command] = nil }
                   }),
         ])
@@ -575,7 +575,7 @@ struct ShortcutsPane: View {
             .toggle("General", isOn: selected == .general) { app.showSettings(.general) },
             .toggle("Shortcuts", isOn: selected == .shortcuts) { app.showSettings(.shortcuts) },
             // Each row's Record Shortcut button: shows the row and starts recording; type the keys.
-            .menu("Record Shortcut For", HotKeyCommand.allCases.map { command in
+            .menu("Record Shortcut For", HotKeyCommand.available.map { command in
                 WindowMenu.Item(id: "record-\(command.rawValue)", title: command.title, action: {
                     app.showSettings(.shortcuts)
                     app.recordShortcutFor = command

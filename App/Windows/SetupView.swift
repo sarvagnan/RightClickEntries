@@ -96,6 +96,7 @@ extension HealthMonitor.Fix {
         case .registerExtension: "Register Extension"
         case .revealApp: "Show in Finder"
         case .copySevenZipInstall: "Copy Install Command"
+        case .grantHome: "Allow Access…"
         }
     }
 }

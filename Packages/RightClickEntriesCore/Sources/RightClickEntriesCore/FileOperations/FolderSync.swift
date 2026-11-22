@@ -288,7 +288,8 @@ public enum CompareTool: String, CaseIterable, Codable, Sendable {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    public static var installed: [CompareTool] { allCases.filter { $0.executable != nil } }
+    /// None in the App Store edition: its sandbox can't start command-line compare tools.
+    public static var installed: [CompareTool] { Edition.isAppStore ? [] : allCases.filter { $0.executable != nil } }
 
     public func command(_ a: URL, _ b: URL) -> ArchiveCommand? {
         guard let executable else { return nil }

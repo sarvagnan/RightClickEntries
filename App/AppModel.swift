@@ -12,6 +12,8 @@ final class AppModel {
 
     let health: HealthMonitor
     let publisher = ConfigPublisher()
+    /// Folders the App Store edition's sandbox may reach.
+    let fileAccess: FileAccess
     let windows = WindowManager()
     let jobs: JobCenter
     /// Whether a text field is being edited, and its settings, for Edit's text submenus.
@@ -25,8 +27,9 @@ final class AppModel {
     /// The running app’s model, for App Intents that run in this process.
     @ObservationIgnored nonisolated(unsafe) static weak var current: AppModel?
 
-    init() {
-        health = HealthMonitor(publisher: publisher)
+    init(fileAccess: FileAccess = FileAccess()) {
+        self.fileAccess = fileAccess
+        health = HealthMonitor(publisher: publisher, fileAccess: fileAccess)
         jobs = JobCenter()
         menuEditor = MenuEditorModel(publisher: publisher)
         sidebarSelection = section

@@ -4,6 +4,16 @@ options:
   deploymentTarget:
     macOS: "27.0"
   createIntermediateGroups: true
+  defaultConfig: Release
+
+# Debug and Release build the Developer ID edition. The AppStore configurations build the
+# sandboxed Mac App Store edition: no exceptions, files reached through user-chosen folders,
+# and an App Group shared with the extension (see Entitlements/).
+configs:
+  Debug: debug
+  Release: release
+  AppStore Debug: debug
+  AppStore Release: release
 
 settings:
   base:
@@ -17,6 +27,13 @@ settings:
     CODE_SIGN_IDENTITY: Apple Development
     DEVELOPMENT_TEAM: KWC2STWM87
     ENABLE_HARDENED_RUNTIME: YES
+    # Set only in the App Store configurations; the code checks it through Edition.
+    RCE_APP_GROUP: ""
+  configs:
+    AppStore Debug:
+      RCE_APP_GROUP: KWC2STWM87.com.sarvagnan.RightClickEntries
+    AppStore Release:
+      RCE_APP_GROUP: KWC2STWM87.com.sarvagnan.RightClickEntries
 
 packages:
   RightClickEntriesCore:
@@ -37,6 +54,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleName: RightClickEntries
+        RightClickEntriesAppGroup: $(RCE_APP_GROUP)
         NSAppleEventsUsageDescription: RightClickEntries asks Finder which items are selected when you choose a command from its Finder Selection menu or press one of its keyboard shortcuts.
         NSServices:
           - NSMenuItem: { default: "RightClickEntries: Copy POSIX Path" }
@@ -67,18 +85,19 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.sarvagnan.RightClickEntries.command
             CFBundleURLSchemes: [rightclickentries]
-    entitlements:
-      path: App/RightClickEntries.entitlements
-      properties:
-        # Lets the hardened runtime send Apple Events to Finder (for keyboard shortcuts).
-        com.apple.security.automation.apple-events: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sarvagnan.RightClickEntries
+        CODE_SIGN_ENTITLEMENTS: Entitlements/DeveloperID-App.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # A slightly deeper blue than the system's in Light, so white labels on accent
         # fills (default buttons, selected segments) reach 4.5:1; Dark keeps the system blue.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+      configs:
+        AppStore Debug:
+          CODE_SIGN_ENTITLEMENTS: Entitlements/AppStore-App.entitlements
+        AppStore Release:
+          CODE_SIGN_ENTITLEMENTS: Entitlements/AppStore-App.entitlements
 
   RightClickEntriesExtension:
     type: app-extension
@@ -92,21 +111,20 @@ targets:
         CFBundleDisplayName: RightClickEntries
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        RightClickEntriesAppGroup: $(RCE_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.FinderSync
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderSync
           NSExtensionAttributes: {}
-    entitlements:
-      path: Extension/RightClickEntriesExtension.entitlements
-      properties:
-        com.apple.security.app-sandbox: true
-        # Reads the host's MenuConfig.json. Allowed for Developer ID distribution; an App Store
-        # edition would need an App Group instead.
-        com.apple.security.temporary-exception.files.home-relative-path.read-only:
-          - /Library/Application Support/RightClickEntries/
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sarvagnan.RightClickEntries.Extension
+        CODE_SIGN_ENTITLEMENTS: Entitlements/DeveloperID-Extension.entitlements
+      configs:
+        AppStore Debug:
+          CODE_SIGN_ENTITLEMENTS: Entitlements/AppStore-Extension.entitlements
+        AppStore Release:
+          CODE_SIGN_ENTITLEMENTS: Entitlements/AppStore-Extension.entitlements
 
   # Drives the real Finder. Run only in the VM: scripts/vm-check.sh
   RightClickEntriesUITests:
@@ -126,5 +144,18 @@ schemes:
       targets:
         RightClickEntries: all
         RightClickEntriesUITests: [test]
+    run:
+      config: Debug
     test:
+      config: Debug
       targets: [RightClickEntriesUITests]
+    archive:
+      config: Release
+  RightClickEntries AppStore:
+    build:
+      targets:
+        RightClickEntries: all
+    run:
+      config: AppStore Debug
+    archive:
+      config: AppStore Release

@@ -73,9 +73,10 @@ public enum Archiver {
     }
 
     /// `7zz` bundled in the app, or installed with Homebrew (`brew install sevenzip`).
+    /// The App Store edition uses only a bundled copy: it can't rely on other installed tools.
     public static func sevenZipPath(bundle: Bundle = .main) -> String? {
-        let candidates = [bundle.url(forResource: "7zz", withExtension: nil)?.path(percentEncoded: false),
-                          "/opt/homebrew/bin/7zz", "/usr/local/bin/7zz"].compactMap { $0 }
+        let installed = Edition.isAppStore ? [] : ["/opt/homebrew/bin/7zz", "/usr/local/bin/7zz"]
+        let candidates = [bundle.url(forResource: "7zz", withExtension: nil)?.path(percentEncoded: false)].compactMap { $0 } + installed
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 

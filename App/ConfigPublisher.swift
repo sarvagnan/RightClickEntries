@@ -100,7 +100,8 @@ final class ConfigPublisher {
     func publish() {
         do {
             try Templates.seedIfNeeded(at: MenuConfigStore.templatesURL)
-            try ScriptCatalog.seedIfNeeded()
+            // The App Store edition can't write to its scripts folder until the user allows it.
+            if Edition.isAppStore { try? ScriptCatalog.seedIfNeeded() } else { try ScriptCatalog.seedIfNeeded() }
             let config = makeConfig()
             if (try? MenuConfigStore.load()) != config {
                 try MenuConfigStore.save(config)

@@ -31,7 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         // Before AppModel reads its settings.
         LegacyMigration.run()
-        app = AppModel()
+        let fileAccess = FileAccess()
+        DeveloperIDImport.run(fileAccess)
+        app = AppModel(fileAccess: fileAccess)
         super.init()
     }
 
@@ -191,8 +193,10 @@ struct StatusMenu: View {
             .disabled(redo == nil || app.jobs.undoing)
         Button("Undo History") { app.showMain(.undo) }
         Divider()
-        Menu("Finder Selection") { FinderSelectionMenu(app: app, flat: true) }
-        Divider()
+        if !Edition.isAppStore {
+            Menu("Finder Selection") { FinderSelectionMenu(app: app, flat: true) }
+            Divider()
+        }
         Button("Open RightClickEntries") { app.showMain() }
             .keyboardShortcut("o")
         Button("Command Guide") { app.showGuide() }

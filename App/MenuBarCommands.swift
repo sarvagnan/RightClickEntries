@@ -37,8 +37,11 @@ struct MenuBarCommands: Commands {
 
         // MARK: Finder Selection
 
-        CommandMenu("Finder Selection") {
-            FinderSelectionMenu(app: app)
+        // Not in the App Store edition: it asks Finder for the selection over Apple Events.
+        if !Edition.isAppStore {
+            CommandMenu("Finder Selection") {
+                FinderSelectionMenu(app: app)
+            }
         }
 
         // MARK: Rule, or the frontmost command window's own menu

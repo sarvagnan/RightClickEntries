@@ -9,7 +9,7 @@ final class HealthMonitor {
     enum Status: Comparable { case ok, info, warning, failure }
 
     enum Fix {
-        case manageExtension, openFullDiskAccess, republishConfig, registerExtension, revealApp, copySevenZipInstall
+        case manageExtension, openFullDiskAccess, republishConfig, registerExtension, revealApp, copySevenZipInstall, grantHome
     }
 
     struct Check: Identifiable {
@@ -26,9 +26,11 @@ final class HealthMonitor {
     private(set) var lastRefresh: Date?
     private var protocolMismatch: String?
     @ObservationIgnored private let publisher: ConfigPublisher
+    @ObservationIgnored private let fileAccess: FileAccess
 
-    init(publisher: ConfigPublisher) {
+    init(publisher: ConfigPublisher, fileAccess: FileAccess) {
         self.publisher = publisher
+        self.fileAccess = fileAccess
     }
 
     var hasFailures: Bool { checks.contains { $0.status == .failure } }
@@ -39,6 +41,13 @@ final class HealthMonitor {
     }
 
     func refresh() async {
+        // The App Store edition's sandbox can't run pluginkit, use Full Disk Access usefully,
+        // or run 7-Zip; it checks its file access instead.
+        if Edition.isAppStore {
+            checks = [extensionEnabled(), homeAccess(), versions(), menuConfig(), volumes()]
+            lastRefresh = Date()
+            return
+        }
         let registrations = await Task.detached { Self.pluginkitRegistrations() }.value
         checks = [
             extensionEnabled(),
@@ -71,6 +80,8 @@ final class HealthMonitor {
         case .copySevenZipInstall:
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(Self.sevenZipInstall, forType: .string)
+        case .grantHome:
+            fileAccess.requestHome()
         }
         Task {
             try? await Task.sleep(for: .seconds(1))
@@ -85,6 +96,15 @@ final class HealthMonitor {
             ? Check(id: "enabled", title: "Finder extension enabled", status: .ok, detail: "Finder shows the RightClickEntries menu items.")
             : Check(id: "enabled", title: "Finder extension enabled", status: .failure,
                     detail: "Turn on RightClickEntries in System Settings → General → Login Items & Extensions.", fix: .manageExtension)
+    }
+
+    private func homeAccess() -> Check {
+        let title = "Access to your files"
+        return fileAccess.homeGranted
+            ? Check(id: "access", title: title, status: .ok,
+                    detail: "RightClickEntries can work in your home folder. Other disks are asked for the first time you use them.")
+            : Check(id: "access", title: title, status: .failure,
+                    detail: "Allow access to your home folder, so commands can work on the files you right-click.", fix: .grantHome)
     }
 
     private var embeddedExtension: URL {

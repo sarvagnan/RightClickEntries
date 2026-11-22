@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The App Store edition: sandboxed, with no exceptions. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- Folders the user picks in an open panel (the home folder at setup, other disks on first use)... -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<!-- ...kept between launches as security-scoped bookmarks. -->
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+	<!-- Shares the menu config and templates with the Finder extension. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>KWC2STWM87.com.sarvagnan.RightClickEntries</string>
+	</array>
+</dict>
+</plist>

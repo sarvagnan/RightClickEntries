@@ -37,7 +37,15 @@ public struct Script: Equatable, Sendable {
 }
 
 public enum ScriptCatalog {
-    public static var folder: URL { MenuConfigStore.directory.appending(path: "Scripts", directoryHint: .isDirectory) }
+    /// The App Store edition can run scripts only from its Application Scripts folder, which
+    /// macOS runs outside the sandbox (`~/Library/Application Scripts/<bundle ID>`).
+    public static var folder: URL {
+        if Edition.isAppStore {
+            return MenuConfigStore.realHomeDirectory
+                .appending(path: "Library/Application Scripts/\(Edition.hostBundleID)", directoryHint: .isDirectory)
+        }
+        return MenuConfigStore.directory.appending(path: "Scripts", directoryHint: .isDirectory)
+    }
 
     static func kind(of url: URL, fileManager: FileManager) -> Script.Kind? {
         switch url.pathExtension.lowercased() {
@@ -91,7 +99,8 @@ public enum ScriptCatalog {
         Supported: executables, .sh/.bash/.zsh, .py, .applescript/.scpt, .jxa (JavaScript for
         Automation) and Automator .workflow files.
 
-        Scripts get the selected paths as arguments, and these environment variables:
+        Scripts get the selected paths as arguments. In the Developer ID download they also get
+        these environment variables (the App Store edition can't pass them):
           FT_SELECTION   selected paths, one per line
           FT_TARGET_DIR  the folder you right-clicked in
           FT_MENU_KIND   items, container, sidebar or toolbar
@@ -165,5 +174,82 @@ public enum ScriptRunner {
         if !rest.isEmpty { output(String(decoding: rest, as: UTF8.self)) }
         if isCancelled() { throw CancellationError() }
         return process.terminationStatus
+    }
+}
+
+/// Runs scripts in the App Store edition, where a sandboxed app can't start them itself:
+/// macOS runs scripts from the Application Scripts folder outside the sandbox through the
+/// `NSUserScriptTask` classes. Scripts get the selected paths, but no environment variables
+/// or working folder, and can't be stopped once started.
+public enum UserScriptRunner {
+    public static func run(_ script: Script, paths: [String], output: @escaping @Sendable (String) -> Void) async throws -> Int32 {
+        switch script.kind {
+        case .executable, .shell, .python:
+            let task = try NSUserUnixTask(url: script.url)
+            let pipe = Pipe()
+            task.standardOutput = pipe.fileHandleForWriting
+            task.standardError = pipe.fileHandleForWriting
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let data = handle.availableData
+                if !data.isEmpty { output(String(decoding: data, as: UTF8.self)) }
+            }
+            let failure: Error? = await withCheckedContinuation { continuation in
+                task.execute(withArguments: paths) { continuation.resume(returning: $0) }
+            }
+            try? pipe.fileHandleForWriting.close()
+            pipe.fileHandleForReading.readabilityHandler = nil
+            let rest = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
+            if !rest.isEmpty { output(String(decoding: rest, as: UTF8.self)) }
+            guard let failure else { return 0 }
+            output(describe(failure, script: script))
+            return 1
+
+        case .appleScript, .javaScript:
+            let task = try NSUserAppleScriptTask(url: script.url)
+            // The run handler gets the paths as its argument list, as with osascript.
+            let event = NSAppleEventDescriptor(eventClass: fourCharCode("aevt"), eventID: fourCharCode("oapp"),
+                                               targetDescriptor: nil, returnID: -1, // kAutoGenerateReturnID
+                                               transactionID: 0) // kAnyTransactionID
+            let list = NSAppleEventDescriptor.list()
+            for (index, path) in paths.enumerated() { list.insert(NSAppleEventDescriptor(string: path), at: index + 1) }
+            event.setParam(list, forKeyword: fourCharCode("----"))
+            let (result, failure): (String?, Error?) = await withCheckedContinuation { continuation in
+                task.execute(withAppleEvent: event) { descriptor, error in
+                    continuation.resume(returning: (descriptor?.stringValue, error))
+                }
+            }
+            if let result, !result.isEmpty { output(result + "\n") }
+            guard let failure else { return 0 }
+            output(describe(failure, script: script))
+            return 1
+
+        case .workflow:
+            let task = try NSUserAutomatorTask(url: script.url)
+            let input = paths.map { URL(filePath: $0) } as NSArray
+            let (result, failure): (String?, Error?) = await withCheckedContinuation { continuation in
+                task.execute(withInput: input) { value, error in
+                    continuation.resume(returning: (value.map { String(describing: $0) }, error))
+                }
+            }
+            if let result, !result.isEmpty { output(result + "\n") }
+            guard let failure else { return 0 }
+            output(describe(failure, script: script))
+            return 1
+        }
+    }
+
+    /// The error, plus what usually causes it for a shell or Python script: macOS runs the file
+    /// itself, so it needs a #! line and execute permission.
+    static func describe(_ error: Error, script: Script) -> String {
+        var text = error.localizedDescription
+        if [.shell, .python].contains(script.kind),
+           !FileManager.default.isExecutableFile(atPath: script.url.path(percentEncoded: false)) {
+            text += "\nThe App Store edition runs the script file directly, so it needs a #! line (like #!/bin/bash) and execute permission. In Terminal: chmod +x \(PathFormat.shellEscaped(script.url.path(percentEncoded: false)))"
+        }
+        return text + "\n"
+    }
+
+    static func fourCharCode(_ string: String) -> UInt32 {
+        string.utf8.reduce(0) { $0 << 8 | UInt32($1) }
     }
 }

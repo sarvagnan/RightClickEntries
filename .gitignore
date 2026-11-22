@@ -5,8 +5,6 @@ build/
 RightClickEntries.xcodeproj/
 App/Info.plist
 Extension/Info.plist
-Extension/*.entitlements
-App/*.entitlements
 xcuserdata/
 .DS_Store
 

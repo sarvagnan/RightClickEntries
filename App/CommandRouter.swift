@@ -35,6 +35,12 @@ final class CommandRouter {
 
     private func run(_ envelope: CommandEnvelope) async {
         let items = envelope.items
+        // The App Store edition asks once for each folder its sandbox can't reach yet.
+        if Edition.isAppStore, envelope.action.touchesFiles {
+            let places = items + (envelope.workingFolder.map { [$0] } ?? [])
+            let name = items.first?.lastPathComponent ?? envelope.workingFolder?.lastPathComponent ?? "these items"
+            guard app.fileAccess.ensure(places, for: "work on “\(name)”") else { return }
+        }
         do {
             switch envelope.action {
             case let .copyPath(style):
@@ -274,8 +280,11 @@ final class CommandRouter {
         } else {
             guard let chosen = await app.windows.chooseFolder(prompt: mode.verb,
                                                                message: "\(mode.verb) \(count(items, "item")) to:") else { return }
+            // Choosing it in the panel grants access; keep it for the recent-folders menu.
+            app.fileAccess.add(chosen)
             folder = chosen
         }
+        guard app.fileAccess.ensure([folder], for: "\(mode.verb.lowercased()) items to “\(folder.lastPathComponent)”") else { return }
         var plan = try Transfer.plan(items, into: folder, mode: mode)
         plan.verify = UserDefaults.standard.bool(forKey: AppModel.verifyCopiesKey)
         app.rememberFolder(folder)
@@ -383,7 +392,13 @@ final class CommandRouter {
             let output: @Sendable (String) -> Void = { chunk in Task { @MainActor in model.append(chunk) } }
             // A running script shows in progress with Stop, and Quit asks about it.
             let result = await app.jobs.track(script.title, cancel: cancel, showsProgress: !showOutput) {
-                await Task.detached { Result { try ScriptRunner.run(command, output: output, isCancelled: { cancel.isCancelled }) } }.value
+                if Edition.isAppStore {
+                    let paths = envelope.items.map { PathFormat.posixPath($0) }
+                    return await Task.detached { () async -> Result<Int32, any Error> in
+                        do { return .success(try await UserScriptRunner.run(script, paths: paths, output: output)) } catch { return .failure(error) }
+                    }.value
+                }
+                return await Task.detached { Result { try ScriptRunner.run(command, output: output, isCancelled: { cancel.isCancelled }) } }.value
             }
             // Let queued output land before reporting.
             await Task.yield()
@@ -518,5 +533,15 @@ final class CommandRouter {
 
     private func checksumTitle(_ files: [URL]) -> String {
         files.count == 1 ? "Checksums: \(files[0].lastPathComponent)" : "Checksums: \(files.count) Items"
+    }
+}
+
+extension MenuAction {
+    /// Whether the command reads or changes files, so the App Store edition needs access first.
+    var touchesFiles: Bool {
+        switch self {
+        case .copyPath, .undo: false
+        default: true
+        }
     }
 }
