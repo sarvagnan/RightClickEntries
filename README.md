@@ -180,4 +180,17 @@ The copy is deleted afterwards. The output folder holds `Tests.xcresult`, the ex
 
 ## Signing
 
-The app is ad-hoc signed (`CODE_SIGN_IDENTITY = "-"`) until an Apple Development identity is set up. So Full Disk Access and other privacy grants reset on every rebuild, and there's no App Group yet, because that needs a Team ID.
+Builds are signed as team `KWC2STWM87`: everyday builds (Xcode, `install.sh`) with Apple Development, releases with Developer ID. Because the identity is stable, Full Disk Access and other privacy grants survive rebuilds. The VM test builds stay ad hoc. The extension still reads the host's settings through a read-only sandbox exception, which Developer ID distribution allows; an App Store edition would need an App Group instead.
+
+## Releasing
+
+```sh
+scripts/release.sh 1.0.0      # sets the version, commits, builds, notarizes, tags v1.0.0
+scripts/release.sh --trial    # the same for the current version, without a commit or tag
+```
+
+It archives a Release build signed with Developer ID (hardened runtime, secure timestamp), checks the signatures, notarizes and staples the app, then builds `build/release/<version>/RightClickEntries-<version>.dmg` (the app and an Applications link), signs, notarizes and staples that, and asks Gatekeeper (`spctl`) to assess both. It needs the Developer ID Application certificate in the keychain and a notarytool profile:
+
+```sh
+xcrun notarytool store-credentials RightClickEntries-notary --apple-id <Apple ID> --team-id KWC2STWM87
+```

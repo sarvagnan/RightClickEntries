@@ -40,6 +40,7 @@ echo "Building ($config)…"
 xcodegen generate --quiet
 xcodebuild build-for-testing -project RightClickEntries.xcodeproj -scheme RightClickEntries -configuration "$config" \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" \
+    CODE_SIGN_IDENTITY=- \
     > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
 mkdir "$run/products"
 # RIGHTCLICKENTRIES_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.

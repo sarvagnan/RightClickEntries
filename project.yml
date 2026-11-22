@@ -10,11 +10,12 @@ settings:
     MARKETING_VERSION: 0.1.0
     CURRENT_PROJECT_VERSION: 1
     SWIFT_VERSION: "6.0"
-    # Ad-hoc signing until there is an Apple Development identity. TCC grants
-    # (Full Disk Access) reset on every rebuild while this is "-".
+    # Signed as team KWC2STWM87, so permissions (Full Disk Access, Finder control) survive
+    # rebuilds. Everyday builds use Apple Development; scripts/release.sh signs with Developer ID,
+    # and the VM test builds stay ad hoc (scripts/vm-check.sh).
     CODE_SIGN_STYLE: Manual
-    CODE_SIGN_IDENTITY: "-"
-    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_IDENTITY: Apple Development
+    DEVELOPMENT_TEAM: KWC2STWM87
     ENABLE_HARDENED_RUNTIME: YES
 
 packages:
@@ -99,7 +100,8 @@ targets:
       path: Extension/RightClickEntriesExtension.entitlements
       properties:
         com.apple.security.app-sandbox: true
-        # Reads the host's MenuConfig.json. Replace with an App Group once there's a Team ID.
+        # Reads the host's MenuConfig.json. Allowed for Developer ID distribution; an App Store
+        # edition would need an App Group instead.
         com.apple.security.temporary-exception.files.home-relative-path.read-only:
           - /Library/Application Support/RightClickEntries/
     settings:
