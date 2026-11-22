@@ -45,6 +45,8 @@ struct ScriptsPane: View {
     /// How far the list was scrolled, kept between launches.
     @AppStorage("scriptsListScrollOffset") private var listOffset = 0.0
     @State private var listPosition = ScrollPosition()
+    /// A clicked script, highlighted before its editor is built.
+    @State private var pendingScript: PendingSelection<URL?>?
 
     /// Kept in the app model so the File menu can act on it.
     private var selection: URL? {
@@ -54,7 +56,7 @@ struct ScriptsPane: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            List(selection: Binding(get: { app.scriptSelection }, set: { app.scriptSelection = $0 })) {
+            List(selection: Binding(get: { app.scriptSelection }, set: { app.scriptSelection = $0 }).highlightingFirst($pendingScript)) {
                 ForEach(scripts, id: \.url) { script in
                     HStack(spacing: 9) {
                         SymbolTile(symbol: script.manifest.symbol ?? ScriptEditor.defaultSymbol, color: script.kind.tint, size: 24)
@@ -67,7 +69,7 @@ struct ScriptsPane: View {
                     // Drag a script out to Finder, Terminal or an editor.
                     .draggable(script.url)
                     .tag(script.url)
-                    .listRowBackground(script.url == app.scriptSelection
+                    .listRowBackground(script.url == (pendingScript?.value ?? app.scriptSelection)
                                        ? Color.clear.selectionBackground(true, emphasized: listFocused).padding(.horizontal, 6) : nil)
                 }
             }

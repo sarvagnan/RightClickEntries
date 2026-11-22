@@ -782,3 +782,28 @@ struct SearchField: NSViewRepresentable {
         func searchFieldDidEndSearching(_ sender: NSSearchField) { parent.text = "" }
     }
 }
+
+// MARK: Highlight first
+
+/// A list click that hasn't reached the real selection yet. See `Binding.highlightingFirst`.
+struct PendingSelection<Value> {
+    var value: Value
+}
+
+extension Binding where Value: Equatable {
+    /// For a list whose detail is slow to build: a click moves the list's highlight at once,
+    /// and the real selection (so the detail) follows once that frame is on screen. Without
+    /// this the highlight waits for the detail. A later click wins.
+    /// `pending` is the view's own state; the list shows `pending ?? selection`.
+    @MainActor func highlightingFirst(_ pending: Binding<PendingSelection<Value>?>) -> Binding<Value> {
+        Binding(get: { pending.wrappedValue?.value ?? wrappedValue }, set: { selection in
+            guard selection != (pending.wrappedValue?.value ?? wrappedValue) else { return }
+            pending.wrappedValue = PendingSelection(value: selection)
+            AppModel.afterFrameCommits {
+                guard let latest = pending.wrappedValue, latest.value == selection else { return }
+                wrappedValue = selection
+                pending.wrappedValue = nil
+            }
+        })
+    }
+}

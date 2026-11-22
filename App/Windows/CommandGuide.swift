@@ -11,6 +11,8 @@ struct CommandGuideView: View {
     @AppStorage("guideScrollOffset") private var savedOffset = -1.0
     @State private var position = ScrollPosition()
     @State private var focusSearch = false
+    /// A clicked command, highlighted before its page is built.
+    @State private var pendingCommand: PendingSelection<BuiltIn?>?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -27,7 +29,7 @@ struct CommandGuideView: View {
             .padding(.vertical, 8)
             Divider()
             ScrollViewReader { proxy in
-            List(selection: $app.guideCommand) {
+            List(selection: $app.guideCommand.highlightingFirst($pendingCommand)) {
                 ForEach(BuiltIn.Group.allCases, id: \.self) { group in
                     let commands = matching.filter { $0.group == group }
                     if !commands.isEmpty {

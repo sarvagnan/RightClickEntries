@@ -283,6 +283,8 @@ struct MenuEditorView: View {
     /// How far the rules list was scrolled, kept between launches.
     @AppStorage("rulesListScrollOffset") private var rulesOffset = -1.0
     @State private var rulesPosition = ScrollPosition()
+    /// A clicked rule, highlighted before its editor is built.
+    @State private var pendingRule: PendingSelection<MenuRule.ID?>?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -345,7 +347,7 @@ struct MenuEditorView: View {
 
     private var rulesList: some View {
         ScrollViewReader { proxy in
-        List(selection: $model.selection) {
+        List(selection: $model.selection.highlightingFirst($pendingRule)) {
             ForEach(Array($model.layout.rules.enumerated()), id: \.element.id) { index, $rule in
                 HStack(spacing: 10) {
                     Toggle("Enabled", isOn: $rule.enabled)
