@@ -194,3 +194,12 @@ It archives a Release build signed with Developer ID (hardened runtime, secure t
 ```sh
 xcrun notarytool store-credentials RightClickEntries-notary --apple-id <Apple ID> --team-id KWC2STWM87
 ```
+
+It also writes the disk image's SHA-256 to `RightClickEntries-<version>.dmg.sha256`. To publish, push the tag and attach both files to a GitHub release:
+
+```sh
+v=1.0.0; d=build/release/$v
+git push origin main "v$v"
+gh release create "v$v" --verify-tag --title "RightClickEntries $v" --notes-file <notes.md> \
+  "$d/RightClickEntries-$v.dmg" "$d/RightClickEntries-$v.dmg.sha256"
+```

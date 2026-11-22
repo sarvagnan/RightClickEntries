@@ -97,6 +97,9 @@ xcrun stapler staple -q "$dmg"
 spctl --assess --type execute --verbose=2 "$app"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 
+# Published beside the disk image; `shasum -a 256 -c` checks a download against it.
+(cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
+
 if [ "$trial" = 0 ]; then
   git tag -a "v$version" -m "$APP_NAME $version (build $build)"
   echo "Tagged v$version."
