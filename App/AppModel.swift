@@ -11,6 +11,8 @@ final class AppModel {
     static let verifyCopiesKey = "verifyCopies"
 
     let health: HealthMonitor
+    /// What the welcome window lists.
+    let permissions: Permissions
     let publisher = ConfigPublisher()
     /// Folders the App Store edition's sandbox may reach.
     let fileAccess: FileAccess
@@ -30,6 +32,7 @@ final class AppModel {
     init(fileAccess: FileAccess = FileAccess()) {
         self.fileAccess = fileAccess
         health = HealthMonitor(publisher: publisher, fileAccess: fileAccess)
+        permissions = Permissions(fileAccess: fileAccess)
         jobs = JobCenter()
         menuEditor = MenuEditorModel(publisher: publisher)
         sidebarSelection = section
@@ -254,6 +257,14 @@ final class AppModel {
         NSSound.beep()
         windows.bringForward("main")
         return true
+    }
+
+    /// The welcome window: the permissions RightClickEntries needs, shown at the first launch
+    /// and from Setup.
+    func showWelcome() {
+        windows.show(id: "welcome", title: "Welcome to RightClickEntries", size: CGSize(width: 640, height: 640)) {
+            WelcomeView(app: self)
+        }
     }
 
     func showSetup() {

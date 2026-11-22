@@ -107,6 +107,13 @@ struct SetupToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
+            Button { app.showWelcome() } label: {
+                Label("Permissions", systemImage: "hand.raised")
+            }
+            .labelStyle(.titleAndIcon)
+            .help("What RightClickEntries needs from macOS, and why")
+        }
+        ToolbarItem(placement: .primaryAction) {
             Button { Task { await app.health.refresh() } } label: {
                 Label("Check Again", systemImage: "arrow.clockwise")
             }

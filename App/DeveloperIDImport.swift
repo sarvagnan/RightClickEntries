@@ -31,7 +31,7 @@ enum DeveloperIDImport {
         }
         if let old = NSDictionary(contentsOf: oldPreferences) as? [String: Any] {
             let defaults = UserDefaults.standard
-            let skipped: Set<String> = [doneKey, "grantedFolders", "launchedBefore"]
+            let skipped: Set<String> = [doneKey, "grantedFolders", "launchedBefore", Permissions.welcomeDoneKey]
             for (key, value) in old where !skipped.contains(key) && !key.hasPrefix("migrated") {
                 defaults.set(value, forKey: key)
             }

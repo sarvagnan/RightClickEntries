@@ -25,7 +25,6 @@ struct RightClickEntriesApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let app: AppModel
-    private static let launchedBeforeKey = "launchedBefore"
     private var refreshTimer: Timer?
 
     override init() {
@@ -69,8 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let openedByUser = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-        let firstLaunch = !UserDefaults.standard.bool(forKey: Self.launchedBeforeKey)
-        UserDefaults.standard.set(true, forKey: Self.launchedBeforeKey)
+        // Until the welcome window has been seen, it comes first, to say what macOS will ask for.
+        let welcomed = UserDefaults.standard.bool(forKey: Permissions.welcomeDoneKey)
         // `-RightClickEntries.openSection <section>|none` overrides this (used by the UI tests).
         let requested = UserDefaults.standard.string(forKey: "RightClickEntries.openSection")
         Task {
@@ -78,7 +77,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let requested {
                 if let section = MainSection(rawValue: requested == "history" ? "undo" : requested) { app.showMain(section) }
             } else if openedByUser, !atLogin {
-                app.showMain(firstLaunch || app.health.hasFailures ? .setup : nil)
+                if welcomed {
+                    app.showMain(app.health.hasFailures ? .setup : nil)
+                } else {
+                    app.showWelcome()
+                }
             }
         }
         // SwiftUI builds the main menu; keep the standard text submenus in its Edit menu.

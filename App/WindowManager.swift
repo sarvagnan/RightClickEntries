@@ -323,6 +323,10 @@ final class WindowManager: NSObject, NSWindowDelegate {
         AppModel.current?.windowMenus[id] = nil
         AppModel.current?.windowCommands[id] = nil
         if AppModel.current?.keyWindowID == id { AppModel.current?.keyWindowID = nil }
+        // Out of sight before going back to menu-bar-only. Switching while the window is still
+        // up deactivates the app with the window on screen, so it drops behind other apps'
+        // windows for a moment before it disappears.
+        window.orderOut(nil)
         updateActivationPolicy()
     }
 }
