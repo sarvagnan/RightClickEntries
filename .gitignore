@@ -9,3 +9,6 @@ Extension/*.entitlements
 App/*.entitlements
 xcuserdata/
 .DS_Store
+
+# UI-grading screenshots: kept on disk, too large for git (docs/ui-grades/*/evidence)
+docs/ui-grades/*/evidence/
