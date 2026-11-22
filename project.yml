@@ -7,8 +7,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: 0.1.0
-    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 1.0.0
+    CURRENT_PROJECT_VERSION: 2
     SWIFT_VERSION: "6.0"
     # Signed as team KWC2STWM87, so permissions (Full Disk Access, Finder control) survive
     # rebuilds. Everyday builds use Apple Development; scripts/release.sh signs with Developer ID,
