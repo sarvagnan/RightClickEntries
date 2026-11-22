@@ -1,6 +1,6 @@
 import AppIntents
 import AppKit
-import ClickwrightCore
+import RightClickEntriesCore
 import UniformTypeIdentifiers
 
 // Actions for Shortcuts (and therefore Finder’s Quick Actions, via a shortcut that takes files).
@@ -98,7 +98,7 @@ struct ChecksumIntent: AppIntent {
 
 struct CompressIntent: AppIntent {
     static let title: LocalizedStringResource = "Compress Files"
-    static let description = IntentDescription("Makes an archive next to the files and returns it. Undo it from the Clickwright menu.")
+    static let description = IntentDescription("Makes an archive next to the files and returns it. Undo it from the RightClickEntries menu.")
 
     @Parameter(title: "Files", supportedContentTypes: [.item])
     var files: [IntentFile]
@@ -119,7 +119,7 @@ struct CompressIntent: AppIntent {
     }
 }
 
-struct ClickwrightShortcuts: AppShortcutsProvider {
+struct RightClickEntriesShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: CopyPathIntent(), phrases: ["Copy path with \(.applicationName)"],
                     shortTitle: "Copy Path", systemImageName: "doc.plaintext")

@@ -1,5 +1,5 @@
 import AppKit
-import ClickwrightCore
+import RightClickEntriesCore
 import Observation
 import os
 
@@ -21,7 +21,7 @@ final class ConfigPublisher {
         "com.sublimetext.4", "com.panic.Nova", "com.apple.dt.Xcode",
     ]
 
-    @ObservationIgnored private let log = Logger(subsystem: "local.clickwright.Clickwright", category: "ConfigPublisher")
+    @ObservationIgnored private let log = Logger(subsystem: "local.rightclickentries.RightClickEntries", category: "ConfigPublisher")
     @ObservationIgnored private var watchers: [String: DispatchSourceFileSystemObject] = [:]
     /// Goes up on every publish, including when the Templates or Scripts folder changes,
     /// so views listing those folders know to reload.

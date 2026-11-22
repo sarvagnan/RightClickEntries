@@ -1,5 +1,5 @@
 import AppKit
-import ClickwrightCore
+import RightClickEntriesCore
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -293,7 +293,7 @@ struct MenuEditorView: View {
                     RuleEditor(rule: $model.layout.rules[index], scripts: model.context.scripts, model: model)
                 } else {
                     EmptyState("No Rule Selected", systemImage: "filemenu.and.selection",
-                                           description: Text("Rules choose which Clickwright items show in Finder’s menu, and for which files."))
+                                           description: Text("Rules choose which RightClickEntries items show in Finder’s menu, and for which files."))
                 }
             }
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
@@ -1243,7 +1243,7 @@ private struct MenuPreview: View {
     private var menu: some View {
         VStack(alignment: .leading, spacing: 0) {
             if lines.isEmpty {
-                Text("Nothing from Clickwright").foregroundStyle(Color.secondaryText).padding(8)
+                Text("Nothing from RightClickEntries").foregroundStyle(Color.secondaryText).padding(8)
             }
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 switch line {

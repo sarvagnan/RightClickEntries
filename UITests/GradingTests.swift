@@ -5,7 +5,7 @@ import XCTest
 /// Evidence for a UI grading round (the UI guidelines full audit): screenshots of every screen
 /// at its typical and minimum sizes, the menus, keyboard walks, and flow runs that record where
 /// each core element sits at every step of the main tasks. Runs only in the VM, and only when
-/// asked: `CLICKWRIGHT_GRADING=1 scripts/vm-check.sh <dir>`.
+/// asked: `RIGHTCLICKENTRIES_GRADING=1 scripts/vm-check.sh <dir>`.
 ///
 /// Every attachment is named `<appearance>-<name>`; flow measurements are JSON attachments named
 /// `<appearance>-flow-<task>.json`.
@@ -654,8 +654,8 @@ final class GradingTests: XCTestCase, FinderDriving {
     private func relaunchWithTinyFrames() {
         host.terminate()
         let kinds = ["dates", "permissions", "acl", "checksums", "script", "sizes", "sync", "transfer", "rename"]
-        host.launchArguments = ["-Clickwright.openSection", "none"]
-            + kinds.flatMap { ["-NSWindow Frame Clickwright \($0)", "400 400 120 120 0 0 1920 1200 "] }
+        host.launchArguments = ["-RightClickEntries.openSection", "none"]
+            + kinds.flatMap { ["-NSWindow Frame RightClickEntries \($0)", "400 400 120 120 0 0 1920 1200 "] }
         host.launch()
         sleep(3)
         // Finder’s first context menu after the relaunch can come up before the extension

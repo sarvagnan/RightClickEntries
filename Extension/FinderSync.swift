@@ -1,6 +1,6 @@
 import AppKit
 import FinderSync
-import ClickwrightCore
+import RightClickEntriesCore
 import os
 
 /// Builds Finder’s menus from the host’s config and forwards clicks to the host app.
@@ -9,7 +9,7 @@ import os
 /// Finder may run an item’s action on a different instance from the one that built the
 /// menu, so everything the action needs is packed into the item’s tag.
 final class FinderSync: FIFinderSync {
-    private static let log = Logger(subsystem: "local.clickwright.Clickwright.Extension", category: "FinderSync")
+    private static let log = Logger(subsystem: "local.rightclickentries.RightClickEntries.Extension", category: "FinderSync")
     private var log: Logger { Self.log }
     private var observers: [NSObjectProtocol] = []
 
@@ -36,10 +36,10 @@ final class FinderSync: FIFinderSync {
 
     // MARK: Toolbar button
 
-    override var toolbarItemName: String { "Clickwright" }
-    override var toolbarItemToolTip: String { "Clickwright" }
+    override var toolbarItemName: String { "RightClickEntries" }
+    override var toolbarItemToolTip: String { "RightClickEntries" }
     override var toolbarItemImage: NSImage {
-        NSImage(systemSymbolName: "folder.badge.gearshape", accessibilityDescription: "Clickwright")!
+        NSImage(systemSymbolName: "folder.badge.gearshape", accessibilityDescription: "RightClickEntries")!
     }
 
     // MARK: Menus
@@ -49,7 +49,7 @@ final class FinderSync: FIFinderSync {
         let selection = selection(for: kind)
         let config = ConfigCache.shared.config
         let menu = MenuBuilder.menu(for: kind, selection: selection, config: config, action: #selector(runCommand(_:)))
-        // Undo the last Clickwright change from where it was made. Not in the sidebar's menu,
+        // Undo the last RightClickEntries change from where it was made. Not in the sidebar's menu,
         // which is about the item clicked.
         if kind != .sidebar, let undo = UndoCache.shared.current {
             MenuBuilder.addUndo(undo, to: menu, kind: kind, action: #selector(runCommand(_:)))

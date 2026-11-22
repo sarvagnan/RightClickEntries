@@ -1,13 +1,14 @@
 import Foundation
-import ClickwrightCore
+import RightClickEntriesCore
 
-/// The app was called Finder Tools, then RightClickTools, before Clickwright. The first launch
-/// as Clickwright brings across the newest earlier name's settings (its defaults domain) and
-/// files (its Application Support folder), so shortcuts, the menu layout, templates and
-/// scripts carry over.
+/// The app was called Finder Tools, then RightClickTools and Clickwright, before
+/// RightClickEntries. The first launch as RightClickEntries brings across the newest earlier
+/// name's settings (its defaults domain) and files (its Application Support folder), so
+/// shortcuts, the menu layout, templates and scripts carry over.
 enum LegacyMigration {
     /// Earlier names, newest first: the bundle ID and the Application Support folder.
     static let earlier: [(domain: String, name: String)] = [
+        ("local.clickwright.Clickwright", "Clickwright"),
         ("local.rightclicktools.RightClickTools", "RightClickTools"),
         ("local.findertools.FinderTools", "FinderTools"),
     ]
@@ -20,10 +21,10 @@ enum LegacyMigration {
         let fileManager = FileManager.default
         for (domain, name) in earlier {
             if let old = defaults.persistentDomain(forName: domain) {
-                // An earlier name's own "already migrated" marker isn't Clickwright's.
+                // An earlier name's own "already migrated" marker isn't this app's.
                 for (key, value) in old where !key.hasPrefix("migrated") {
                     // Window frames were saved as "NSWindow Frame <name> <kind>".
-                    let key = key.replacingOccurrences(of: name, with: "Clickwright")
+                    let key = key.replacingOccurrences(of: name, with: "RightClickEntries")
                     if defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
                 }
             }

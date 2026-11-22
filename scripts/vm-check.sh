@@ -4,7 +4,7 @@
 # is never touched.
 #
 #   scripts/vm-check.sh <empty-output-dir>
-#   CLICKWRIGHT_VM=<vm-name> scripts/vm-check.sh <dir>     # default: findertools-ui
+#   RIGHTCLICKENTRIES_VM=<vm-name> scripts/vm-check.sh <dir>     # default: findertools-ui
 set -euo pipefail
 [ "$#" -eq 1 ] || { echo "usage: $0 <empty-output-dir>" >&2; exit 2; }
 cd "$(dirname "$0")/.."
@@ -13,7 +13,7 @@ out="$1"
 mkdir -p "$out"
 [ -z "$(ls -A "$out")" ] || { echo "$out is not empty" >&2; exit 2; }
 out="$(cd "$out" && pwd)"
-vm="${CLICKWRIGHT_VM:-findertools-ui}"
+vm="${RIGHTCLICKENTRIES_VM:-findertools-ui}"
 command -v tart >/dev/null || { echo "vm-check needs tart" >&2; exit 2; }
 tart get "$vm" >/dev/null 2>&1 || { echo "No VM named $vm; run scripts/vm-prepare.sh first" >&2; exit 2; }
 
@@ -31,23 +31,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# CLICKWRIGHT_CONFIGURATION=Release tests a Release build, for timings closer to what people
+# RIGHTCLICKENTRIES_CONFIGURATION=Release tests a Release build, for timings closer to what people
 # get; the default is Debug.
-config="${CLICKWRIGHT_CONFIGURATION:-Debug}"
+config="${RIGHTCLICKENTRIES_CONFIGURATION:-Debug}"
 case "$config" in Debug) derived=build/vm-derived ;; Release) derived=build/vm-derived-release ;;
-    *) echo "CLICKWRIGHT_CONFIGURATION must be Debug or Release" >&2; exit 2 ;; esac
+    *) echo "RIGHTCLICKENTRIES_CONFIGURATION must be Debug or Release" >&2; exit 2 ;; esac
 echo "Building ($config)…"
 xcodegen generate --quiet
-xcodebuild build-for-testing -project Clickwright.xcodeproj -scheme Clickwright -configuration "$config" \
+xcodebuild build-for-testing -project RightClickEntries.xcodeproj -scheme RightClickEntries -configuration "$config" \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" \
     > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
 mkdir "$run/products"
-# CLICKWRIGHT_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.
-[ -z "${CLICKWRIGHT_ONLY:-}" ] || echo "$CLICKWRIGHT_ONLY" > "$run/only"
-# CLICKWRIGHT_GRADING=1 runs only the grading captures (UITests/GradingTests.swift);
-# CLICKWRIGHT_APPEARANCE=dark runs in Dark Mode.
-[ -z "${CLICKWRIGHT_GRADING:-}" ] || touch "$run/grading"
-[ "${CLICKWRIGHT_APPEARANCE:-light}" != dark ] || touch "$run/dark"
+# RIGHTCLICKENTRIES_ONLY=test05_newFileFromTemplate,test90_... runs just those tests.
+[ -z "${RIGHTCLICKENTRIES_ONLY:-}" ] || echo "$RIGHTCLICKENTRIES_ONLY" > "$run/only"
+# RIGHTCLICKENTRIES_GRADING=1 runs only the grading captures (UITests/GradingTests.swift);
+# RIGHTCLICKENTRIES_APPEARANCE=dark runs in Dark Mode.
+[ -z "${RIGHTCLICKENTRIES_GRADING:-}" ] || touch "$run/grading"
+[ "${RIGHTCLICKENTRIES_APPEARANCE:-light}" != dark ] || touch "$run/dark"
 cp -R "$derived/Build/Products/." "$run/products/"
 echo "$config" > "$run/configuration"
 

@@ -1,4 +1,4 @@
-import ClickwrightCore
+import RightClickEntriesCore
 import SwiftUI
 
 /// Operations that can be undone, newest first. Only the newest can be undone, so changes
@@ -13,7 +13,7 @@ struct UndoPane: View {
                 // (without one, the window draws a hairline under the toolbar).
                 ScrollView {
                     EmptyState("Nothing to Undo", systemImage: "arrow.uturn.backward",
-                               description: Text("Renames, copies, moves, permission changes and other changes made with Clickwright can be undone here until Clickwright quits."))
+                               description: Text("Renames, copies, moves, permission changes and other changes made with RightClickEntries can be undone here until RightClickEntries quits."))
                         .containerRelativeFrame([.horizontal, .vertical])
                 }
             } else {
@@ -43,7 +43,7 @@ struct UndoPane: View {
                             }
                         }
                     } footer: {
-                        Text("Undo goes newest first. Created items go to the Trash; replaced items come back from it. This list is cleared when Clickwright quits.")
+                        Text("Undo goes newest first. Created items go to the Trash; replaced items come back from it. This list is cleared when RightClickEntries quits.")
                             .foregroundStyle(Color.secondaryText)
                             // About 75 characters a line, however wide the window.
                             .frame(maxWidth: 520, alignment: .leading)

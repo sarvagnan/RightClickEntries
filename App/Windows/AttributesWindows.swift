@@ -1,4 +1,4 @@
-import ClickwrightCore
+import RightClickEntriesCore
 import SwiftUI
 
 // MARK: Dates

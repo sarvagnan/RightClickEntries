@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ClickwrightCore
+@testable import RightClickEntriesCore
 
 extension Fixture {
     func read(_ name: String) -> String? {

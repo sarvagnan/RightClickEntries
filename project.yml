@@ -1,6 +1,6 @@
-name: Clickwright
+name: RightClickEntries
 options:
-  bundleIdPrefix: local.clickwright
+  bundleIdPrefix: local.rightclickentries
   deploymentTarget:
     macOS: "27.0"
   createIntermediateGroups: true
@@ -18,77 +18,77 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
 
 packages:
-  ClickwrightCore:
-    path: Packages/ClickwrightCore
+  RightClickEntriesCore:
+    path: Packages/RightClickEntriesCore
 
 targets:
-  Clickwright:
+  RightClickEntries:
     type: application
     platform: macOS
     sources: [App]
     dependencies:
-      - package: ClickwrightCore
-      - target: ClickwrightExtension
+      - package: RightClickEntriesCore
+      - target: RightClickEntriesExtension
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Clickwright
+        CFBundleDisplayName: RightClickEntries
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleName: Clickwright
-        NSAppleEventsUsageDescription: Clickwright asks Finder which items are selected when you choose a command from its Finder Selection menu or press one of its keyboard shortcuts.
+        CFBundleName: RightClickEntries
+        NSAppleEventsUsageDescription: RightClickEntries asks Finder which items are selected when you choose a command from its Finder Selection menu or press one of its keyboard shortcuts.
         NSServices:
-          - NSMenuItem: { default: "Clickwright: Copy POSIX Path" }
+          - NSMenuItem: { default: "RightClickEntries: Copy POSIX Path" }
             NSMessage: copyPOSIXPath
-            NSPortName: Clickwright
+            NSPortName: RightClickEntries
             NSSendFileTypes: [public.item]
             NSRequiredContext: {}
-          - NSMenuItem: { default: "Clickwright: Batch Rename…" }
+          - NSMenuItem: { default: "RightClickEntries: Batch Rename…" }
             NSMessage: batchRename
-            NSPortName: Clickwright
+            NSPortName: RightClickEntries
             NSSendFileTypes: [public.item]
             NSRequiredContext: {}
-          - NSMenuItem: { default: "Clickwright: Checksums…" }
+          - NSMenuItem: { default: "RightClickEntries: Checksums…" }
             NSMessage: checksums
-            NSPortName: Clickwright
+            NSPortName: RightClickEntries
             NSSendFileTypes: [public.data]
             NSRequiredContext: {}
-          - NSMenuItem: { default: "Clickwright: Show Sizes…" }
+          - NSMenuItem: { default: "RightClickEntries: Show Sizes…" }
             NSMessage: showSizes
-            NSPortName: Clickwright
+            NSPortName: RightClickEntries
             NSSendFileTypes: [public.folder]
             NSRequiredContext: {}
-          - NSMenuItem: { default: "Clickwright: Compress to ZIP" }
+          - NSMenuItem: { default: "RightClickEntries: Compress to ZIP" }
             NSMessage: compressZIP
-            NSPortName: Clickwright
+            NSPortName: RightClickEntries
             NSSendFileTypes: [public.item]
             NSRequiredContext: {}
         CFBundleURLTypes:
-          - CFBundleURLName: local.clickwright.command
-            CFBundleURLSchemes: [clickwright]
+          - CFBundleURLName: local.rightclickentries.command
+            CFBundleURLSchemes: [rightclickentries]
     entitlements:
-      path: App/Clickwright.entitlements
+      path: App/RightClickEntries.entitlements
       properties:
         # Lets the hardened runtime send Apple Events to Finder (for keyboard shortcuts).
         com.apple.security.automation.apple-events: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.clickwright.Clickwright
+        PRODUCT_BUNDLE_IDENTIFIER: local.rightclickentries.RightClickEntries
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # A slightly deeper blue than the system's in Light, so white labels on accent
         # fills (default buttons, selected segments) reach 4.5:1; Dark keeps the system blue.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
-  ClickwrightExtension:
+  RightClickEntriesExtension:
     type: app-extension
     platform: macOS
     sources: [Extension]
     dependencies:
-      - package: ClickwrightCore
+      - package: RightClickEntriesCore
     info:
       path: Extension/Info.plist
       properties:
-        CFBundleDisplayName: Clickwright
+        CFBundleDisplayName: RightClickEntries
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -96,33 +96,33 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderSync
           NSExtensionAttributes: {}
     entitlements:
-      path: Extension/ClickwrightExtension.entitlements
+      path: Extension/RightClickEntriesExtension.entitlements
       properties:
         com.apple.security.app-sandbox: true
         # Reads the host's MenuConfig.json. Replace with an App Group once there's a Team ID.
         com.apple.security.temporary-exception.files.home-relative-path.read-only:
-          - /Library/Application Support/Clickwright/
+          - /Library/Application Support/RightClickEntries/
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.clickwright.Clickwright.Extension
+        PRODUCT_BUNDLE_IDENTIFIER: local.rightclickentries.RightClickEntries.Extension
 
   # Drives the real Finder. Run only in the VM: scripts/vm-check.sh
-  ClickwrightUITests:
+  RightClickEntriesUITests:
     type: bundle.ui-testing
     platform: macOS
     sources: [UITests]
     dependencies:
-      - target: Clickwright
+      - target: RightClickEntries
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.clickwright.Clickwright.UITests
+        PRODUCT_BUNDLE_IDENTIFIER: local.rightclickentries.RightClickEntries.UITests
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:
-  Clickwright:
+  RightClickEntries:
     build:
       targets:
-        Clickwright: all
-        ClickwrightUITests: [test]
+        RightClickEntries: all
+        RightClickEntriesUITests: [test]
     test:
-      targets: [ClickwrightUITests]
+      targets: [RightClickEntriesUITests]

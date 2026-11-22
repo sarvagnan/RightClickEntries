@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ClickwrightCore
+@testable import RightClickEntriesCore
 
 struct CommandURLTests {
     @Test func roundTripsAwkwardPathsAndActions() throws {
@@ -11,7 +11,7 @@ struct CommandURLTests {
             folder: "/tmp/"
         )
         let url = try CommandURL.encode(envelope)
-        #expect(url.scheme == "clickwright")
+        #expect(url.scheme == "rightclickentries")
         #expect(try CommandURL.decode(url) == envelope)
     }
 
@@ -34,7 +34,7 @@ struct CommandURLTests {
 
     @Test func versionErrorWinsOverUnknownFields() throws {
         let json = #"{"protocolVersion":99,"action":{"fromTheFuture":{}},"menuKind":0}"#
-        let url = URL(string: "clickwright://run?p=\(Data(json.utf8).base64URLEncodedString())")!
+        let url = URL(string: "rightclickentries://run?p=\(Data(json.utf8).base64URLEncodedString())")!
         #expect(throws: CommandURL.DecodeError.versionMismatch(received: 99, expected: CommandEnvelope.currentProtocolVersion)) {
             try CommandURL.decode(url)
         }
@@ -42,10 +42,10 @@ struct CommandURLTests {
 
     @Test(arguments: [
         "https://run?p=e30",
-        "clickwright://other?p=e30",
-        "clickwright://run",
-        "clickwright://run?p=!!!",
-        "clickwright://run?p=e30",  // "{}"
+        "rightclickentries://other?p=e30",
+        "rightclickentries://run",
+        "rightclickentries://run?p=!!!",
+        "rightclickentries://run?p=e30",  // "{}"
     ])
     func rejectsMalformedURLs(_ string: String) {
         #expect(throws: CommandURL.DecodeError.self) { try CommandURL.decode(URL(string: string)!) }

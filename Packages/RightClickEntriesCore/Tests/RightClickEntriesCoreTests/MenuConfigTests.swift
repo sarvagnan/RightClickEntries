@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ClickwrightCore
+@testable import RightClickEntriesCore
 
 struct MenuConfigTests {
     let config = MenuConfig.makeDefault(templates: ["Text File.txt", "Notes.md"],

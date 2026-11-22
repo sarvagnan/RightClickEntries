@@ -1,4 +1,4 @@
-import ClickwrightCore
+import RightClickEntriesCore
 import Observation
 import SwiftUI
 

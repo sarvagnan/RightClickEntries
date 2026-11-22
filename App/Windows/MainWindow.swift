@@ -1,8 +1,8 @@
 import AppKit
-import ClickwrightCore
+import RightClickEntriesCore
 import SwiftUI
 
-/// The sections of the main Clickwright window.
+/// The sections of the main RightClickEntries window.
 enum MainSection: String, CaseIterable, Identifiable {
     case menu, scripts, templates, shortcuts, undo, setup, guide, general
 

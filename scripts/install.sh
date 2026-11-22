@@ -4,14 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP_ID=local.clickwright.Clickwright
+APP_ID=local.rightclickentries.RightClickEntries
 EXT_ID=$APP_ID.Extension
-BUILT=build/DerivedData/Build/Products/Debug/Clickwright.app
-INSTALLED=/Applications/Clickwright.app
+BUILT=build/DerivedData/Build/Products/Debug/RightClickEntries.app
+INSTALLED=/Applications/RightClickEntries.app
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 xcodegen generate --quiet
-xcodebuild -project Clickwright.xcodeproj -scheme Clickwright -configuration Debug \
+xcodebuild -project RightClickEntries.xcodeproj -scheme RightClickEntries -configuration Debug \
   -derivedDataPath build/DerivedData build -quiet
 
 # Quit the running host so the new build launches on the next click.
@@ -20,10 +20,10 @@ osascript -e "tell application id \"$APP_ID\" to quit" 2>/dev/null || true
 rm -rf "$INSTALLED"
 ditto "$BUILT" "$INSTALLED"
 
-# The app was called FinderTools.app, then RightClickTools.app; remove those copies so their
-# extensions don't add a second set of items to Finder's menu. The new app moves their
-# settings and files across on first launch.
-for old in FinderTools:local.findertools.FinderTools RightClickTools:local.rightclicktools.RightClickTools; do
+# The app was called FinderTools.app, then RightClickTools.app and Clickwright.app; remove
+# those copies so their extensions don't add a second set of items to Finder's menu. The new
+# app moves their settings and files across on first launch.
+for old in FinderTools:local.findertools.FinderTools RightClickTools:local.rightclicktools.RightClickTools Clickwright:local.clickwright.Clickwright; do
   name=${old%%:*}
   OLD=/Applications/$name.app
   [ -d "$OLD" ] || continue
@@ -35,7 +35,7 @@ done
 
 # Unregister every other copy of the extension, under this name or an earlier one, wherever
 # macOS found it (build folders, VM test products); otherwise Finder can show two sets of items.
-for id in "$EXT_ID" local.rightclicktools.RightClickTools.Extension local.findertools.FinderTools.Extension; do
+for id in "$EXT_ID" local.clickwright.Clickwright.Extension local.rightclicktools.RightClickTools.Extension local.findertools.FinderTools.Extension; do
   pluginkit -mAvvv -i "$id" 2>/dev/null | sed -n 's/^[[:space:]]*Path = //p' | while IFS= read -r ext; do
     case "$ext" in "$INSTALLED"/*) ;; *) pluginkit -r "$ext" 2>/dev/null || true
       "$LSREGISTER" -u "${ext%/Contents/PlugIns/*}" 2>/dev/null || true ;; esac
@@ -44,9 +44,9 @@ done
 
 # Forget the build-folder copy; register and enable the installed one.
 "$LSREGISTER" -u "$BUILT" 2>/dev/null || true
-pluginkit -r "$BUILT/Contents/PlugIns/ClickwrightExtension.appex" 2>/dev/null || true
+pluginkit -r "$BUILT/Contents/PlugIns/RightClickEntriesExtension.appex" 2>/dev/null || true
 "$LSREGISTER" -f "$INSTALLED"
-pluginkit -a "$INSTALLED/Contents/PlugIns/ClickwrightExtension.appex"
+pluginkit -a "$INSTALLED/Contents/PlugIns/RightClickEntriesExtension.appex"
 pluginkit -e use -i "$EXT_ID"
 # Pick up the app's Services now rather than at the next login.
 /System/Library/CoreServices/pbs -update || true

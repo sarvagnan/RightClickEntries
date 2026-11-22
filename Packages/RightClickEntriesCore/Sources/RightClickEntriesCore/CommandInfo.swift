@@ -76,7 +76,7 @@ extension BuiltIn {
         case .newFile:
             CommandInfo(
                 summary: "Creates a new file here from one of your templates.",
-                details: "Copies the template from ~/Library/Application Support/Clickwright/Templates into the folder. If the name is taken, it adds a number. Add, rename and edit templates in the Templates section of the Clickwright window.",
+                details: "Copies the template from ~/Library/Application Support/RightClickEntries/Templates into the folder. If the name is taken, it adds a number. Add, rename and edit templates in the Templates section of the RightClickEntries window.",
                 undo: "No. Move the new file to the Trash.", needs: "A folder: a window’s background, the sidebar or the toolbar.")
         case .makeSymlink:
             CommandInfo(
@@ -97,18 +97,18 @@ extension BuiltIn {
             CommandInfo(
                 summary: "Renames many items at once with steps you build, showing every new name first.",
                 details: "Steps run in order on each name: replace text, regular expression, insert, remove characters, change case, trim spaces, number sequence, add date, set extension. Clashes are caught before anything is renamed. Items are renamed in place.",
-                undo: "Yes, until Clickwright quits.", needs: "A selection.")
+                undo: "Yes, until RightClickEntries quits.", needs: "A selection.")
         case .dates:
             CommandInfo(
                 summary: "Sets Created, Modified, Last Opened and Date Added.",
                 details: "Created, Modified and Last Opened are file system dates. Date Added is the date Finder sorts by in Downloads and Recents, and it’s set separately with setattrlist. Touch sets Modified and Last Opened to now, like the touch command.",
-                undo: "Yes, until Clickwright quits.", needs: "A selection.")
+                undo: "Yes, until RightClickEntries quits.", needs: "A selection.")
         case .permissions:
             CommandInfo(
                 summary: "Changes who can read, write and run the items, and their owner and group.",
                 details: "Sets the Unix permission bits (what chmod does) and the owner and group (chown). Your own files are changed directly. When you change items inside a folder too, files only get execute permission if they already had it.",
-                undo: "Yes, until Clickwright quits.", needs: "A selection.",
-                administrator: "For items you don’t own, or to change the owner: macOS asks for an administrator’s password and Clickwright runs /bin/chmod or /usr/sbin/chown as root for that one change.")
+                undo: "Yes, until RightClickEntries quits.", needs: "A selection.",
+                administrator: "For items you don’t own, or to change the owner: macOS asks for an administrator’s password and RightClickEntries runs /bin/chmod or /usr/sbin/chown as root for that one change.")
         case .flags:
             CommandInfo(
                 summary: "Turns Hidden, Extension Hidden, Locked or Excluded from Time Machine on or off.",
@@ -123,8 +123,8 @@ extension BuiltIn {
             CommandInfo(
                 summary: "Edits the access control list of an item and shows who can do what.",
                 details: "Access control entries are extra allow and deny rules that macOS checks before the Unix permission bits. “Who Can Do What” combines them with the permission bits and the enclosing folder to explain each permission.",
-                undo: "Yes, until Clickwright quits.", needs: "A selection.",
-                administrator: "For items you don’t own: macOS asks for an administrator’s password and Clickwright runs chmod +a as root.")
+                undo: "Yes, until RightClickEntries quits.", needs: "A selection.",
+                administrator: "For items you don’t own: macOS asks for an administrator’s password and RightClickEntries runs chmod +a as root.")
         case .compareFiles:
             CommandInfo(
                 summary: "Shows the two selected files side by side in your compare app.",
@@ -134,12 +134,12 @@ extension BuiltIn {
             CommandInfo(
                 summary: "Compares two folders and can sync one into the other.",
                 details: "Walks both folders and compares size and date, or contents if you turn that on. Update copies new and changed items one way and deletes nothing. Mirror also removes extras on the other side. Two-Way copies both ways and the newer copy wins. Anything replaced or removed goes to the Trash.",
-                undo: "Yes, the whole sync, until Clickwright quits.", needs: "Exactly two folders.")
+                undo: "Yes, the whole sync, until RightClickEntries quits.", needs: "Exactly two folders.")
         case .showSizes:
             CommandInfo(
                 summary: "Shows what’s taking up space in a folder, biggest first.",
                 details: "Scans the folder counting the space actually used on disk, counting hard links once and skipping other volumes. Folders you can’t read count as empty. It only reads, except Move to Trash.",
-                undo: "Move to Trash can be undone until Clickwright quits.", needs: "Anything.")
+                undo: "Move to Trash can be undone until RightClickEntries quits.", needs: "Anything.")
         case .compress:
             CommandInfo(
                 summary: "Makes an archive of the selection next to it.",
@@ -155,7 +155,7 @@ extension BuiltIn {
                 summary: self == .copyTo ? "Copies the selection to a recent folder or one you choose."
                     : "Moves the selection to a recent folder or one you choose.",
                 details: "On the same disk, copies are APFS clones (instant, and no extra space until one side changes) and moves are renames. Across disks, it copies and then deletes the originals, after comparing SHA-256 checksums if Verify copies is on. Name clashes open a window where you choose Keep Both, Replace, Replace if Newer, Skip or Merge. Replaced items go to the Trash.",
-                undo: "Yes, until Clickwright quits.", needs: "A selection.")
+                undo: "Yes, until RightClickEntries quits.", needs: "A selection.")
         case .scripts:
             CommandInfo(
                 summary: "Runs one of your scripts on the selection.",
