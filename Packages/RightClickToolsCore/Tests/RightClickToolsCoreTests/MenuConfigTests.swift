@@ -81,7 +81,26 @@ struct MenuConfigTests {
         let nodes: [MenuNode] = [.separator, .entry(entry), .separator, .separator,
                                  .submenu(title: "Empty", symbolName: nil, children: [.entry(MenuEntry("B", action: .checksums, menus: []))]),
                                  .separator]
-        #expect(titles(MenuConfig(nodes: nodes).visibleTree(for: .items, selection: [])) == ["A"])
+        // The placed separator at the top stays, to set the items apart from Finder's own.
+        #expect(titles(MenuConfig(nodes: nodes).visibleTree(for: .items, selection: [])) == ["—", "A"])
+        #expect(titles(MenuConfig(nodes: nodes).visibleTree(for: .toolbar, selection: [])) == ["A"])
+    }
+
+    @Test func onlyAPlacedSeparatorLeadsTheMenu() {
+        let a = MenuNode.entry(MenuEntry("A", action: .checksums))
+        let b = MenuNode.entry(MenuEntry("B", action: .checksums))
+        func tree(_ nodes: [MenuNode]) -> [String] { titles(MenuConfig(nodes: nodes).visibleTree(for: .items, selection: [])) }
+        // Rules are set apart from each other, but not from Finder's items above them.
+        #expect(tree([.group(name: "1", visibility: .init(), children: [a]),
+                      .group(name: "2", visibility: .init(), children: [b])]) == ["A", "—", "B"])
+        // A separator placed first in the first rule leads the menu.
+        #expect(tree([.group(name: "1", visibility: .init(), children: [.separator, a]),
+                      .group(name: "2", visibility: .init(), children: [.separator, b])]) == ["—", "A", "—", "B"])
+        // One placed in a rule that doesn't show doesn't.
+        #expect(tree([.group(name: "1", visibility: .init(conditions: [.fileExtension(["zzz"])]), children: [.separator, a]),
+                      .group(name: "2", visibility: .init(), children: [b])]) == ["B"])
+        // A submenu never starts with one.
+        #expect(tree([.submenu(title: "S", symbolName: nil, children: [.separator, a])]) == ["S ▸"])
     }
 
     @Test func savesAndLoads() throws {

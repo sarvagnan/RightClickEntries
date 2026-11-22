@@ -29,6 +29,7 @@ final class AppModel {
         health = HealthMonitor(publisher: publisher)
         jobs = JobCenter()
         menuEditor = MenuEditorModel(publisher: publisher)
+        sidebarSelection = section
         AppModel.current = self
         jobs.onLongJob = { [weak self] in self?.showProgress() }
     }
@@ -66,7 +67,36 @@ final class AppModel {
         didSet {
             UserDefaults.standard.set(section?.rawValue, forKey: "mainSection")
             windows.setTitle(section?.title ?? "RightClickTools", of: "main")
+            if sidebarSelection != section { sidebarSelection = section }
         }
+    }
+
+    /// The sidebar's highlighted row. A click changes it at once, and `section`, which builds
+    /// the pane, follows on the next run-loop turn, so the highlight draws without waiting for
+    /// the pane (a few hundred milliseconds for Finder Menu).
+    var sidebarSelection: MainSection?
+
+    func selectFromSidebar(_ selection: MainSection?) {
+        sidebarSelection = selection
+        guard selection != section else { return }
+        let clicked = Measure.now()
+        Self.afterFrameCommits { [self] in
+            Measure.record("sidebar click to highlight drawn", since: clicked)
+            // A later click (or arrow key) wins.
+            guard sidebarSelection == selection, section != selection else { return }
+            section = selection
+            Self.afterFrameCommits { Measure.record("sidebar click to pane drawn (\(selection?.rawValue ?? "none"))", since: clicked) }
+        }
+    }
+
+    /// Runs `work` once Core Animation has committed the frame being built, so what changed
+    /// before it is on screen first. A run-loop observer ordered after Core Animation's commit;
+    /// `DispatchQueue.main.async` alone can run before that commit.
+    static func afterFrameCommits(_ work: @escaping @MainActor () -> Void) {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated(work) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
     /// Whether the main window’s sidebar shows (View ▸ Show/Hide Sidebar), restored at launch.

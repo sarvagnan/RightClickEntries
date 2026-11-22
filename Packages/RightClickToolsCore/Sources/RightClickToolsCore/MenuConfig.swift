@@ -50,45 +50,65 @@ public struct MenuConfig: Codable, Hashable, Sendable {
                 }
             }
         }
-        func build(_ nodes: [MenuNode]) -> [VisibleNode] {
-            var result: [VisibleNode] = []
+        func pieces(_ nodes: [MenuNode]) -> [Piece] {
+            var result: [Piece] = []
             for node in nodes {
                 switch node {
                 case let .group(_, visibility, children):
-                    // A rule’s items appear inline when it matches; indices still advance when it doesn’t.
+                    // A rule’s items appear inline when it matches, set apart from the other rules’;
+                    // indices still advance when it doesn’t.
                     if visibility.matches(kind: kind, selection: selection) {
-                        result.append(.separator)
-                        result.append(contentsOf: build(children))
-                        result.append(.separator)
+                        result.append(.gap(placed: false))
+                        result.append(contentsOf: pieces(children))
+                        result.append(.gap(placed: false))
                     } else {
                         index += count(children)
                     }
                 case let .entry(entry):
                     if entry.isVisible(in: kind, selection: selection) {
-                        result.append(.entry(index: index, entry))
+                        result.append(.node(.entry(index: index, entry)))
                     }
                     index += 1
                 case let .submenu(title, symbolName, children):
-                    let visible = build(children)
-                    if visible.contains(where: \.isEntryOrSubmenu) {
-                        result.append(.submenu(title: title, symbolName: symbolName, children: visible))
+                    let visible = Self.join(pieces(children), keepsPlacedLeadingSeparator: false)
+                    if !visible.isEmpty {
+                        result.append(.node(.submenu(title: title, symbolName: symbolName, children: visible)))
                     }
                 case .separator:
-                    result.append(.separator)
+                    result.append(.gap(placed: true))
                 }
             }
-            return Self.trimSeparators(result)
+            return result
         }
-        return build(nodes)
+        // Finder lists these items straight after its own, so a separator placed first sets them
+        // apart. The toolbar button's menu and submenus have nothing above them to set apart from.
+        return Self.join(pieces(nodes), keepsPlacedLeadingSeparator: kind != .toolbar)
     }
 
-    static func trimSeparators(_ nodes: [VisibleNode]) -> [VisibleNode] {
+    enum Piece {
+        case node(VisibleNode)
+        /// A separator: one the user placed, or one between rules.
+        case gap(placed: Bool)
+    }
+
+    /// Collapses each run of separators into one and drops the runs at the end. A run at the
+    /// start stays only when it has a separator the user placed and `keepsPlacedLeadingSeparator`.
+    static func join(_ pieces: [Piece], keepsPlacedLeadingSeparator: Bool) -> [VisibleNode] {
         var result: [VisibleNode] = []
-        for node in nodes {
-            if case .separator = node, result.last.map({ !$0.isEntryOrSubmenu }) ?? true { continue }
-            result.append(node)
+        var gap = false
+        var placed = false
+        for piece in pieces {
+            switch piece {
+            case let .gap(isPlaced):
+                gap = true
+                placed = placed || isPlaced
+            case let .node(node):
+                if gap, !result.isEmpty || (keepsPlacedLeadingSeparator && placed) { result.append(.separator) }
+                gap = false
+                placed = false
+                result.append(node)
+            }
         }
-        while let last = result.last, !last.isEntryOrSubmenu { result.removeLast() }
         return result
     }
 }
@@ -155,11 +175,6 @@ public enum VisibleNode: Equatable, Sendable {
     case entry(index: Int, MenuEntry)
     case submenu(title: String, symbolName: String?, children: [VisibleNode])
     case separator
-
-    var isEntryOrSubmenu: Bool {
-        if case .separator = self { return false }
-        return true
-    }
 }
 
 public struct AppRef: Codable, Hashable, Sendable {

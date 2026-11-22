@@ -58,7 +58,8 @@ struct MainWindowView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $app.sidebarVisibility) {
-            List(selection: $app.section) {
+            // The highlight follows a click at once; the pane follows a frame later.
+            List(selection: Binding(get: { app.sidebarSelection }, set: app.selectFromSidebar)) {
                 // Three groups, without headings: with six sections the grouping reads on its
                 // own, and the system’s sidebar heading colour is below 4.5:1.
                 Section {
@@ -80,13 +81,7 @@ struct MainWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 900, minHeight: 620)
-        .onChange(of: app.section) { _, section in
-            Measure.recordAfterDisplay("section change to drawn (\(section?.rawValue ?? "none"))", since: switchStarted)
-        }
     }
-
-    /// When the sidebar selection changed, for timing section switches.
-    private var switchStarted: CFTimeInterval { Measure.now() }
 
     private func row(_ section: MainSection) -> some View {
         Label {
