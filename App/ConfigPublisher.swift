@@ -21,7 +21,7 @@ final class ConfigPublisher {
         "com.sublimetext.4", "com.panic.Nova", "com.apple.dt.Xcode",
     ]
 
-    @ObservationIgnored private let log = Logger(subsystem: "local.rightclickentries.RightClickEntries", category: "ConfigPublisher")
+    @ObservationIgnored private let log = Logger(subsystem: "com.sarvagnan.RightClickEntries", category: "ConfigPublisher")
     @ObservationIgnored private var watchers: [String: DispatchSourceFileSystemObject] = [:]
     /// Goes up on every publish, including when the Templates or Scripts folder changes,
     /// so views listing those folders know to reload.

@@ -24,7 +24,7 @@ final class JobCenter {
     private var journal = Journal() { didSet { announceUndo() } }
     /// Operations just undone, newest last, each as the entry that re-applies it.
     private var redoStack: [JournalEntry] = []
-    @ObservationIgnored private let log = Logger(subsystem: "local.rightclickentries.RightClickEntries", category: "JobCenter")
+    @ObservationIgnored private let log = Logger(subsystem: "com.sarvagnan.RightClickEntries", category: "JobCenter")
 
     @ObservationIgnored private var undoRequests: NSObjectProtocol?
 
@@ -160,7 +160,7 @@ final class JobCenter {
     }
 
     /// Posted after an Undo or Redo, so windows showing the files (Compare Folders) look again.
-    static let filesRestored = Notification.Name("local.rightclickentries.filesRestored")
+    static let filesRestored = Notification.Name("com.sarvagnan.RightClickEntries.filesRestored")
 
     private func reverseLast(_ entry: JournalEntry) async {
         if let commands = entry.adminUndo, !commands.isEmpty {

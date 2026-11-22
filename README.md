@@ -2,7 +2,7 @@
 
 A native macOS app that adds file tools to Finder's right-click menu and toolbar, built for personal use. The full plan is in [docs/plan.html](docs/plan.html).
 
-The app was called Finder Tools at first, then briefly RightClickTools and Clickwright. On its first launch as RightClickEntries it moves the newest earlier name's settings (`local.clickwright.Clickwright`, `local.rightclicktools.RightClickTools` or `local.findertools.FinderTools`) and its `~/Library/Application Support` folder across to the new names. The development VM keeps its old name, `findertools-ui`.
+The app was called Finder Tools at first, then briefly RightClickTools and Clickwright. Its bundle ID is `com.sarvagnan.RightClickEntries`. On its first launch as RightClickEntries it moves the newest earlier settings (`local.rightclickentries.RightClickEntries`, the app's first bundle ID; `local.clickwright.Clickwright`; `local.rightclicktools.RightClickTools`; or `local.findertools.FinderTools`) and its `~/Library/Application Support` folder across to the new names. The development VM keeps its old name, `findertools-ui`.
 
 ## Layout
 

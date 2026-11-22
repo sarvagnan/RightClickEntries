@@ -63,7 +63,7 @@ enum MenuBuilder {
 /// only in the host's memory, so nothing about it is on disk.
 final class UndoCache: Sendable {
     static let shared = UndoCache()
-    static let hostID = "local.rightclickentries.RightClickEntries"
+    static let hostID = "com.sarvagnan.RightClickEntries"
 
     private let state = Mutex<UndoAnnouncement.State?>(nil)
     private let observer = Mutex<NSObjectProtocol?>(nil)

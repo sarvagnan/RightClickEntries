@@ -6,7 +6,7 @@ import os
 @MainActor
 final class CommandRouter {
     private unowned let app: AppModel
-    private let log = Logger(subsystem: "local.rightclickentries.RightClickEntries", category: "CommandRouter")
+    private let log = Logger(subsystem: "com.sarvagnan.RightClickEntries", category: "CommandRouter")
 
     init(app: AppModel) {
         self.app = app

@@ -2,12 +2,15 @@ import Foundation
 import RightClickEntriesCore
 
 /// The app was called Finder Tools, then RightClickTools and Clickwright, before
-/// RightClickEntries. The first launch as RightClickEntries brings across the newest earlier
+/// RightClickEntries, whose bundle ID was local.rightclickentries.RightClickEntries at first. The first launch as RightClickEntries brings across the newest earlier
 /// name's settings (its defaults domain) and files (its Application Support folder), so
 /// shortcuts, the menu layout, templates and scripts carry over.
 enum LegacyMigration {
-    /// Earlier names, newest first: the bundle ID and the Application Support folder.
+    /// Earlier names, newest first: the bundle ID and the Application Support folder. The
+    /// first is this app before its bundle ID became com.sarvagnan.RightClickEntries; its folder
+    /// is already the current one, so only its settings move.
     static let earlier: [(domain: String, name: String)] = [
+        ("local.rightclickentries.RightClickEntries", "RightClickEntries"),
         ("local.clickwright.Clickwright", "Clickwright"),
         ("local.rightclicktools.RightClickTools", "RightClickTools"),
         ("local.findertools.FinderTools", "FinderTools"),

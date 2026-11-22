@@ -8,7 +8,7 @@ import XCTest
 /// fixtures below and makes sure the host app is not running before the first test.
 @MainActor
 final class FinderMenuTests: XCTestCase, FinderDriving {
-    static let hostID = "local.rightclickentries.RightClickEntries"
+    static let hostID = "com.sarvagnan.RightClickEntries"
     static let fixtures = "/Users/Shared/RightClickEntriesFixtures"
     static let externalVolume = "/Volumes/FTExternal"
     /// A folder with only a couple of items, so there’s empty space to right-click.

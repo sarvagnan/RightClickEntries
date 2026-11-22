@@ -5,7 +5,7 @@ set -euo pipefail
 shared='/Volumes/My Shared Files'
 [ -d "$shared/run/products" ] || { echo 'Run this only through scripts/vm-check.sh' >&2; exit 2; }
 run=/private/tmp/findertools-run
-app_id=local.rightclickentries.RightClickEntries
+app_id=com.sarvagnan.RightClickEntries
 ext_id=$app_id.Extension
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 s() { echo admin | sudo -S -p "" "$@"; }
@@ -24,9 +24,9 @@ finish() {
     cp -f ~/Library/Application\ Support/RightClickEntries/*.json "$diag/" 2>/dev/null || true
     pbpaste > "$diag/clipboard.txt" 2>&1 || true
     log show --last 15m --info --debug --style compact \
-        --predicate 'subsystem BEGINSWITH "local.rightclickentries" OR process BEGINSWITH "RightClickEntries" OR process == "pkd"' \
+        --predicate 'subsystem BEGINSWITH "com.sarvagnan.RightClickEntries" OR process BEGINSWITH "RightClickEntries" OR process == "pkd"' \
         > "$diag/log.txt" 2>&1 || true
-    log show --last 120m --style compact --predicate 'subsystem == "local.rightclickentries" AND category == "measure"' \
+    log show --last 120m --style compact --predicate 'subsystem == "com.sarvagnan.RightClickEntries" AND category == "measure"' \
         > "$diag/measure.txt" 2>&1 || true
     cp -f ~/Library/Logs/DiagnosticReports/*RightClickEntries* ~/Library/Logs/DiagnosticReports/Finder* "$diag/" 2>/dev/null || true
     [ ! -d "$run/Tests.xcresult" ] || ditto "$run/Tests.xcresult" "$shared/run/Tests.xcresult"

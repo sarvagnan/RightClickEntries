@@ -9,7 +9,7 @@ import os
 /// Finder may run an item’s action on a different instance from the one that built the
 /// menu, so everything the action needs is packed into the item’s tag.
 final class FinderSync: FIFinderSync {
-    private static let log = Logger(subsystem: "local.rightclickentries.RightClickEntries.Extension", category: "FinderSync")
+    private static let log = Logger(subsystem: "com.sarvagnan.RightClickEntries.Extension", category: "FinderSync")
     private var log: Logger { Self.log }
     private var observers: [NSObjectProtocol] = []
 

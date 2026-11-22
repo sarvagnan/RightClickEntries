@@ -1,6 +1,6 @@
 name: RightClickEntries
 options:
-  bundleIdPrefix: local.rightclickentries
+  bundleIdPrefix: com.sarvagnan
   deploymentTarget:
     macOS: "27.0"
   createIntermediateGroups: true
@@ -64,7 +64,7 @@ targets:
             NSSendFileTypes: [public.item]
             NSRequiredContext: {}
         CFBundleURLTypes:
-          - CFBundleURLName: local.rightclickentries.command
+          - CFBundleURLName: com.sarvagnan.RightClickEntries.command
             CFBundleURLSchemes: [rightclickentries]
     entitlements:
       path: App/RightClickEntries.entitlements
@@ -73,7 +73,7 @@ targets:
         com.apple.security.automation.apple-events: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.rightclickentries.RightClickEntries
+        PRODUCT_BUNDLE_IDENTIFIER: com.sarvagnan.RightClickEntries
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # A slightly deeper blue than the system's in Light, so white labels on accent
         # fills (default buttons, selected segments) reach 4.5:1; Dark keeps the system blue.
@@ -104,7 +104,7 @@ targets:
           - /Library/Application Support/RightClickEntries/
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.rightclickentries.RightClickEntries.Extension
+        PRODUCT_BUNDLE_IDENTIFIER: com.sarvagnan.RightClickEntries.Extension
 
   # Drives the real Finder. Run only in the VM: scripts/vm-check.sh
   RightClickEntriesUITests:
@@ -115,7 +115,7 @@ targets:
       - target: RightClickEntries
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: local.rightclickentries.RightClickEntries.UITests
+        PRODUCT_BUNDLE_IDENTIFIER: com.sarvagnan.RightClickEntries.UITests
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:

@@ -7,7 +7,7 @@ import os
 @MainActor
 enum Measure {
     static let enabled = UserDefaults.standard.bool(forKey: "RightClickEntries.measure")
-    private static let log = Logger(subsystem: "local.rightclickentries", category: "measure")
+    private static let log = Logger(subsystem: "com.sarvagnan.RightClickEntries", category: "measure")
 
     /// When the last Finder command arrived, for timing its window.
     static var commandArrived: CFTimeInterval?

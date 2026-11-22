@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP_ID=local.rightclickentries.RightClickEntries
+APP_ID=com.sarvagnan.RightClickEntries
 EXT_ID=$APP_ID.Extension
 BUILT=build/DerivedData/Build/Products/Debug/RightClickEntries.app
 INSTALLED=/Applications/RightClickEntries.app
@@ -14,8 +14,11 @@ xcodegen generate --quiet
 xcodebuild -project RightClickEntries.xcodeproj -scheme RightClickEntries -configuration Debug \
   -derivedDataPath build/DerivedData build -quiet
 
-# Quit the running host so the new build launches on the next click.
-osascript -e "tell application id \"$APP_ID\" to quit" 2>/dev/null || true
+# Quit the running host so the new build launches on the next click. Before the bundle ID
+# became com.sarvagnan.RightClickEntries, the same app was local.rightclickentries.RightClickEntries.
+for id in "$APP_ID" local.rightclickentries.RightClickEntries; do
+  osascript -e "tell application id \"$id\" to quit" 2>/dev/null || true
+done
 
 rm -rf "$INSTALLED"
 ditto "$BUILT" "$INSTALLED"
@@ -33,12 +36,15 @@ for old in FinderTools:local.findertools.FinderTools RightClickTools:local.right
   rm -rf "$OLD"
 done
 
-# Unregister every other copy of the extension, under this name or an earlier one, wherever
+# Unregister every other copy of the extension, under this ID or an earlier one, wherever
 # macOS found it (build folders, VM test products); otherwise Finder can show two sets of items.
-for id in "$EXT_ID" local.clickwright.Clickwright.Extension local.rightclicktools.RightClickTools.Extension local.findertools.FinderTools.Extension; do
+# An earlier ID is unregistered even at the installed path, which the new build has replaced.
+for id in "$EXT_ID" local.rightclickentries.RightClickEntries.Extension local.clickwright.Clickwright.Extension \
+          local.rightclicktools.RightClickTools.Extension local.findertools.FinderTools.Extension; do
   pluginkit -mAvvv -i "$id" 2>/dev/null | sed -n 's/^[[:space:]]*Path = //p' | while IFS= read -r ext; do
-    case "$ext" in "$INSTALLED"/*) ;; *) pluginkit -r "$ext" 2>/dev/null || true
-      "$LSREGISTER" -u "${ext%/Contents/PlugIns/*}" 2>/dev/null || true ;; esac
+    if [ "$id" = "$EXT_ID" ]; then case "$ext" in "$INSTALLED"/*) continue ;; esac; fi
+    pluginkit -r "$ext" 2>/dev/null || true
+    case "$ext" in "$INSTALLED"/*) ;; *) "$LSREGISTER" -u "${ext%/Contents/PlugIns/*}" 2>/dev/null || true ;; esac
   done
 done
 

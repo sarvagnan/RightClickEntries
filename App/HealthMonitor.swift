@@ -20,7 +20,7 @@ final class HealthMonitor {
         var fix: Fix?
     }
 
-    nonisolated static let extensionID = "local.rightclickentries.RightClickEntries.Extension"
+    nonisolated static let extensionID = "com.sarvagnan.RightClickEntries.Extension"
 
     private(set) var checks: [Check] = []
     private(set) var lastRefresh: Date?

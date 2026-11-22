@@ -9,9 +9,9 @@ import Foundation
 /// current state the same way when it starts.
 public enum UndoAnnouncement {
     /// Posted by the host whenever the operation Undo would reverse changes.
-    public static let changed = Notification.Name("local.rightclickentries.undo.changed")
+    public static let changed = Notification.Name("com.sarvagnan.RightClickEntries.undo.changed")
     /// Posted by the extension when it starts, asking the host to post `changed`.
-    public static let request = Notification.Name("local.rightclickentries.undo.request")
+    public static let request = Notification.Name("com.sarvagnan.RightClickEntries.undo.request")
 
     public struct State: Equatable, Sendable {
         public var id: UUID
