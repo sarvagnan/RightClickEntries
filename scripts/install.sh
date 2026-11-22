@@ -33,6 +33,15 @@ for old in FinderTools:local.findertools.FinderTools RightClickTools:local.right
   rm -rf "$OLD"
 done
 
+# Unregister every other copy of the extension, under this name or an earlier one, wherever
+# macOS found it (build folders, VM test products); otherwise Finder can show two sets of items.
+for id in "$EXT_ID" local.rightclicktools.RightClickTools.Extension local.findertools.FinderTools.Extension; do
+  pluginkit -mAvvv -i "$id" 2>/dev/null | sed -n 's/^[[:space:]]*Path = //p' | while IFS= read -r ext; do
+    case "$ext" in "$INSTALLED"/*) ;; *) pluginkit -r "$ext" 2>/dev/null || true
+      "$LSREGISTER" -u "${ext%/Contents/PlugIns/*}" 2>/dev/null || true ;; esac
+  done
+done
+
 # Forget the build-folder copy; register and enable the installed one.
 "$LSREGISTER" -u "$BUILT" 2>/dev/null || true
 pluginkit -r "$BUILT/Contents/PlugIns/ClickwrightExtension.appex" 2>/dev/null || true
