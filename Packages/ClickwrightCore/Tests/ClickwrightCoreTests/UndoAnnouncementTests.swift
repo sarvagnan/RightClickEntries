@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import RightClickToolsCore
+@testable import ClickwrightCore
 
 struct UndoAnnouncementTests {
     @Test func roundTripsTitlesWithTabsAndAccents() {

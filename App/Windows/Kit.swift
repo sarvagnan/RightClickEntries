@@ -1,5 +1,5 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 import SwiftUI
 
 // Small pieces shared by the main window and the command windows.
@@ -142,7 +142,7 @@ struct Problem: Equatable {
     enum Recovery: Equatable {
         /// Something transient: trying again may work.
         case retry
-        /// macOS kept RightClickTools out: Full Disk Access fixes it.
+        /// macOS kept Clickwright out: Full Disk Access fixes it.
         case permission
         /// The item isn’t where it was.
         case missing
@@ -179,7 +179,7 @@ struct Problem: Equatable {
     var advice: String {
         switch recovery {
         case .retry: "Try again. If it keeps happening, check that the disk is still connected."
-        case .permission: "macOS didn’t let RightClickTools read it. Turn on Full Disk Access for RightClickTools in System Settings ▸ Privacy & Security, then try again."
+        case .permission: "macOS didn’t let Clickwright read it. Turn on Full Disk Access for Clickwright in System Settings ▸ Privacy & Security, then try again."
         case .missing: "It may have been moved, renamed or deleted. Choose it again in Finder."
         case .stopped: "Nothing was changed."
         }

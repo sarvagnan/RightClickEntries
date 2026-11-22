@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import RightClickToolsCore
+@testable import ClickwrightCore
 
 struct LayoutTests {
     let context = MenuContext(templates: ["Text File.txt"], openWithApps: [AppRef(name: "TextEdit", path: "/System/Applications/TextEdit.app")],
@@ -137,7 +137,7 @@ struct EditorScenarioTests {
         let config = layout.compile(MenuContext())
         let data = try JSONEncoder().encode(config)
         let decoded = try JSONDecoder().decode(MenuConfig.self, from: data)
-        let tree = decoded.visibleTree(for: .items, selection: [URL(filePath: "/Users/Shared/RightClickToolsFixtures/abc.txt")])
+        let tree = decoded.visibleTree(for: .items, selection: [URL(filePath: "/Users/Shared/ClickwrightFixtures/abc.txt")])
         #expect(tree.count == 1)
         if case let .entry(index, entry)? = tree.first {
             #expect(entry.title == "Batch Rename…")

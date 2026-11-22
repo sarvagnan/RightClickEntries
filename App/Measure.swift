@@ -3,11 +3,11 @@ import QuartzCore
 import os
 
 /// Response-time measurements for UI grading runs in the test VM. Off unless the app is
-/// started with the `RightClickTools.measure` default set, so normal use records nothing.
+/// started with the `Clickwright.measure` default set, so normal use records nothing.
 @MainActor
 enum Measure {
-    static let enabled = UserDefaults.standard.bool(forKey: "RightClickTools.measure")
-    private static let log = Logger(subsystem: "local.rightclicktools", category: "measure")
+    static let enabled = UserDefaults.standard.bool(forKey: "Clickwright.measure")
+    private static let log = Logger(subsystem: "local.clickwright", category: "measure")
 
     /// When the last Finder command arrived, for timing its window.
     static var commandArrived: CFTimeInterval?

@@ -1,5 +1,5 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 import Synchronization
 
 /// Turns the menu config into an NSMenu.
@@ -35,10 +35,10 @@ enum MenuBuilder {
         }
     }
 
-    /// The entry index that stands for RightClickTools' Undo item rather than a config entry.
+    /// The entry index that stands for Clickwright' Undo item rather than a config entry.
     private static let undoIndex = kindStride - 1
 
-    /// Adds "Undo <operation>" at the end of the menu, where RightClickTools' other items are.
+    /// Adds "Undo <operation>" at the end of the menu, where Clickwright' other items are.
     static func addUndo(_ state: UndoAnnouncement.State, to menu: NSMenu, kind: MenuKind, action: Selector) {
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let item = NSMenuItem(title: state.title, action: action, keyEquivalent: "")
@@ -63,7 +63,7 @@ enum MenuBuilder {
 /// only in the host's memory, so nothing about it is on disk.
 final class UndoCache: Sendable {
     static let shared = UndoCache()
-    static let hostID = "local.rightclicktools.RightClickTools"
+    static let hostID = "local.clickwright.Clickwright"
 
     private let state = Mutex<UndoAnnouncement.State?>(nil)
     private let observer = Mutex<NSObjectProtocol?>(nil)

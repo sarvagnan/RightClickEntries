@@ -1,4 +1,4 @@
-import RightClickToolsCore
+import ClickwrightCore
 import Testing
 
 struct CommandInfoTests {

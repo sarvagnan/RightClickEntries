@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import RightClickToolsCore
+@testable import ClickwrightCore
 
 /// A fresh temporary folder per test, removed afterwards.
 final class Fixture {

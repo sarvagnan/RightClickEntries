@@ -1,5 +1,5 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 import Observation
 import SwiftUI
 import UserNotifications
@@ -66,7 +66,7 @@ final class AppModel {
         .flatMap { MainSection.sidebar.contains($0) ? $0 : nil } ?? .menu {
         didSet {
             UserDefaults.standard.set(section?.rawValue, forKey: "mainSection")
-            windows.setTitle(section?.title ?? "RightClickTools", of: "main")
+            windows.setTitle(section?.title ?? "Clickwright", of: "main")
             if sidebarSelection != section { sidebarSelection = section }
         }
     }
@@ -190,7 +190,7 @@ final class AppModel {
         if let section, let tab = SettingsTab(section) { return showSettings(tab) }
         guard !submenuSheetBlocks(section) else { return }
         if let section { self.section = section }
-        windows.show(id: "main", title: self.section?.title ?? "RightClickTools", size: CGSize(width: 1200, height: 740), hidesTitle: true) {
+        windows.show(id: "main", title: self.section?.title ?? "Clickwright", size: CGSize(width: 1200, height: 740), hidesTitle: true) {
             MainWindowView(app: self)
         }
     }
@@ -207,7 +207,7 @@ final class AppModel {
         }
     }
 
-    /// RightClickTools ▸ Settings… (⌘,): General and Shortcuts.
+    /// Clickwright ▸ Settings… (⌘,): General and Shortcuts.
     /// Opens Settings at `tab`, or where it was last left.
     func showSettings(_ tab: SettingsTab? = nil) {
         windows.showSettings(selecting: tab?.rawValue, tabs: [
@@ -222,8 +222,8 @@ final class AppModel {
     }
 
     /// Opens the Command Guide, at `command` if one is given.
-    /// The link that opens a Command Guide page (`rightclicktools://guide/<command>`).
-    static func guideLink(_ command: BuiltIn) -> String { "rightclicktools://guide/\(command.rawValue)" }
+    /// The link that opens a Command Guide page (`clickwright://guide/<command>`).
+    static func guideLink(_ command: BuiltIn) -> String { "clickwright://guide/\(command.rawValue)" }
 
     /// Help ▸ Copy Link to Guide Page, the Guide row's context menu and Edit ▸ Copy in its list.
     func copyGuideLink(_ command: BuiltIn) {
@@ -261,7 +261,7 @@ final class AppModel {
     /// Long operations show their progress and Cancel in a small window, as Finder does for
     /// copies, so they’re visible even when the menu bar item is hidden.
     func showProgress() {
-        windows.show(id: "progress", title: "RightClickTools Progress", size: CGSize(width: 440, height: 120), takesFocus: false) {
+        windows.show(id: "progress", title: "Clickwright Progress", size: CGSize(width: 440, height: 120), takesFocus: false) {
             ProgressWindow(jobs: jobs) { [weak self] in self?.windows.close("progress") }
         }
     }
@@ -280,7 +280,7 @@ enum Notifier {
             let center = UNUserNotificationCenter.current()
             guard (try? await center.requestAuthorization(options: [.alert])) == true else {
                 guard alertIfSilenced else { return }
-                // Notifications are off for RightClickTools: say it in an alert instead, so a
+                // Notifications are off for Clickwright: say it in an alert instead, so a
                 // failure is never silent.
                 let alert = NSAlert()
                 alert.alertStyle = .warning
@@ -300,7 +300,7 @@ enum Notifier {
     /// so it names the operation; the rest, capitalized, as the body.
     static func split(_ message: String) -> (title: String, body: String) {
         guard let colon = message.range(of: ": "), message.distance(from: message.startIndex, to: colon.lowerBound) <= 80
-        else { return ("RightClickTools Couldn’t Finish", message) }
+        else { return ("Clickwright Couldn’t Finish", message) }
         let rest = String(message[colon.upperBound...])
         return (String(message[..<colon.lowerBound]), rest.prefix(1).uppercased() + rest.dropFirst())
     }

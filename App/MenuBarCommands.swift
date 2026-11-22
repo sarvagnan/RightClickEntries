@@ -1,4 +1,4 @@
-import RightClickToolsCore
+import ClickwrightCore
 import SwiftUI
 
 /// The app’s commands in the menu bar, which shows while one of its windows is open. Every
@@ -454,7 +454,7 @@ private struct HelpMenuItems: View {
     let app: AppModel
 
     var body: some View {
-        Button("RightClickTools Help") { app.showGuide() }
+        Button("Clickwright Help") { app.showGuide() }
         Divider()
         // The Command Guide's buttons for the command it shows.
         Button("Show \(app.guideCommand?.plainTitle ?? "Command") in Finder Menu Editor") { app.showMain(.menu) }

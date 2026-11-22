@@ -1,5 +1,5 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 
 /// Commands in the Services menu (Finder ▸ Services, or right-click ▸ Services), declared under
 /// NSServices in Info.plist. Shortcuts can be assigned in System Settings ▸ Keyboard.
@@ -34,7 +34,7 @@ final class ServiceProvider: NSObject {
     private func run(_ action: MenuAction, _ pasteboard: NSPasteboard, _ error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !urls.isEmpty else {
-            error.pointee = "No files were passed to RightClickTools." as NSString
+            error.pointee = "No files were passed to Clickwright." as NSString
             return
         }
         app.router.perform(CommandEnvelope(action: action, menuKind: .items, selection: Self.paths(urls), folder: nil))

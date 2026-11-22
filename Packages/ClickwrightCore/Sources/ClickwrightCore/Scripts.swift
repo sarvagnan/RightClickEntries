@@ -76,7 +76,7 @@ public enum ScriptCatalog {
         let example = folder.appending(path: "Count Lines.sh")
         try Data("""
         #!/bin/bash
-        # Example RightClickTools script. Selected paths arrive as arguments.
+        # Example Clickwright script. Selected paths arrive as arguments.
         # Also set: FT_SELECTION (one path per line), FT_TARGET_DIR, FT_MENU_KIND.
         wc -l "$@"
 
@@ -84,7 +84,7 @@ public enum ScriptCatalog {
         try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: example.path(percentEncoded: false))
         try Data(#"{ "showOutput": true, "requires": "filesOnly" }"#.utf8).write(to: folder.appending(path: "Count Lines.sh.json"))
         try Data("""
-        RightClickTools scripts
+        Clickwright scripts
 
         Every script in this folder appears under Scripts in Finder’s right-click menu.
 

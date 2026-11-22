@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Help ▸ Keyboard Shortcuts: every shortcut in RightClickTools, by where it works.
+/// Help ▸ Keyboard Shortcuts: every shortcut in Clickwright, by where it works.
 struct ShortcutsReference: View {
     private struct Group: Identifiable {
         let title: String
@@ -9,7 +9,7 @@ struct ShortcutsReference: View {
     }
 
     private let groups: [Group] = [
-        Group(title: "Anywhere in RightClickTools", rows: [
+        Group(title: "Anywhere in Clickwright", rows: [
             ("Settings", "⌘,"), ("New Rule", "⌘N"), ("Add Template Files", "⌥⌘N"),
             ("Undo or Redo the latest change", "⌘Z  ⇧⌘Z"), ("Undo or Redo a file operation", "⌥⌘Z  ⌥⇧⌘Z"),
             ("Find Command in the Guide", "⌘F"), ("Show the sections", "⌘1 … ⌘6"), ("Show or Hide Sidebar", "⌃⌘S"),
@@ -33,7 +33,7 @@ struct ShortcutsReference: View {
             ("Access Control: Add Entry, Move Entry", "⇧⌘N  ⌥⌘↑  ⌥⌘↓"), ("Script output: Copy Output", "⇧⌘C"),
         ]),
         Group(title: "In any app", rows: [
-            ("Your own shortcuts for RightClickTools commands", "Settings ▸ Shortcuts"),
+            ("Your own shortcuts for Clickwright commands", "Settings ▸ Shortcuts"),
         ]),
     ]
 

@@ -63,7 +63,7 @@ struct SetupView: View {
                 .foregroundStyle(problems.isEmpty ? .green : .orange)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(problems.isEmpty ? "RightClickTools is set up"
+                Text(problems.isEmpty ? "Clickwright is set up"
                      : problems.count == 1 ? "One thing needs your attention" : "\(problems.count) things need your attention")
                     .font(.title3.weight(.semibold))
                 Text(problems.isEmpty ? "Everything is working. \(checked)" : "Everything else is working. \(checked)")

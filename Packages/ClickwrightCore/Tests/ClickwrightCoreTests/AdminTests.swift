@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import RightClickToolsCore
+@testable import ClickwrightCore
 
 /// The admin scripts are checked by running them with /bin/sh on the test's own files,
 /// which needs no password and exercises the same quoting and syntax.

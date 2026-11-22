@@ -1,5 +1,5 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 import Observation
 import SwiftUI
 

@@ -1,5 +1,5 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
@@ -545,12 +545,12 @@ struct ShortcutsPane: View {
                     }
                 }
             } header: {
-                Text("Work in any app. All but Open RightClickTools act on Finder’s selection.")
+                Text("Work in any app. All but Open Clickwright act on Finder’s selection.")
             } footer: {
                 Text("The first use asks for permission to control Finder.").foregroundStyle(Color.secondaryText)
             }
             Section("Services") {
-                LabeledContent("RightClickTools’ five Services can have shortcuts too") {
+                LabeledContent("Clickwright’ five Services can have shortcuts too") {
                     Button("Open Keyboard Settings…") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
                     }
@@ -586,7 +586,7 @@ struct ShortcutsPane: View {
 }
 
 extension HotKeyCommand {
-    /// The Finder command it runs; nil for Open RightClickTools.
+    /// The Finder command it runs; nil for Open Clickwright.
     var builtIn: BuiltIn? {
         switch self {
         case .openWindow: nil
@@ -619,17 +619,17 @@ struct GeneralSettings: View {
             Section {
                 Toggle(isOn: $opensAtLogin) {
                     Text("Open at login")
-                    Text(loginNote ?? "Keeps shortcuts, Services and the menu bar item ready. Otherwise RightClickTools starts the first time you use its Finder menu.").foregroundStyle(Color.secondaryText)
+                    Text(loginNote ?? "Keeps shortcuts, Services and the menu bar item ready. Otherwise Clickwright starts the first time you use its Finder menu.").foregroundStyle(Color.secondaryText)
                 }
                 .onChange(of: opensAtLogin) { setOpensAtLogin(opensAtLogin) }
                 Toggle(isOn: $keepsInDock) {
                     Text("Keep in Dock")
-                    Text("Otherwise RightClickTools shows in the Dock only while one of its windows is open.").foregroundStyle(Color.secondaryText)
+                    Text("Otherwise Clickwright shows in the Dock only while one of its windows is open.").foregroundStyle(Color.secondaryText)
                 }
                 .onChange(of: keepsInDock) { app.windows.updateActivationPolicy() }
                 Toggle(isOn: $showsMenuBarItem) {
                     Text("Show in menu bar")
-                    Text("Undo, progress and the Command Guide are one click away there. Without it, open RightClickTools from Applications, Spotlight or its shortcut; long operations still show their progress in a window.").foregroundStyle(Color.secondaryText)
+                    Text("Undo, progress and the Command Guide are one click away there. Without it, open Clickwright from Applications, Spotlight or its shortcut; long operations still show their progress in a window.").foregroundStyle(Color.secondaryText)
                 }
             }
             Section("Apps") {
@@ -733,9 +733,9 @@ struct GeneralSettings: View {
         do {
             if on { try service.register() } else { try service.unregister() }
             loginNote = service.status == .requiresApproval
-                ? "Allow RightClickTools in System Settings ▸ General ▸ Login Items to finish." : nil
+                ? "Allow Clickwright in System Settings ▸ General ▸ Login Items to finish." : nil
         } catch {
-            loginNote = "Couldn’t change the login item: \(error.localizedDescription) Try again, or add RightClickTools in System Settings ▸ General ▸ Login Items & Extensions."
+            loginNote = "Couldn’t change the login item: \(error.localizedDescription) Try again, or add Clickwright in System Settings ▸ General ▸ Login Items & Extensions."
             opensAtLogin = service.status == .enabled
         }
     }

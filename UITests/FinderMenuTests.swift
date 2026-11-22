@@ -8,11 +8,11 @@ import XCTest
 /// fixtures below and makes sure the host app is not running before the first test.
 @MainActor
 final class FinderMenuTests: XCTestCase, FinderDriving {
-    static let hostID = "local.rightclicktools.RightClickTools"
-    static let fixtures = "/Users/Shared/RightClickToolsFixtures"
+    static let hostID = "local.clickwright.Clickwright"
+    static let fixtures = "/Users/Shared/ClickwrightFixtures"
     static let externalVolume = "/Volumes/FTExternal"
     /// A folder with only a couple of items, so there’s empty space to right-click.
-    static let roomy = "/Users/Shared/RightClickToolsFixtures/Roomy"
+    static let roomy = "/Users/Shared/ClickwrightFixtures/Roomy"
 
     let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
     let host = XCUIApplication(bundleIdentifier: hostID)
@@ -85,7 +85,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         clearPasteboard()
         file.rightClick()
         choose("Copy Path", "Shell-Escaped Path")
-        try expectPasteboard(#"/Users/Shared/RightClickToolsFixtures/café\ with\ space.txt"#)
+        try expectPasteboard(#"/Users/Shared/ClickwrightFixtures/café\ with\ space.txt"#)
 
         clearPasteboard()
         file.rightClick()
@@ -415,14 +415,14 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     /// Calls the Copy POSIX Path service the way the Services menu does.
     func test80_servicesCopyPath() throws {
         if !hostIsRunning {
-            host.launchArguments = ["-RightClickTools.openSection", "none"]
+            host.launchArguments = ["-Clickwright.openSection", "none"]
             host.launch()
         }
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name("RightClickToolsServiceTest"))
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("ClickwrightServiceTest"))
         pasteboard.clearContents()
         pasteboard.writeObjects([URL(filePath: "\(Self.fixtures)/abc.txt") as NSURL])
         clearPasteboard()
-        XCTAssertTrue(NSPerformService("RightClickTools: Copy POSIX Path", pasteboard), "The service isn’t registered")
+        XCTAssertTrue(NSPerformService("Clickwright: Copy POSIX Path", pasteboard), "The service isn’t registered")
         try expectPasteboard("\(Self.fixtures)/abc.txt")
     }
 
@@ -477,7 +477,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         main.typeKey("2", modifierFlags: .command)
         XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "⌘2 didn’t show Scripts")
         bar.menuBarItems["Help"].click()
-        host.menuItems["RightClickTools Help"].click()
+        host.menuItems["Clickwright Help"].click()
         XCTAssertTrue(main.descendants(matching: .any)["guide-copyPath"].waitForExistence(timeout: 5), "Help didn’t open the Command Guide")
         // The Rule menu acts on the editor: add an item to the new rule, then undo it.
         main.typeKey("1", modifierFlags: .command)
@@ -552,7 +552,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         finder.typeKey(.escape, modifierFlags: [])
 
         // Opening the app again, the way Finder or Spotlight does, shows the window.
-        NSWorkspace.shared.openApplication(at: URL(filePath: "/Applications/RightClickTools.app"),
+        NSWorkspace.shared.openApplication(at: URL(filePath: "/Applications/Clickwright.app"),
                                            configuration: NSWorkspace.OpenConfiguration())
         let reopened = hostWindow("main")
         selectSection("scripts", in: reopened)

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import RightClickToolsCore
+@testable import ClickwrightCore
 
 struct PathFormatTests {
     static let startup = VolumeInfo(mountPath: "/", name: "Macintosh HD")

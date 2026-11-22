@@ -51,9 +51,9 @@ public struct CommandEnvelope: Codable, Equatable, Sendable {
     }
 }
 
-/// Encodes envelopes as `rightclicktools://run?p=<base64url JSON>` and back.
+/// Encodes envelopes as `clickwright://run?p=<base64url JSON>` and back.
 public enum CommandURL {
-    public static let scheme = "rightclicktools"
+    public static let scheme = "clickwright"
     static let host = "run"
     static let payloadKey = "p"
 
@@ -65,7 +65,7 @@ public enum CommandURL {
         public var description: String {
             switch self {
             case .notACommandURL:
-                "The URL isn’t a RightClickTools command."
+                "The URL isn’t a Clickwright command."
             case .badPayload:
                 "The command payload couldn’t be read."
             case let .versionMismatch(received, expected):

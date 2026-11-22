@@ -1,15 +1,15 @@
-# RightClickTools
+# Clickwright
 
 A native macOS app that adds file tools to Finder's right-click menu and toolbar, built for personal use. The full plan is in [docs/plan.html](docs/plan.html).
 
-The app was called Finder Tools at first. On its first launch as RightClickTools it moves the old settings (`local.findertools.FinderTools`) and `~/Library/Application Support/FinderTools` across to the new names. The development VM keeps its old name, `findertools-ui`.
+The app was called Finder Tools at first, then briefly RightClickTools. On its first launch as Clickwright it moves the newest earlier name's settings (`local.rightclicktools.RightClickTools` or `local.findertools.FinderTools`) and its `~/Library/Application Support` folder across to the new names. The development VM keeps its old name, `findertools-ui`.
 
 ## Layout
 
-- `App/`: the RightClickTools app: a main window for editing everything, a menu bar item, and the windows Finder's commands open. It isn't sandboxed and does all the work.
-- `Extension/`: the Finder Sync extension. It's sandboxed, only builds menus and forwards clicks over `rightclicktools://`.
-- `Packages/RightClickToolsCore/`: the shared models and engines, with no UI.
-- `project.yml`: the XcodeGen spec. `RightClickTools.xcodeproj` and the Info.plists are generated from it and not committed.
+- `App/`: the Clickwright app: a main window for editing everything, a menu bar item, and the windows Finder's commands open. It isn't sandboxed and does all the work.
+- `Extension/`: the Finder Sync extension. It's sandboxed, only builds menus and forwards clicks over `clickwright://`.
+- `Packages/ClickwrightCore/`: the shared models and engines, with no UI.
+- `project.yml`: the XcodeGen spec. `Clickwright.xcodeproj` and the Info.plists are generated from it and not committed.
 
 ## What's in the menu
 
@@ -34,9 +34,9 @@ The app was called Finder Tools at first. On its first launch as RightClickTools
 | Expand | archives only |
 | Copy To / Move To ▸ recent folders, Choose Folder… (conflict choices, merge, optional SHA-256 verify) | a selection |
 
-## The RightClickTools window
+## The Clickwright window
 
-Open RightClickTools from /Applications or Spotlight, with its own global shortcut, or with **Open RightClickTools…** in its menu bar item. While the window is open the app has a Dock icon; closing it leaves just the menu bar item. The sidebar has:
+Open Clickwright from /Applications or Spotlight, with its own global shortcut, or with **Open Clickwright…** in its menu bar item. While the window is open the app has a Dock icon; closing it leaves just the menu bar item. The sidebar has:
 
 - **Finder Menu:** the rules editor described below.
 - **Scripts:** the scripts in the Scripts folder. Create one (shell, Python or AppleScript), then set its menu title, its icon (picked from a grid), which selections, file types and menus it shows for, and whether its output window opens always or only when it fails. These options are saved in the script's `.json` file.
@@ -45,12 +45,12 @@ Open RightClickTools from /Applications or Spotlight, with its own global shortc
 - **Setup:** the health checks below, with a summary at the top.
 - **Command Guide:** what each command does, how it does it, whether it can be undone and when it asks for an administrator. The ⓘ next to items in Finder Menu, the descriptions in its Add Command picker and the **?** button in every command window open it.
 
-While a RightClickTools window is open, the app's menu bar has every command the windows have:
+While a Clickwright window is open, the app's menu bar has every command the windows have:
 - **File:** New Rule ⌘N, New Script, Add Template Files… ⌥⌘N; for the selected script or template, Open in <editor> ⌘O, Show in Finder ⇧⌘R, Rename, Duplicate and Move to Trash; and the Scripts and Templates folders.
 - **Edit:** Undo and Redo for text and for changes in Finder Menu; Undo <operation> in Finder ⌥⌘Z and Redo ⇧⌥⌘Z for file operations, Undo History… and Clear Undo History; Find Command… ⌘F (the Command Guide's search); Spelling and Grammar, Substitutions, Transformations and Speech for text fields.
 - **View:** Show/Hide Sidebar ⌃⌘S, each section on ⌘1–⌘6, Show/Hide Menu Preview ⌥⌘P, Make Text Bigger ⌘+ / Smaller ⌘− / Actual Size ⌘0 (enlarges what you read in every window: the Guide, previews, tables and output), and Check Setup Again ⌘R.
 - **Rule** (the Finder Menu editor): Add Command… ⇧⌘K, Add App…, Add Script, Add Submenu…, Add Separator, Add Condition; Move Item Up/Down ⌥⌘↑/↓, Hide Item's Icon, Remove Item; Turn Rule On/Off, Duplicate Rule ⌘D, Delete Rule; Reset Finder Menu to Standard…, which asks first.
-- **Help:** RightClickTools Help opens the Command Guide. A page's context menu copies a link to it (`rightclicktools://guide/<command>`).
+- **Help:** Clickwright Help opens the Command Guide. A page's context menu copies a link to it (`clickwright://guide/<command>`).
 
 While a command window (Rename, Show Sizes, Checksums, Access Control, Compare Folders, script output, Dates, Permissions) is in front, the menu bar's fifth menu holds that window's commands instead of Rule. Help ▸ Keyboard Shortcuts lists every shortcut. Adding, renaming, duplicating or trashing templates and scripts, and changing a script's options, can be undone with Edit ▸ Undo.
 
@@ -60,7 +60,7 @@ Every window reopens at the size and place you last left it.
 
 **Settings…** (⌘,) opens a separate Settings window with two tabs:
 - **General:** open at login, keep in Dock, whether the menu bar item shows, the terminal, compare tool and editor (for scripts and templates), copy verification and 7-Zip.
-- **Shortcuts:** global keyboard shortcuts for RightClickTools commands, and one that opens RightClickTools.
+- **Shortcuts:** global keyboard shortcuts for Clickwright commands, and one that opens Clickwright.
 
 The app remembers its section, sidebar, selected rule, Guide page and selections between launches.
 
@@ -86,13 +86,13 @@ Some changes need an administrator:
 - changing an item's owner or group;
 - changing permissions or ACLs on items you don't own.
 
-For these, RightClickTools asks with the standard macOS administrator prompt each time, then runs just those commands as root. They're written to a private temporary script, and no root process stays running.
+For these, Clickwright asks with the standard macOS administrator prompt each time, then runs just those commands as root. They're written to a private temporary script, and no root process stays running.
 
 Undo works for owner, permission and ACL changes, and asks for the password again. Because the app is ad-hoc signed, macOS shows its own generic wording in the prompt, including a note that it couldn't verify the script.
 
 ### Scripts
 
-Put scripts in `~/Library/Application Support/RightClickTools/Scripts`. Supported types are executables, `.sh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`.
+Put scripts in `~/Library/Application Support/Clickwright/Scripts`. Supported types are executables, `.sh`, `.py`, `.applescript`/`.scpt`, `.jxa` and Automator `.workflow`. Each gets the selected paths as arguments, plus `FT_SELECTION`, `FT_TARGET_DIR` and `FT_MENU_KIND`.
 
 An optional `<script file>.json` beside a script sets its title, icon, which menus it appears in, what selection it needs and which file extensions it accepts. It can also open an output window, which always opens when a script fails. The folder's `README.txt` has the details.
 
@@ -105,7 +105,7 @@ Compare Folders… lists the differences and syncs in one of these modes:
 
 ### Undo
 
-Renames, date and permission changes, archives, copies and moves can be undone until RightClickTools quits. The history is kept in memory only, like undo in other Mac apps; macOS itself doesn't record changes made by other apps, so nothing else can reverse them. **Undo <operation>** in the menu bar, or the Undo section, reverses the latest one:
+Renames, date and permission changes, archives, copies and moves can be undone until Clickwright quits. The history is kept in memory only, like undo in other Mac apps; macOS itself doesn't record changes made by other apps, so nothing else can reverse them. **Undo <operation>** in the menu bar, or the Undo section, reverses the latest one:
 - created items go to the Trash rather than being deleted;
 - items a copy or move replaced come back out of the Trash.
 
@@ -113,9 +113,9 @@ Long jobs show progress in the menu bar and, after a second, in a small progress
 
 7z support uses `7zz` from Homebrew (`brew install sevenzip`), or a copy bundled in the app's Resources.
 
-The host app writes the menu to `~/Library/Application Support/RightClickTools/MenuConfig.json`, and New File templates live in `Templates/` next to it. Add, remove or rename a template and the menu updates. The sandboxed extension reads that folder through a read-only `temporary-exception` entitlement, because an App Group needs a Team ID.
+The host app writes the menu to `~/Library/Application Support/Clickwright/MenuConfig.json`, and New File templates live in `Templates/` next to it. Add, remove or rename a template and the menu updates. The sandboxed extension reads that folder through a read-only `temporary-exception` entitlement, because an App Group needs a Team ID.
 
-RightClickTools keeps no log of what it does. Successes are silent, as with Finder's own commands; a failure shows as a notification. The menu bar icon switches to a warning triangle when a Setup check needs attention. Setup checks:
+Clickwright keeps no log of what it does. Successes are silent, as with Finder's own commands; a failure shows as a notification. The menu bar icon switches to a warning triangle when a Setup check needs attention. Setup checks:
 - that the extension is enabled;
 - which copy of the app macOS loads;
 - that the app and extension versions match;
@@ -133,7 +133,7 @@ brew install xcodegen
 Run only the `/Applications` copy. The script unregisters the build-folder copy so pluginkit doesn't load the wrong extension. To check which copy is live:
 
 ```sh
-pluginkit -mAvvv -p com.apple.FinderSync | grep -A1 rightclicktools
+pluginkit -mAvvv -p com.apple.FinderSync | grep -A1 clickwright
 ```
 
 ## UI grading
@@ -141,18 +141,18 @@ pluginkit -mAvvv -p com.apple.FinderSync | grep -A1 rightclicktools
 `docs/ui-grades/` holds grading rounds against the UI guidelines in `~/Documents/UI guidelines`: two independent graders, an evidence ledger and a comparison. The evidence comes from `UITests/GradingTests.swift`, which runs only on request:
 
 ```sh
-RIGHTCLICKTOOLS_GRADING=1 scripts/vm-check.sh <empty-dir>                              # Light Mode
-RIGHTCLICKTOOLS_GRADING=1 RIGHTCLICKTOOLS_APPEARANCE=dark scripts/vm-check.sh <empty-dir>  # Dark Mode
+CLICKWRIGHT_GRADING=1 scripts/vm-check.sh <empty-dir>                              # Light Mode
+CLICKWRIGHT_GRADING=1 CLICKWRIGHT_APPEARANCE=dark scripts/vm-check.sh <empty-dir>  # Dark Mode
 ```
 
-It captures every screen at its default and minimum size, and records each main task step by step. In those runs the app also times its own responses (`App/Measure.swift`, off unless the `RightClickTools.measure` default is set); the times are in `diagnostics/measure.txt`. Add `RIGHTCLICKTOOLS_CONFIGURATION=Release` to test a Release build, for timings closer to what people get.
+It captures every screen at its default and minimum size, and records each main task step by step. In those runs the app also times its own responses (`App/Measure.swift`, off unless the `Clickwright.measure` default is set); the times are in `diagnostics/measure.txt`. Add `CLICKWRIGHT_CONFIGURATION=Release` to test a Release build, for timings closer to what people get.
 
 ## Tests
 
 Core logic, on this Mac:
 
 ```sh
-cd Packages/RightClickToolsCore && swift test
+cd Packages/ClickwrightCore && swift test
 ```
 
 The Finder checks right-click files in a real Finder and read the clipboard, so they run in a throwaway macOS VM with [Tart](https://tart.run) and never touch this Mac's Finder or screen. One-time setup (the base image is a ~32 GB download):
@@ -169,10 +169,10 @@ The VM uses this Mac's Xcode through a read-only share, and Automation Mode is e
 scripts/vm-check.sh /tmp/findertools-check     # an empty output folder
 ```
 
-This Mac builds the app and the `RightClickToolsUITests` bundle. A fresh copy of the VM then:
+This Mac builds the app and the `ClickwrightUITests` bundle. A fresh copy of the VM then:
 
 - installs the app in its `/Applications` and enables the extension;
-- creates fixtures in `/Users/Shared/RightClickToolsFixtures` and mounts a disk image as `/Volumes/FTExternal`;
+- creates fixtures in `/Users/Shared/ClickwrightFixtures` and mounts a disk image as `/Volumes/FTExternal`;
 - restarts Finder with the host app quit;
 - runs the tests.
 

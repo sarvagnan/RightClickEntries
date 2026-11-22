@@ -1,12 +1,12 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 import SwiftUI
 
 @main
-struct RightClickToolsApp: App {
+struct ClickwrightApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     /// General ▸ Show in menu bar. When it’s off, the app opens from Applications, Spotlight or
-    /// its Open RightClickTools shortcut, and long jobs still show the progress window.
+    /// its Open Clickwright shortcut, and long jobs still show the progress window.
     @AppStorage("showsMenuBarItem") private var showsMenuBarItem = true
 
     var body: some Scene {
@@ -15,8 +15,8 @@ struct RightClickToolsApp: App {
         } label: {
             Image(systemName: appDelegate.app.needsAttention ? "exclamationmark.triangle"
                 : appDelegate.app.isBusy ? "arrow.triangle.2.circlepath" : "folder.badge.gearshape")
-                .accessibilityLabel(appDelegate.app.needsAttention ? "RightClickTools needs attention"
-                    : appDelegate.app.isBusy ? "RightClickTools is working" : "RightClickTools")
+                .accessibilityLabel(appDelegate.app.needsAttention ? "Clickwright needs attention"
+                    : appDelegate.app.isBusy ? "Clickwright is working" : "Clickwright")
         }
         .commands { MenuBarCommands(app: appDelegate.app) }
     }
@@ -69,8 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         let firstLaunch = !UserDefaults.standard.bool(forKey: Self.launchedBeforeKey)
         UserDefaults.standard.set(true, forKey: Self.launchedBeforeKey)
-        // `-RightClickTools.openSection <section>|none` overrides this (used by the UI tests).
-        let requested = UserDefaults.standard.string(forKey: "RightClickTools.openSection")
+        // `-Clickwright.openSection <section>|none` overrides this (used by the UI tests).
+        let requested = UserDefaults.standard.string(forKey: "Clickwright.openSection")
         Task {
             await app.health.refresh()
             if let requested {
@@ -153,8 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
         guard let string = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
               let url = URL(string: string) else { return }
-        // rightclicktools://guide/<command> opens the Command Guide at that command's page.
-        if url.scheme == "rightclicktools", url.host == "guide" {
+        // clickwright://guide/<command> opens the Command Guide at that command's page.
+        if url.scheme == "clickwright", url.host == "guide" {
             app.showGuide(url.pathComponents.dropFirst().first.flatMap(BuiltIn.init(rawValue:)))
             return
         }
@@ -193,13 +193,13 @@ struct StatusMenu: View {
         Divider()
         Menu("Finder Selection") { FinderSelectionMenu(app: app, flat: true) }
         Divider()
-        Button("Open RightClickTools") { app.showMain() }
+        Button("Open Clickwright") { app.showMain() }
             .keyboardShortcut("o")
         Button("Command Guide") { app.showGuide() }
         Button("Settings…") { app.showSettings() }
             .keyboardShortcut(",")
         Divider()
-        Button("Quit RightClickTools") { NSApp.terminate(nil) }
+        Button("Quit Clickwright") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }

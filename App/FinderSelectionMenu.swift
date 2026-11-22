@@ -1,7 +1,7 @@
-import RightClickToolsCore
+import ClickwrightCore
 import SwiftUI
 
-/// Every RightClickTools command, acting on what's selected in Finder. Finder's own menu bar
+/// Every Clickwright command, acting on what's selected in Finder. Finder's own menu bar
 /// can't hold an extension's commands, so this is their menu bar route: in the app's menu
 /// bar and in the menu bar item. Grouped as in the Command Guide; submenus as in Finder's.
 struct FinderSelectionMenu: View {

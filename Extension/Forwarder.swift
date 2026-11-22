@@ -1,11 +1,11 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 import os
 
-/// Sends a command to the host app over the `rightclicktools://` URL scheme. macOS launches
+/// Sends a command to the host app over the `clickwright://` URL scheme. macOS launches
 /// the host if it isn’t running.
 enum Forwarder {
-    private static let log = Logger(subsystem: "local.rightclicktools.RightClickTools.Extension", category: "Forwarder")
+    private static let log = Logger(subsystem: "local.clickwright.Clickwright.Extension", category: "Forwarder")
 
     static func send(_ envelope: CommandEnvelope) {
         let url: URL

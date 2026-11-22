@@ -14,13 +14,13 @@ extension FinderDriving {
     @discardableResult
     func openMain(_ section: String) -> XCUIElement {
         if !hostIsRunning {
-            host.launchArguments = ["-RightClickTools.openSection", section]
+            host.launchArguments = ["-Clickwright.openSection", section]
             host.launch()
         } else {
             let statusItem = host.statusItems.firstMatch
             XCTAssertTrue(statusItem.waitForExistence(timeout: 10))
             statusItem.click()
-            statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Open RightClickTools'")).firstMatch.click()
+            statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Open Clickwright'")).firstMatch.click()
         }
         let window = hostWindow("main")
         selectSection(section, in: window)

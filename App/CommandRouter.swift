@@ -1,12 +1,12 @@
 import AppKit
-import RightClickToolsCore
+import ClickwrightCore
 import os
 
 /// Validates commands from the extension and runs them.
 @MainActor
 final class CommandRouter {
     private unowned let app: AppModel
-    private let log = Logger(subsystem: "local.rightclicktools.RightClickTools", category: "CommandRouter")
+    private let log = Logger(subsystem: "local.clickwright.Clickwright", category: "CommandRouter")
 
     init(app: AppModel) {
         self.app = app
@@ -46,7 +46,7 @@ final class CommandRouter {
                 guard let folder = envelope.workingFolder else { throw Failure("No folder to create the file in. Right-click inside a folder window, or select a folder, then choose New File again.") }
                 let source = MenuConfigStore.templatesURL.appending(path: template)
                 guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else {
-                    throw Failure("The template “\(template)” is gone. Add it again in RightClickTools ▸ Templates.")
+                    throw Failure("The template “\(template)” is gone. Add it again in Clickwright ▸ Templates.")
                 }
                 let file = try NewFile.create(from: source, in: folder)
                 app.jobs.record(JournalEntry(title: "New File “\(file.lastPathComponent)”",
@@ -129,7 +129,7 @@ final class CommandRouter {
             case let .undo(id):
                 // Finder's menu offers the operation it last heard about; undo only that one.
                 guard let last = app.jobs.undoable.last, last.id == id else {
-                    throw Failure("That change can no longer be undone. Undo History in RightClickTools lists what can.")
+                    throw Failure("That change can no longer be undone. Undo History in Clickwright lists what can.")
                 }
                 await app.jobs.undoLast()
             }
@@ -209,7 +209,7 @@ final class CommandRouter {
                     let what = items.count == 1 ? items[0].lastPathComponent : "\(items.count) items"
                     outcome = await app.jobs.runReporting("Change permissions", shownInWindow: true, canStop: false) { _, _ in
                         let (commands, undo) = try FileAttributes.adminPermissionCommands(change, owner: owner, group: group, on: items)
-                        try Admin.run(commands, reason: "RightClickTools needs to change the owner or permissions of \(what).")
+                        try Admin.run(commands, reason: "Clickwright needs to change the owner or permissions of \(what).")
                         return JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo, adminRedo: commands)
                     }
                 }
@@ -369,7 +369,7 @@ final class CommandRouter {
 
     private func runScript(at path: String, envelope: CommandEnvelope, showOutput: Bool) throws {
         guard let script = ScriptCatalog.load().first(where: { PathFormat.posixPath($0.url) == PathFormat.posixPath(URL(filePath: path)) }) else {
-            throw Failure("The script \(URL(filePath: path).lastPathComponent) is gone. Choose it again in RightClickTools ▸ Scripts, or check the Scripts folder.")
+            throw Failure("The script \(URL(filePath: path).lastPathComponent) is gone. Choose it again in Clickwright ▸ Scripts, or check the Scripts folder.")
         }
         let command = ScriptCatalog.command(for: script, envelope: envelope)
         let model = ScriptOutputModel(title: script.title)
@@ -392,7 +392,7 @@ final class CommandRouter {
                 model.finish(status)
                 if status != 0 {
                     if !showOutput { showWindow() }
-                    fail("\(script.title) exited with status \(status). Its output window shows what it printed; to change the script, select it in RightClickTools ▸ Scripts and choose Open in \(Editing.editorName).")
+                    fail("\(script.title) exited with status \(status). Its output window shows what it printed; to change the script, select it in Clickwright ▸ Scripts and choose Open in \(Editing.editorName).")
                 }
             case .failure(is CancellationError):
                 model.finish(nil, cancelled: true)
@@ -469,7 +469,7 @@ final class CommandRouter {
                         let path = PathFormat.posixPath(url)
                         outcome = await app.jobs.runReporting("Change ACL as administrator", shownInWindow: true, canStop: false) { _, _ in
                             let apply = Admin.replaceACL(entries, path: path)
-                            try Admin.run(apply, reason: "RightClickTools needs to change the access control list of \(url.lastPathComponent).")
+                            try Admin.run(apply, reason: "Clickwright needs to change the access control list of \(url.lastPathComponent).")
                             return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [],
                                                  adminUndo: Admin.replaceACL(previous, path: path), adminRedo: apply)
                         }
@@ -495,7 +495,7 @@ final class CommandRouter {
 
     private func open(_ urls: [URL], with appPath: String) async throws {
         let appURL = URL(filePath: appPath, directoryHint: .isDirectory)
-        guard FileManager.default.fileExists(atPath: appPath) else { throw Failure("\(appURL.lastPathComponent) isn’t installed. Install it, or remove it from Finder’s menu in RightClickTools ▸ Finder Menu.") }
+        guard FileManager.default.fileExists(atPath: appPath) else { throw Failure("\(appURL.lastPathComponent) isn’t installed. Install it, or remove it from Finder’s menu in Clickwright ▸ Finder Menu.") }
         _ = try await NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
