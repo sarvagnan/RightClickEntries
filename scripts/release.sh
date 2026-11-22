@@ -28,9 +28,12 @@ xcrun notarytool history --keychain-profile "$PROFILE" > /dev/null \
 if [ "$trial" = 0 ]; then
   git diff --quiet && git diff --cached --quiet || { echo "Commit or stash your changes first" >&2; exit 1; }
   ! git rev-parse -q --verify "refs/tags/v$version" > /dev/null || { echo "Tag v$version already exists" >&2; exit 1; }
-  build=$(( $(sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p' project.yml) + 1 ))
-  sed -i '' -e "s/^\( *MARKETING_VERSION:\).*/\1 $version/" -e "s/^\( *CURRENT_PROJECT_VERSION:\).*/\1 $build/" project.yml
-  git commit -q -m "Release $version (build $build)" project.yml
+  # A retry after a failed run reuses the version that run committed.
+  if [ "$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)" != "$version" ]; then
+    build=$(( $(sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p' project.yml) + 1 ))
+    sed -i '' -e "s/^\( *MARKETING_VERSION:\).*/\1 $version/" -e "s/^\( *CURRENT_PROJECT_VERSION:\).*/\1 $build/" project.yml
+    git commit -q -m "Release $version (build $build)" project.yml
+  fi
 fi
 version=$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)
 build=$(sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p' project.yml)
