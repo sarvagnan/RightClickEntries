@@ -165,7 +165,8 @@ public enum ScriptCatalog {
           { "title": "Count Lines", "symbol": "number", "showOutput": true,
             "requires": "filesOnly", "extensions": ["txt", "md"],
             "menus": ["items", "toolbar"] }
-        requires: none, selection, filesOnly or archives. menus: items, container, sidebar, toolbar.
+        requires: none, selection, filesOnly, archives, exactlyTwoFiles or exactlyTwoFolders.
+        menus: items, container, sidebar, toolbar (default: all of them).
 
         """.utf8).write(to: folder.appending(path: "README.txt"))
     }
