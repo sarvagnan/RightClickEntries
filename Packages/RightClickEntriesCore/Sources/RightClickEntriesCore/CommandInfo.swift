@@ -28,18 +28,21 @@ public struct CommandInfo: Sendable, Equatable {
         /// File extensions or values, shown under the name ("sh, bash, zsh").
         public var tag: String?
         public var detail: String
+        /// A script, a command line or its output, shown as code under the detail.
+        public var code: String?
 
-        public init(_ name: String, tag: String? = nil, _ detail: String) {
+        public init(_ name: String, tag: String? = nil, _ detail: String, code: String? = nil) {
             self.name = name
             self.tag = tag
             self.detail = detail
+            self.code = code
         }
     }
 
     /// All the text, for the Guide's search.
     public var searchableText: String {
         ([summary, details, undo, needs, administrator ?? ""]
-            + topics.flatMap { [$0.title] + $0.entries.flatMap { [$0.name, $0.tag ?? "", $0.detail] } })
+            + topics.flatMap { [$0.title] + $0.entries.flatMap { [$0.name, $0.tag ?? "", $0.detail, $0.code ?? ""] } })
             .joined(separator: "\n")
     }
 }
@@ -48,6 +51,11 @@ extension BuiltIn {
     /// The command’s name without the submenu or dialog marker ("Copy Path", "Batch Rename").
     public var plainTitle: String {
         title.replacingOccurrences(of: " ▸", with: "").replacingOccurrences(of: "…", with: "")
+    }
+
+    /// The name in the Command Guide, which also says where the things you add are explained.
+    public var guideTitle: String {
+        self == .newFile ? "New File and Templates" : plainTitle
     }
 
     /// The SF Symbol Finder’s menu shows for it.
@@ -208,6 +216,34 @@ extension BuiltIn {
             ? "It runs with the program its first line names, such as #!/bin/bash, so it needs that line and execute permission (chmod +x). New Script sets up both."
             : "It runs with the program its first line names (#!/bin/bash) if it has one and execute permission. Otherwise .zsh files run with zsh and the rest with bash."
         return [
+            CommandInfo.Topic(title: "Example", entries: [
+                .init("1. You right-click", "You select notes.txt and photo.jpg in your Documents folder, right-click one of them, and choose Scripts ▸ List Files."),
+                .init("2. The script starts", "RightClickEntries starts List Files.sh with the two paths after it, the same as typing this in Terminal:",
+                      code: "\"List Files.sh\" /Users/you/Documents/notes.txt /Users/you/Documents/photo.jpg"),
+                .init("3. The script reads them", "Each path after the script’s name is an argument, and a shell script gets them as numbered variables:",
+                      code: """
+                      $1    /Users/you/Documents/notes.txt   the first path
+                      $2    /Users/you/Documents/photo.jpg   the second path
+                      $3    (empty)                          there’s no third item
+                      $#    2                                how many paths there are
+                      "$@"  both paths, each one whole       use it to go through them all
+                      """),
+                .init("4. The script", "List Files.sh says how many items it got, then prints each one’s name:",
+                      code: """
+                      #!/bin/bash
+                      echo "You picked $# items. The first is $1"
+                      for path in "$@"; do
+                          basename "$path"
+                      done
+                      """),
+                .init("5. What it prints", "Shown in the output window if the script’s Output window setting is Always:",
+                      code: """
+                      You picked 2 items. The first is /Users/you/Documents/notes.txt
+                      notes.txt
+                      photo.jpg
+                      """),
+                .init("In other languages", "The same paths, by other names. Python: sys.argv[1] is the first, sys.argv[1:] is all of them, and len(sys.argv) - 1 is how many. AppleScript: item 1 of argv is the first, and count of argv is how many. JavaScript: argv[0] is the first, and argv.length is how many."),
+            ]),
             CommandInfo.Topic(title: "What a script gets", entries: [
                 .init("Selected items", "One path for each item, as the script’s arguments, such as /Users/you/Documents/notes.txt."),
                 .init("Empty space in a window", "The path of the folder the window is showing."),
@@ -216,7 +252,7 @@ extension BuiltIn {
                 .init("Nothing else", "No environment variables, no typed input and no particular starting folder. To find the folder an item is in, work it out from its path: dirname \"$1\" in a shell script."),
             ]),
             CommandInfo.Topic(title: "Kinds of script", entries: [
-                .init("Shell script", tag: "sh, bash, zsh", "Reads the paths as \"$@\" (all of them) or $1, $2 and so on. Keep them in quotes: names can have spaces. " + interpreter),
+                .init("Shell script", tag: "sh, bash, zsh", "Reads the paths as $1, $2, $3 and so on, or all of them as \"$@\"; $# is how many. Keep them in quotes: names can have spaces. " + interpreter),
                 .init("Python", tag: "py", "Reads the paths as sys.argv[1:]. " + (appStore
                     ? "Needs a first line such as #!/usr/bin/env python3, and execute permission."
                     : "Runs with python3, or with the program its first line names.")),

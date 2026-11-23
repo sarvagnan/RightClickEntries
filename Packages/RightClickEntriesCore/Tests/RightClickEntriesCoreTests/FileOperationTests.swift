@@ -220,7 +220,9 @@ struct CommandGuideTopicTests {
     /// Scripts and New File explain each kind of thing and setting; search finds their text.
     @Test func scriptsAndTemplatesHaveReferenceTopics() {
         let scripts = BuiltIn.scripts.info
-        #expect(scripts.topics.map(\.title) == ["What a script gets", "Kinds of script", "Settings"])
+        #expect(scripts.topics.map(\.title) == ["Example", "What a script gets", "Kinds of script", "Settings"])
+        #expect(scripts.searchableText.contains("$3"))
+        #expect(BuiltIn.newFile.guideTitle == "New File and Templates")
         #expect(scripts.searchableText.contains("sys.argv[1:]"))
         #expect(!scripts.searchableText.contains("FT_"))
         #expect(BuiltIn.newFile.info.topics.map(\.title)

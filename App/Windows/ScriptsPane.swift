@@ -569,6 +569,8 @@ struct ScriptsToolbar: ToolbarContent {
             .disabled(app.scriptSelection == nil)
             .help("Move the script to the Trash")
             .accessibilityIdentifier("trash-script")
+            Button { app.showGuide(.scripts) } label: { Label("How Scripts Work", systemImage: "questionmark.circle") }
+                .help("What a script gets, with an example, in the Command Guide")
         }
     }
 }

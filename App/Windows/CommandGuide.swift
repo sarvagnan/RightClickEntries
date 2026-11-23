@@ -103,7 +103,7 @@ struct CommandGuideView: View {
         let query = search.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return BuiltIn.allCases }
         return BuiltIn.allCases.filter {
-            $0.plainTitle.localizedCaseInsensitiveContains(query) || $0.info.searchableText.localizedCaseInsensitiveContains(query)
+            $0.guideTitle.localizedCaseInsensitiveContains(query) || $0.info.searchableText.localizedCaseInsensitiveContains(query)
         }
     }
 }
@@ -114,7 +114,7 @@ private struct GuideRow: View {
     let app: AppModel
 
     var body: some View {
-        Label(command.plainTitle, systemImage: command.symbol)
+        Label(command.guideTitle, systemImage: command.symbol)
             .tag(command)
             .accessibilityIdentifier("guide-\(command.rawValue)")
             .contextMenu {
@@ -139,7 +139,8 @@ private struct CommandPage: View {
                 HStack(spacing: 12) {
                     SymbolTile(symbol: command.symbol, color: command.tint, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(command.title.replacingOccurrences(of: " ▸", with: "")).font(.title2.weight(.semibold))
+                        Text(command == .newFile ? command.guideTitle : command.title.replacingOccurrences(of: " ▸", with: ""))
+                            .font(.title2.weight(.semibold))
                         Text(info.summary).font(.content()).foregroundStyle(Color.secondaryText)
                     }
                 }
@@ -167,6 +168,9 @@ private struct CommandPage: View {
             }
             Section {
                 HStack {
+                    // The sections where you add your own.
+                    if command == .newFile { Button("Open Templates") { app.showMain(.templates) } }
+                    if command == .scripts { Button("Open Scripts") { app.showMain(.scripts) } }
                     Button("Show in Finder Menu Editor") { app.showMain(.menu) }
                     if let hotKey = HotKeyCommand.allCases.first(where: { $0.builtIn == command }) {
                         Button("Add a Keyboard Shortcut…") { app.showMain(.shortcuts) }
@@ -209,6 +213,19 @@ private struct TopicRow: View {
                 .font(.content())
                 .foregroundStyle(Color.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+            if let code = entry.code {
+                // Long lines scroll sideways rather than wrapping, so columns stay lined up.
+                ScrollView(.horizontal) {
+                    Text(code)
+                        .font(.callout.monospaced())
+                        .fixedSize()
+                        .padding(8)
+                }
+                .scrollIndicators(.automatic)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                .padding(.top, 3)
+            }
         }
         .textSelection(.enabled)
         .accessibilityElement(children: .combine)

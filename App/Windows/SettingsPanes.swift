@@ -751,6 +751,8 @@ struct TemplatesToolbar: ToolbarContent {
                 .help("Add files as templates")
             Button { app.openTemplatesFolder() } label: { Label("Open Templates Folder", systemImage: "folder") }
                 .help("Open the Templates folder in Finder")
+            Button { app.showGuide(.newFile) } label: { Label("How Templates Work", systemImage: "questionmark.circle") }
+                .help("What counts as a template and what New File makes, in the Command Guide")
         }
     }
 }
