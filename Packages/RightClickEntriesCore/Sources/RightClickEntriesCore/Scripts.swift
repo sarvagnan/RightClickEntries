@@ -134,8 +134,7 @@ public enum ScriptCatalog {
         let example = folder.appending(path: "Count Lines.sh")
         try Data("""
         #!/bin/bash
-        # Example RightClickEntries script. Selected paths arrive as arguments.
-        # Also set: FT_SELECTION (one path per line), FT_TARGET_DIR, FT_MENU_KIND.
+        # Example RightClickEntries script. The selected paths arrive as arguments.
         wc -l "$@"
 
         """.utf8).write(to: example)
@@ -149,11 +148,9 @@ public enum ScriptCatalog {
         Supported: executables, .sh/.bash/.zsh, .py, .applescript/.scpt, .jxa (JavaScript for
         Automation) and Automator .workflow files.
 
-        Scripts get the selected paths as arguments. In the Developer ID download they also get
-        these environment variables (the App Store edition can't pass them):
-          FT_SELECTION   selected paths, one per line
-          FT_TARGET_DIR  the folder you right-clicked in
-          FT_MENU_KIND   items, container, sidebar or toolbar
+        Scripts get the selected paths as arguments, and nothing else. Right-click empty space
+        in a window and the path is that window's folder; right-click a sidebar item and it's
+        that item.
 
         AppleScript and JavaScript get the paths as the run handler’s argument list. The
         App Store edition runs JavaScript only when it's saved from Script Editor as a script
@@ -195,15 +192,9 @@ public enum ScriptCatalog {
         case .javaScript: ("/usr/bin/osascript", ["-l", "JavaScript", path] + paths)
         case .workflow: ("/usr/bin/automator", ["-i", paths.joined(separator: "\n"), path])
         }
-        var environment = [
-            "FT_SELECTION": paths.joined(separator: "\n"),
-            "FT_MENU_KIND": String(describing: envelope.menuKind),
-        ]
-        if let folder = envelope.folder ?? envelope.workingFolder.map(PathFormat.posixPath) {
-            environment["FT_TARGET_DIR"] = PathFormat.posixPath(URL(filePath: folder))
-        }
-        let directory = envelope.workingFolder ?? script.url.deletingLastPathComponent()
-        return ArchiveCommand(executable: executable, arguments: arguments, directory: directory, environment: environment)
+        // The paths are all a script gets, in either edition: the App Store edition can't pass
+        // environment variables or a working folder, so neither does this one.
+        return ArchiveCommand(executable: executable, arguments: arguments)
     }
 }
 

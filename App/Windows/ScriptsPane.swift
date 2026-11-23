@@ -190,7 +190,7 @@ struct ScriptsPane: View {
         let contents: String = switch ext {
         case "py": "#!/usr/bin/env python3\n# Selected paths arrive in sys.argv[1:].\nimport sys\n\nfor path in sys.argv[1:]:\n    print(path)\n"
         case "applescript": "on run argv\n\t-- argv is the list of selected paths\n\trepeat with p in argv\n\t\tlog p\n\tend repeat\nend run\n"
-        default: "#!/bin/bash\n# Selected paths arrive as arguments. Also set: FT_SELECTION, FT_TARGET_DIR, FT_MENU_KIND.\nset -euo pipefail\n\nfor path in \"$@\"; do\n    echo \"$path\"\ndone\n"
+        default: "#!/bin/bash\n# The selected paths arrive as arguments.\nset -euo pipefail\n\nfor path in \"$@\"; do\n    echo \"$path\"\ndone\n"
         }
         let url = folder.appending(path: UniqueName.make("New Script.\(ext)", in: folder))
         do {
@@ -315,10 +315,8 @@ struct ScriptEditor: View {
                     // Stays open or closed between scripts and launches.
                     DisclosureGroup("Script environment", isExpanded: $showsEnvironment) {
                         Text("""
-                        The selected paths are the arguments. Also set:
-                        FT_SELECTION   selected paths, one per line
-                        FT_TARGET_DIR  the folder you right-clicked in
-                        FT_MENU_KIND   items, container, sidebar or toolbar
+                        The selected paths are the arguments, and nothing else.
+                        Empty space: the window's folder. Sidebar: the item.
                         """)
                         .font(.callout.monospaced())
                         .foregroundStyle(Color.secondaryText)

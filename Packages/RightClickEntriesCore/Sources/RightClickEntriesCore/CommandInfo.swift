@@ -159,7 +159,7 @@ extension BuiltIn {
         case .scripts:
             CommandInfo(
                 summary: "Runs one of your scripts on the selection.",
-                details: "Shell scripts run with /bin/bash, Python with python3, and AppleScript or JavaScript with osascript. The selected paths are the arguments, and FT_SELECTION, FT_TARGET_DIR and FT_MENU_KIND are set. Output shows in a window if the script asks for one, and always when it fails.",
+                details: "A script with a #! line runs with the program it names; otherwise zsh scripts run with zsh, other shell scripts with bash, Python with python3, and AppleScript or JavaScript with osascript. The selected paths are the arguments, and the only input. Output shows in a window if the script asks for one, and always when it fails.",
                 undo: "Depends on the script.", needs: "Set per script.")
         }
     }

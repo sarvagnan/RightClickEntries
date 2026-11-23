@@ -105,19 +105,15 @@ final class ScriptTests: XCTestCase, FinderDriving {
 
     // MARK: Options
 
-    /// The manifest's title replaces the file name; the environment variables are the
-    /// Developer ID download's only.
-    func testS11_manifestTitleAndEnvironment() throws {
+    /// The manifest's title replaces the file name, and the paths are a script's only input:
+    /// neither edition sets the FT_ environment variables the 1.0.0 download did.
+    func testS11_manifestTitleAndNoEnvironment() throws {
         let window = openFolder(Self.lab)
         rightClick(["one two.txt"], in: window)
         XCTAssertFalse(hasMenuItem("Show Environment"), "The file name shows instead of the manifest's title")
         clearPasteboard()
         choose("Scripts", "Environment")
-        if isAppStore {
-            try expectPasteboard("env|unset|unset|unset")
-        } else {
-            try expectPasteboard("env|items|\(Self.lab)|\(Self.lab)/one two.txt")
-        }
+        try expectPasteboard("env|unset|unset|unset")
     }
 
     func testS12_showOutputOpensAWindow() throws {

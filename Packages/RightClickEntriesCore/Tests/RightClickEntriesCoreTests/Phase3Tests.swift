@@ -134,17 +134,17 @@ struct ScriptTests {
         #expect(scripts[0].showsOutput && scripts[0].manifest.requires == .filesOnly)
     }
 
-    @Test func runsWithArgumentsAndEnvironment() throws {
+    /// The paths are the only input: no FT_ variables, as in the App Store edition.
+    @Test func runsWithArgumentsOnly() throws {
         let f = try Fixture()
-        let script = try f.file("Scripts/echo.sh", #"echo "args=$#|$1|$FT_MENU_KIND|$FT_TARGET_DIR"; printf '%s' "$FT_SELECTION" | wc -l"#)
+        let script = try f.file("Scripts/echo.sh", #"echo "args=$#|$1|$2|${FT_MENU_KIND-unset}|${FT_TARGET_DIR-unset}|${FT_SELECTION-unset}""#)
         let envelope = CommandEnvelope(action: .runScript(path: script.path, showsOutput: true), menuKind: .items,
                                        selection: ["/tmp/a b.txt", "/tmp/c.txt"], folder: "/tmp/")
         let command = ScriptCatalog.command(for: Script(url: script, kind: .shell, manifest: .init()), envelope: envelope)
         let collected = Collected()
         let status = try ScriptRunner.run(command, output: { collected.append($0) })
         #expect(status == 0)
-        #expect(collected.text.contains("args=2|/tmp/a b.txt|items|/tmp"))
-        #expect(collected.text.contains("1"))  // two lines joined by one newline
+        #expect(collected.text.contains("args=2|/tmp/a b.txt|/tmp/c.txt|unset|unset|unset"))
     }
 
     @Test func appleScriptGetsPathsAsArgv() throws {
