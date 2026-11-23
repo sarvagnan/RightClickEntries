@@ -103,8 +103,7 @@ struct CommandGuideView: View {
         let query = search.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return BuiltIn.allCases }
         return BuiltIn.allCases.filter {
-            $0.plainTitle.localizedCaseInsensitiveContains(query) || $0.info.summary.localizedCaseInsensitiveContains(query)
-                || $0.info.details.localizedCaseInsensitiveContains(query)
+            $0.plainTitle.localizedCaseInsensitiveContains(query) || $0.info.searchableText.localizedCaseInsensitiveContains(query)
         }
     }
 }
@@ -153,6 +152,14 @@ private struct CommandPage: View {
                     .textSelection(.enabled)
                     .padding(.vertical, 2)
             }
+            // Scripts and templates: what each kind is, what it gets and what it gives.
+            ForEach(info.topics, id: \.title) { topic in
+                Section(topic.title) {
+                    ForEach(topic.entries, id: \.name) { entry in
+                        TopicRow(entry: entry)
+                    }
+                }
+            }
             Section {
                 fact("Undo", symbol: "arrow.uturn.backward", info.undo)
                 fact("Shows for", symbol: "cursorarrow.click", info.needs)
@@ -180,6 +187,31 @@ private struct CommandPage: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
+        .padding(.vertical, 2)
+    }
+}
+
+/// One kind of script, setting or template on a Guide page.
+private struct TopicRow: View {
+    let entry: CommandInfo.Entry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(entry.name).fontWeight(.medium)
+                if let tag = entry.tag {
+                    Text(tag)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(Color.secondaryText)
+                }
+            }
+            Text(entry.detail)
+                .font(.content())
+                .foregroundStyle(Color.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .textSelection(.enabled)
+        .accessibilityElement(children: .combine)
         .padding(.vertical, 2)
     }
 }

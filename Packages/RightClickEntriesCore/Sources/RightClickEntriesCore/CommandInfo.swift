@@ -13,6 +13,35 @@ public struct CommandInfo: Sendable, Equatable {
     public var needs: String
     /// When it asks for an administrator, if ever.
     public var administrator: String?
+    /// Reference sections below the details, for commands you extend yourself (scripts and
+    /// templates): what each kind of thing is, what it gets and what it gives.
+    public var topics: [Topic] = []
+
+    public struct Topic: Sendable, Equatable {
+        public var title: String
+        public var entries: [Entry]
+    }
+
+    /// One row of a topic: a name ("Shell script", "Files Only") and what it means.
+    public struct Entry: Sendable, Equatable {
+        public var name: String
+        /// File extensions or values, shown under the name ("sh, bash, zsh").
+        public var tag: String?
+        public var detail: String
+
+        public init(_ name: String, tag: String? = nil, _ detail: String) {
+            self.name = name
+            self.tag = tag
+            self.detail = detail
+        }
+    }
+
+    /// All the text, for the Guide's search.
+    public var searchableText: String {
+        ([summary, details, undo, needs, administrator ?? ""]
+            + topics.flatMap { [$0.title] + $0.entries.flatMap { [$0.name, $0.tag ?? "", $0.detail] } })
+            .joined(separator: "\n")
+    }
 }
 
 extension BuiltIn {
@@ -76,8 +105,9 @@ extension BuiltIn {
         case .newFile:
             CommandInfo(
                 summary: "Creates a new file here from one of your templates.",
-                details: "Copies the template from ~/Library/Application Support/RightClickEntries/Templates into the folder. If the name is taken, it adds a number. Add, rename and edit templates in the Templates section of the RightClickEntries window.",
-                undo: "No. Move the new file to the Trash.", needs: "A folder: a window’s background, the sidebar or the toolbar.")
+                details: "Each template is a file in the Templates folder, and each one is an item in the New File submenu. Choosing one copies it into the folder. Add, rename and edit templates in the Templates section of the RightClickEntries window, or change the folder itself (File ▸ Open Templates Folder): the menu follows either way.",
+                undo: "No. Move the new file to the Trash.", needs: "A folder: a window’s background, the sidebar or the toolbar.",
+                topics: Self.templateTopics)
         case .makeSymlink:
             CommandInfo(
                 summary: "Makes a link next to each item that points at it.",
@@ -159,8 +189,80 @@ extension BuiltIn {
         case .scripts:
             CommandInfo(
                 summary: "Runs one of your scripts on the selection.",
-                details: "A script with a #! line runs with the program it names; otherwise zsh scripts run with zsh, other shell scripts with bash, Python with python3, and AppleScript or JavaScript with osascript. The selected paths are the arguments, and the only input. Output shows in a window if the script asks for one, and always when it fails.",
-                undo: "Depends on the script.", needs: "Set per script.")
+                details: "Every script in your Scripts folder (\(Self.tilde(ScriptCatalog.folder))) is an item in the Scripts submenu. Choosing one runs it on what you right-clicked. Make one with New Script in the Scripts section of the RightClickEntries window, or put a file in the folder; the menu follows either way.",
+                undo: "Depends on the script.", needs: "Set per script: anything, unless its settings say otherwise.",
+                topics: Self.scriptTopics)
         }
+    }
+
+    /// A path in the home folder, written with ~.
+    static func tilde(_ url: URL) -> String {
+        let path = url.path(percentEncoded: false)
+        let home = MenuConfigStore.realHomeDirectory.path(percentEncoded: false)
+        return path.hasPrefix(home) ? "~/" + path.dropFirst(home.count) : path
+    }
+
+    static var scriptTopics: [CommandInfo.Topic] {
+        let appStore = Edition.isAppStore
+        let interpreter = appStore
+            ? "It runs with the program its first line names, such as #!/bin/bash, so it needs that line and execute permission (chmod +x). New Script sets up both."
+            : "It runs with the program its first line names (#!/bin/bash) if it has one and execute permission. Otherwise .zsh files run with zsh and the rest with bash."
+        return [
+            CommandInfo.Topic(title: "What a script gets", entries: [
+                .init("Selected items", "One path for each item, as the script’s arguments, such as /Users/you/Documents/notes.txt."),
+                .init("Empty space in a window", "The path of the folder the window is showing."),
+                .init("A sidebar item", "The path of the item you right-clicked, such as /Applications."),
+                .init("The toolbar button", "The selected items, or the window’s folder when nothing is selected."),
+                .init("Nothing else", "No environment variables, no typed input and no particular starting folder. To find the folder an item is in, work it out from its path: dirname \"$1\" in a shell script."),
+            ]),
+            CommandInfo.Topic(title: "Kinds of script", entries: [
+                .init("Shell script", tag: "sh, bash, zsh", "Reads the paths as \"$@\" (all of them) or $1, $2 and so on. Keep them in quotes: names can have spaces. " + interpreter),
+                .init("Python", tag: "py", "Reads the paths as sys.argv[1:]. " + (appStore
+                    ? "Needs a first line such as #!/usr/bin/env python3, and execute permission."
+                    : "Runs with python3, or with the program its first line names.")),
+                .init("AppleScript", tag: "applescript, scpt", "Gets the paths as a list: on run argv. What the run handler returns shows in the output window."),
+                .init("JavaScript for Automation", tag: appStore ? "scpt" : "jxa, scpt", "Gets the paths as a list: function run(argv). " + (appStore
+                    ? "Save it from Script Editor as a script (.scpt); this edition can’t run JavaScript saved as text (.jxa)."
+                    : "Saved as text (.jxa) or from Script Editor (.scpt).")),
+                .init("Automator workflow", tag: "workflow", "Gets the paths as the workflow’s input. In a Run Shell Script action, set Pass input to “as arguments”."),
+                .init("Any other program", tag: "no extension", "An executable file without an extension runs directly, with the paths as its arguments."),
+                .init("Not scripts", tag: "json, txt, md, rtf", "Settings and notes in the folder never show in the menu."),
+            ]),
+            CommandInfo.Topic(title: "Settings", entries: [
+                .init("Title", "The name in Finder’s menu. Without one, it’s the file name without its extension."),
+                .init("Icon", "An SF Symbol shown next to the name."),
+                .init("Shows in Finder’s menu when", "Anything (the default), Something Selected, Files Only (no folders), Archives (zip and other archives), Two Files or Two Folders (exactly two)."),
+                .init("File types", "Only when every selected item has one of these extensions, such as jpg, png. Upper or lower case doesn’t matter."),
+                .init("Menus", "Which right-click menus it’s in: Items, Empty Space, Sidebar and Toolbar. All of them unless you untick some."),
+                .init("Output window", "Only on Failure (the default) or Always. The window shows everything the script printed. A script has failed when it exits with any code but 0."),
+                .init("Where they’re kept", tag: "<script name>.json", "In a file beside the script, named after it with .json added, such as Count Lines.sh.json. The Scripts section writes it; you can also write it yourself."),
+            ]),
+        ]
+    }
+
+    static var templateTopics: [CommandInfo.Topic] {
+        [
+            CommandInfo.Topic(title: "What counts as a template", entries: [
+                .init("Any file", "A text file, a Pages or Numbers document, an image, a script: whatever you want to start new files from. Finder’s menu shows its name without the extension."),
+                .init("A folder", "Copied with everything inside it, for a set of files you often start with."),
+                .init("Not templates", "Hidden files, whose names start with a dot, are skipped."),
+            ]),
+            CommandInfo.Topic(title: "What New File makes", entries: [
+                .init("An exact copy", "The same contents and extension as the template. A template that’s allowed to run, like a script, makes files that are too."),
+                .init("Its name", "The template’s file name. If that’s taken, a number goes before the extension: Text File 2.txt."),
+                .init("Where it goes", "Into the folder you selected, or the folder the window is showing."),
+            ]),
+            CommandInfo.Topic(title: "Templates you start with", entries: [
+                .init("Text File", tag: "txt", "An empty plain-text file."),
+                .init("Markdown File", tag: "md", "Starts with “# ”, ready for a heading."),
+                .init("Shell Script", tag: "sh", "Starts with #!/bin/bash and set -euo pipefail, which stops the script at the first error. Allowed to run."),
+                .init("Python Script", tag: "py", "Starts with #!/usr/bin/env python3. Allowed to run."),
+            ]),
+            CommandInfo.Topic(title: "Changing templates", entries: [
+                .init("Add", "Add Files in the Templates section copies the files you pick into the Templates folder. Dragging files onto the section does the same."),
+                .init("Edit", "Open a template from the Templates section and change it. New files copy it as it is then; files made earlier don’t change."),
+                .init("Rename, duplicate or remove", "From the Templates section, or in the folder in Finder. Removing every template hides New File from the menu."),
+            ]),
+        ]
     }
 }

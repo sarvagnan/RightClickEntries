@@ -77,6 +77,22 @@ struct NewItemTests {
         #expect(permissions == 0o755)
     }
 
+    /// The Command Guide says a folder can be a template and hidden files aren't.
+    @Test func folderTemplatesCopyWithTheirContents() throws {
+        let f = try Fixture()
+        _ = try f.file("Templates/Project/README.md", "# Project")
+        _ = try f.file("Templates/Project/src/main.py", "print(1)")
+        _ = try f.file("Templates/.DS_Store", "")
+        let templates = f.root.appending(path: "Templates", directoryHint: .isDirectory)
+        #expect(Templates.list(in: templates) == ["Project"])
+
+        let target = try f.folder("Target")
+        let copy = try NewFile.create(from: templates.appending(path: "Project"), in: target)
+        #expect(copy.lastPathComponent == "Project")
+        #expect(f.fm.fileExists(atPath: copy.appending(path: "src/main.py").path(percentEncoded: false)))
+        #expect(try NewFile.create(from: templates.appending(path: "Project"), in: target).lastPathComponent == "Project 2")
+    }
+
     @Test func symlinksAreRelativeAndUnique() throws {
         let f = try Fixture()
         let file = try f.file("Docs/report final.txt", "hello")
@@ -197,5 +213,18 @@ struct ChecksumTests {
         _ = try #require(redo).steps.isEmpty == false
         _ = Undo.reverse(try #require(redo))
         #expect(try Flags.value(.hidden, of: a))
+    }
+}
+
+struct CommandGuideTopicTests {
+    /// Scripts and New File explain each kind of thing and setting; search finds their text.
+    @Test func scriptsAndTemplatesHaveReferenceTopics() {
+        let scripts = BuiltIn.scripts.info
+        #expect(scripts.topics.map(\.title) == ["What a script gets", "Kinds of script", "Settings"])
+        #expect(scripts.searchableText.contains("sys.argv[1:]"))
+        #expect(!scripts.searchableText.contains("FT_"))
+        #expect(BuiltIn.newFile.info.topics.map(\.title)
+                == ["What counts as a template", "What New File makes", "Templates you start with", "Changing templates"])
+        #expect(BuiltIn.allCases.filter { ![.scripts, .newFile].contains($0) }.allSatisfy { $0.info.topics.isEmpty })
     }
 }
