@@ -3,9 +3,9 @@ import XCTest
 
 /// Closing the app's last window must not drop it behind other apps' windows on its way out:
 /// the app stays active, like any Mac app whose last window is closed, and goes
-/// menu-bar-only once the user moves to another app. A background thread samples the window
-/// server's on-screen list while the close button is clicked, so a glitch that lasts a few
-/// frames still shows up.
+/// menu-bar-only once the user moves to another app, without the menu bar sliding. Background
+/// threads sample the window server's on-screen list while it happens, so a glitch that lasts
+/// a few frames still shows up.
 @MainActor
 final class WindowCloseTests: XCTestCase, FinderDriving {
     let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
@@ -50,6 +50,62 @@ final class WindowCloseTests: XCTestCase, FinderDriving {
             MainActor.assumeIsolated { hostActivationPolicy == .accessory }
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [menuBarOnly], timeout: 5), .completed, "The app kept its Dock icon after the user left it")
+    }
+
+    func testW02_leavingAfterClosingDoesNotSlideTheMenuBar() throws {
+        openFolder(FinderMenuTests.fixtures)
+        host.launchArguments = ["-RightClickEntries.openSection", "scripts"]
+        host.launch()
+        let window = hostWindow("main")
+        host.activate()
+        window.buttons[XCUIIdentifierCloseWindow].click()
+        sleep(1)
+        let pid = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: FinderMenuTests.hostID).first?.processIdentifier)
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, pid)
+
+        // Without waiting for XCUITest, so the sampler sees the switch as it happens.
+        let sampler = MenuBarSampler()
+        sampler.start()
+        _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+        sleep(3)
+        let result = sampler.stop()
+
+        XCTAssertGreaterThan(result.samples, 0)
+        XCTAssertEqual(result.missing, 0, "The menu bar went off screen")
+        XCTAssertFalse(result.frames.contains("→"), "The menu bar moved while switching to Finder: \(result.frames)")
+        XCTAssertEqual(hostActivationPolicy, .accessory, "The app kept its Dock icon after the user left it")
+    }
+}
+
+/// The window server's menu bar window, sampled every millisecond: each distinct frame it had,
+/// and how often it wasn't on screen.
+final class MenuBarSampler: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = true
+    private var samples = 0, missing = 0
+    private var frames: [String] = []
+    private let done = DispatchSemaphore(value: 0)
+
+    func start() {
+        Thread.detachNewThread { [self] in
+            while lock.withLock({ running }) {
+                let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                let bar = list.first { ($0[kCGWindowLayer as String] as? Int) == 24 }
+                let frame = (bar?[kCGWindowBounds as String] as? [String: Any]).map { "y\($0["Y"] ?? "?") h\($0["Height"] ?? "?") a\(bar?[kCGWindowAlpha as String] ?? "?")" }
+                lock.withLock {
+                    samples += 1
+                    if let frame { if frames.last != frame { frames.append(frame) } } else { missing += 1 }
+                }
+                usleep(1000)
+            }
+            done.signal()
+        }
+    }
+
+    func stop() -> (samples: Int, missing: Int, frames: String) {
+        lock.withLock { running = false }
+        done.wait()
+        return lock.withLock { (samples, missing, frames.joined(separator: " → ")) }
     }
 }
 

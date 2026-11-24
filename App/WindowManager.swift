@@ -39,8 +39,13 @@ final class WindowManager: NSObject, NSWindowDelegate {
     override init() {
         super.init()
         // Going menu-bar-only waits until the app isn't active; see updateActivationPolicy().
+        // Not at once: macOS is still handing the menu bar to the app the user switched to, and
+        // dropping out of it mid-handover makes the menu bar slide up and back. The new app's
+        // menus are in place well within 0.6 s.
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateActivationPolicy() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                MainActor.assumeIsolated { self?.updateActivationPolicy() }
+            }
         }
     }
 
