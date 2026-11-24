@@ -5,7 +5,7 @@ import SwiftUI
 /// always alive to call `openWindow` from, so commands open windows this way.
 ///
 /// While any window or alert is up, the app becomes a regular app (Dock icon, ⌘-Tab), and
-/// goes back to menu-bar-only when the last one closes.
+/// goes back to menu-bar-only once the last one has closed and the user moves to another app.
 @MainActor
 final class WindowManager: NSObject, NSWindowDelegate {
     private var windows: [String: NSWindow] = [:]
@@ -36,10 +36,28 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
     }
 
+    override init() {
+        super.init()
+        // Going menu-bar-only waits until the app isn't active; see updateActivationPolicy().
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateActivationPolicy() }
+        }
+    }
+
     /// Menu-bar-only unless a window or alert is open, or General ▸ Keep in Dock is on.
+    ///
+    /// Going menu-bar-only waits until the user leaves the app. After the last window closes
+    /// the app stays active with its menu bar, like any Mac app whose last window is closed.
+    /// Switching while it's active would make macOS bring the next app forward at once, while
+    /// the closing window is still on screen, so the window drops behind other apps' windows
+    /// before it disappears.
     func updateActivationPolicy() {
         let inDock = UserDefaults.standard.bool(forKey: "keepsInDock")
-        NSApp.setActivationPolicy(windows.isEmpty && alerts == 0 && !inDock ? .accessory : .regular)
+        if windows.isEmpty, alerts == 0, !inDock {
+            if !NSApp.isActive { NSApp.setActivationPolicy(.accessory) }
+        } else {
+            NSApp.setActivationPolicy(.regular)
+        }
     }
 
     /// Brings the window with `id` forward, or creates it.
@@ -323,10 +341,6 @@ final class WindowManager: NSObject, NSWindowDelegate {
         AppModel.current?.windowMenus[id] = nil
         AppModel.current?.windowCommands[id] = nil
         if AppModel.current?.keyWindowID == id { AppModel.current?.keyWindowID = nil }
-        // Out of sight before going back to menu-bar-only. Switching while the window is still
-        // up deactivates the app with the window on screen, so it drops behind other apps'
-        // windows for a moment before it disappears.
-        window.orderOut(nil)
         updateActivationPolicy()
     }
 }
