@@ -133,6 +133,8 @@ targets:
     sources: [UITests]
     dependencies:
       - target: RightClickEntries
+      # Command URLs, to open windows on big selections without driving Finder.
+      - package: RightClickEntriesCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sarvagnan.RightClickEntries.UITests

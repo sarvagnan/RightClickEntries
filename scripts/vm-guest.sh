@@ -81,6 +81,26 @@ if [ -f "$shared/run/grading" ]; then
     # The app times its own responses (App/Measure.swift) only when asked.
     defaults write "$app_id" RightClickEntries.measure -bool true
 fi
+if [ -f "$shared/run/perf" ]; then
+    # Big inputs for the busy-time scenarios (UITests/PerformanceTests.swift).
+    perf=/Users/Shared/RightClickEntriesPerf
+    rm -rf "$perf"
+    mkdir -p "$perf/Many" "$perf/SyncL" "$perf/SyncR" "$perf/Sizes" "$perf/Dest"
+    for ((i = 0; i < 300; i++)); do
+        echo "$i" > "$perf/Many/file-$i.txt"
+        echo "old $i" > "$perf/Dest/file-$i.txt"
+    done
+    for ((i = 0; i < 2000; i++)); do
+        echo "left $i" > "$perf/SyncL/item-$i.txt"
+        [ $((i % 2)) -eq 0 ] && echo "right $i" > "$perf/SyncR/item-$i.txt"
+    done
+    for ((d = 0; d < 30; d++)); do
+        mkdir -p "$perf/Sizes/folder-$d"
+        for ((i = 0; i < 100; i++)); do head -c $(((d * 100 + i) * 37 % 9000 + 1)) /dev/zero > "$perf/Sizes/folder-$d/f-$i.bin"; done
+    done
+    for ((i = 0; i < 2000; i++)); do head -c $((i * 13 % 7000 + 1)) /dev/zero > "$perf/Sizes/top-$i.bin"; done
+    defaults write "$app_id" RightClickEntries.measure -bool true
+fi
 # Dark runs switch appearance inside the tests (GradingTests.testG00_appearance).
 defaults delete -g AppleInterfaceStyle 2>/dev/null || true
 
@@ -174,6 +194,10 @@ if [ -f "$shared/run/grading" ]; then
     else
         only+=("-only-testing:RightClickEntriesUITests/GradingTests")
     fi
+elif [ -f "$shared/run/perf" ]; then
+    grading+=(TEST_RUNNER_FT_PERF=1)
+    allowance=600
+    only+=("-only-testing:RightClickEntriesUITests/PerformanceTests")
 elif [ -f "$shared/run/only" ]; then
     IFS=',' read -ra names < "$shared/run/only"
     for name in "${names[@]}"; do

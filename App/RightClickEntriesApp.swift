@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Measure.startBusyMeter()
         // Undo history used to be saved here; it’s kept in memory now.
         try? FileManager.default.removeItem(at: MenuConfigStore.directory.appending(path: "Journal.json"))
         app.publisher.publish()

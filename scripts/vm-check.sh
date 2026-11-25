@@ -64,6 +64,9 @@ mkdir "$run/products"
 # RIGHTCLICKENTRIES_GRADING=1 runs only the grading captures (UITests/GradingTests.swift);
 # RIGHTCLICKENTRIES_APPEARANCE=dark runs in Dark Mode.
 [ -z "${RIGHTCLICKENTRIES_GRADING:-}" ] || touch "$run/grading"
+# RIGHTCLICKENTRIES_PERF=1 runs only the busy-time scenarios (UITests/PerformanceTests.swift);
+# their results are in diagnostics/measure.txt.
+[ -z "${RIGHTCLICKENTRIES_PERF:-}" ] || touch "$run/perf"
 [ "${RIGHTCLICKENTRIES_APPEARANCE:-light}" != dark ] || touch "$run/dark"
 cp -R "$derived/Build/Products/." "$run/products/"
 echo "$config" > "$run/configuration"
