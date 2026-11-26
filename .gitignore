@@ -10,3 +10,10 @@ xcuserdata/
 
 # UI-grading screenshots: kept on disk, too large for git (docs/ui-grades/*/evidence)
 docs/ui-grades/*/evidence/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
