@@ -8,8 +8,10 @@ public enum UndoStep: Codable, Hashable, Sendable {
     case created(path: String)
     /// Undo moves `to` back to `from`.
     case moved(from: String, to: String)
+    /// A cross-volume move may have published its copy before the source could be removed.
+    case transferMove(Transfer.PublishedMove, sourceRemoved: Bool, trashedAt: String? = nil)
     /// Something the operation replaced was put in the Trash; undo puts it back.
-    case trashed(original: String, trashedAt: String)
+    case trashed(original: String, trashedAt: String, requireVacant: Bool? = nil)
     /// Dates or permissions as they were before; undo restores them.
     case attributes(path: String, saved: SavedAttributes)
     /// An emptied folder was removed (after merging its contents elsewhere); undo recreates it.
@@ -76,11 +78,33 @@ public struct Journal: Sendable {
     /// Adds an entry (ignored when it has nothing to reverse), keeping the newest `limit`.
     public mutating func append(_ entry: JournalEntry) {
         guard !entry.steps.isEmpty || !(entry.adminUndo ?? []).isEmpty else { return }
+        // A retry can complete a move whose copy was already journaled. The completed
+        // move now owns that output, so the earlier operation must not undo it too.
+        let completed = Set(entry.steps.compactMap { step -> Transfer.PublishedMove? in
+            if case let .transferMove(move, true, nil) = step { return move }
+            return nil
+        })
+        if !completed.isEmpty {
+            for index in entries.indices {
+                entries[index].steps.removeAll { step in
+                    if case let .transferMove(move, false, nil) = step { return completed.contains(move) }
+                    return false
+                }
+            }
+            entries.removeAll { $0.steps.isEmpty && ($0.adminUndo ?? []).isEmpty }
+        }
         entries = Array((entries + [entry]).suffix(Self.limit))
     }
 
     public mutating func remove(_ id: UUID) {
         entries.removeAll { $0.id == id }
+    }
+
+    /// Keep only the unresolved parts of an attempted undo.
+    public mutating func retainSteps(_ steps: Set<UndoStep>, in id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].steps.removeAll { !steps.contains($0) }
+        if entries[index].steps.isEmpty { entries.remove(at: index) }
     }
 
     public mutating func removeAll() {
@@ -93,6 +117,20 @@ public enum Undo {
     public struct Failure: Error, Equatable, Sendable {
         public var path: String
         public var message: String
+        public var recoveryStep: UndoStep?
+
+        fileprivate init(path: String, message: String, recoveryStep: UndoStep? = nil) {
+            self.path = path
+            self.message = message
+            self.recoveryStep = recoveryStep
+        }
+
+        fileprivate init(step: UndoStep, error: Error) {
+            switch step {
+            case .transferMove, .trashed(_, _, true): self.init(path: step.primaryPath, message: Undo.describe(error), recoveryStep: step)
+            default: self.init(path: step.primaryPath, message: Undo.describe(error))
+            }
+        }
     }
 
     /// Reverses the steps newest-first. Keeps going past failures and returns them; an empty
@@ -115,7 +153,7 @@ public enum Undo {
                 continue
             }
             do { try reverse(step, fileManager: fileManager) } catch {
-                failures.append(Failure(path: step.primaryPath, message: describe(error)))
+                failures.append(Failure(step: step, error: error))
             }
         }
         return failures
@@ -146,7 +184,7 @@ public enum Undo {
                 continue
             }
             do { inverse += try reverseRecording(step, fileManager: fileManager) } catch {
-                failures.append(Failure(path: step.primaryPath, message: describe(error)))
+                failures.append(Failure(step: step, error: error))
             }
         }
         guard failures.isEmpty, !inverse.isEmpty else { return (nil, failures) }
@@ -168,9 +206,12 @@ public enum Undo {
             guard !exists(from, fileManager) else { throw UndoError.occupied(from) }
             try fileManager.moveItem(at: URL(filePath: to), to: URL(filePath: from))
             return [.moved(from: to, to: from)]
-        case let .trashed(original, trashedAt):
+        case let .transferMove(move, sourceRemoved, trashedAt):
+            return try move.reverse(sourceRemoved: sourceRemoved, trashedAt: trashedAt, fileManager: fileManager)
+        case let .trashed(original, trashedAt, requireVacant):
             var recorded: [UndoStep] = []
             if exists(original, fileManager) {
+                if requireVacant == true { throw UndoError.occupied(original) }
                 var replaced: NSURL?
                 try fileManager.trashItem(at: URL(filePath: original), resultingItemURL: &replaced)
                 if let replaced = replaced as URL? {
@@ -212,8 +253,11 @@ public enum Undo {
         case let .moved(from, to):
             guard !exists(from, fileManager) else { throw UndoError.occupied(from) }
             try fileManager.moveItem(at: URL(filePath: to), to: URL(filePath: from))
-        case let .trashed(original, trashedAt):
+        case let .transferMove(move, sourceRemoved, trashedAt):
+            _ = try move.reverse(sourceRemoved: sourceRemoved, trashedAt: trashedAt, fileManager: fileManager)
+        case let .trashed(original, trashedAt, requireVacant):
             if exists(original, fileManager) {
+                if requireVacant == true { throw UndoError.occupied(original) }
                 // Whatever replaced it goes to the Trash first.
                 try fileManager.trashItem(at: URL(filePath: original), resultingItemURL: nil)
             }
@@ -255,7 +299,8 @@ extension UndoStep {
         case let .renamed(_, to): to
         case let .created(path): path
         case let .moved(_, to): to
-        case let .trashed(original, _): original
+        case let .transferMove(move, _, _): move.destination
+        case let .trashed(original, _, _): original
         case let .attributes(path, _): path
         case let .removedEmptyFolder(path): path
         case let .acl(path, _): path

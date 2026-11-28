@@ -45,10 +45,19 @@ final class MenuEditorModel {
 
     var layout: MenuLayout {
         didSet {
-            save()
+            guard layout != oldValue else { return }
             registerUndo(of: oldValue)
+            if editingText {
+                scheduleSave()
+            } else {
+                save()
+            }
         }
     }
+    /// The last layout sent to the preview, including edits that couldn't be saved.
+    private var previewLayout: MenuLayout
+    @ObservationIgnored private var editingText = false
+    @ObservationIgnored private var pendingSave: Task<Void, Never>?
     /// The selected rule, restored at the next launch.
     var selection: MenuRule.ID? {
         didSet {
@@ -63,15 +72,7 @@ final class MenuEditorModel {
 
     /// How far each rule's editor was scrolled, kept between launches so it comes back
     /// where it was.
-    @ObservationIgnored private var scrollOffsets: [String: Double] =
-        UserDefaults.standard.dictionary(forKey: "ruleScrollOffsets") as? [String: Double] ?? [:]
-
-    func scrollOffset(for rule: MenuRule.ID) -> Double? { scrollOffsets[rule.uuidString] }
-
-    func setScrollOffset(_ offset: Double, for rule: MenuRule.ID) {
-        scrollOffsets[rule.uuidString] = offset
-        UserDefaults.standard.set(scrollOffsets, forKey: "ruleScrollOffsets")
-    }
+    let scrollOffsets: ScrollOffsets
     private(set) var error: String?
     @ObservationIgnored private let publisher: ConfigPublisher
 
@@ -92,9 +93,11 @@ final class MenuEditorModel {
     /// Set by New Rule so the new rule's name field takes focus, ready to type.
     var pendingNameFocus = false
 
-    init(publisher: ConfigPublisher) {
+    init(publisher: ConfigPublisher, savedLayout: MenuLayout, scrollOffsets: ScrollOffsets) {
         self.publisher = publisher
-        layout = MenuLayout.load()
+        self.scrollOffsets = scrollOffsets
+        layout = savedLayout
+        previewLayout = savedLayout
         let saved = UserDefaults.standard.string(forKey: "selectedRule").flatMap(UUID.init(uuidString:))
         selection = layout.rules.contains { $0.id == saved } ? saved : layout.rules.first?.id
         let item = UserDefaults.standard.string(forKey: "selectedItem").flatMap(UUID.init(uuidString:))
@@ -123,7 +126,7 @@ final class MenuEditorModel {
     }
 
     private func registerUndo(of old: MenuLayout) {
-        guard let undoManager, old != layout else { return }
+        guard let undoManager else { return }
         let selection = selection
         undoManager.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated {
@@ -143,6 +146,13 @@ final class MenuEditorModel {
         let entry = LayoutEntry(item)
         perform("Add \(title(of: item))") { layout.rules[rule].entries.append(entry) }
         selectedItem = entry.id
+    }
+
+    func editSubmenu(_ id: LayoutEntry.ID, in ruleID: MenuRule.ID, title: String, items: [LayoutItem]) {
+        guard let rule = layout.rules.firstIndex(where: { $0.id == ruleID }),
+              let index = layout.rules[rule].entries.firstIndex(where: { $0.id == id }),
+              case .submenu = layout.rules[rule].entries[index].item else { return }
+        perform("Edit Submenu") { layout.rules[rule].entries[index].item = .submenu(title: title, items: items) }
     }
 
     func canMoveSelectedItem(by offset: Int) -> Bool {
@@ -229,10 +239,33 @@ final class MenuEditorModel {
 
     func saveAgain() { save() }
 
+    /// Keep text bindings and Undo current while saving and updating the preview after a pause.
+    func editText(_ change: () -> Void) {
+        editingText = true
+        defer { editingText = false }
+        change()
+    }
+
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            self?.save()
+        }
+    }
+
+    func flushPendingSave() {
+        if pendingSave != nil { save() }
+    }
+
     private func save() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        previewLayout = layout
         do {
             try layout.save()
-            publisher.publish()
+            publisher.publish(layout)
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -269,6 +302,8 @@ final class MenuEditorModel {
     /// Cached per publish (the menu bar reads it on every rebuild; making it reads folders and
     /// asks Launch Services for installed apps). Publishing follows Scripts and Templates changes.
     var context: MenuContext { publisher.currentContext() }
+
+    var previewConfig: MenuConfig { publisher.compiledConfig(for: previewLayout) }
 }
 
 /// Finder Menu: rules on the left, the selected rule in the middle, and a preview of the
@@ -278,9 +313,6 @@ struct MenuEditorView: View {
     /// View ▸ Show/Hide Menu Preview.
     var showsPreview = true
     @Environment(\.undoManager) private var undoManager
-    /// How far the rules list was scrolled, kept between launches.
-    @AppStorage("rulesListScrollOffset") private var rulesOffset = -1.0
-    @State private var rulesPosition = ScrollPosition()
     /// A clicked rule, highlighted before its editor is built.
     @State private var pendingRule: PendingSelection<MenuRule.ID?>?
 
@@ -300,7 +332,7 @@ struct MenuEditorView: View {
             // The preview needs room beside the editor; in a narrow window it steps aside.
             if showsPreview, model.previewFits {
                 Divider()
-                MenuPreview(model: model, layout: model.layout, context: model.context)
+                MenuPreview(model: model)
                     .frame(width: 260)
             }
         }
@@ -342,12 +374,9 @@ struct MenuEditorView: View {
         }
         .onDeleteCommand { model.selection.map(model.remove) }
         // The restored rule is in view when the window opens.
-        .scrollPosition($rulesPosition)
-        .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in rulesOffset = y }
         // Back where it was left, or else with the restored rule in view.
-        .onAppear {
-            if rulesOffset >= 0 { rulesPosition.scrollTo(y: rulesOffset) }
-            else if let selection = model.selection { proxy.scrollTo(selection, anchor: .center) }
+        .restoringScroll(using: model.scrollOffsets, for: .rules) {
+            if let selection = model.selection { proxy.scrollTo(selection, anchor: .center) }
         }
         .accessibilityLabel("Rules")
         }
@@ -380,15 +409,6 @@ private struct RuleEditor: View {
     let scripts: [Script]
     @Bindable var model: MenuEditorModel
     @FocusState private var nameFocused: Bool
-    @State private var position = ScrollPosition()
-
-    private func restoreScroll(_ proxy: ScrollViewProxy) {
-        if let offset = model.scrollOffset(for: rule.id) {
-            position.scrollTo(y: offset)
-        } else if let item = model.selectedItem {
-            proxy.scrollTo(item, anchor: .center)
-        }
-    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -397,7 +417,9 @@ private struct RuleEditor: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Rule name").font(.caption).foregroundStyle(Color.secondaryText)
-                        TextField("Rule name", text: $rule.name, prompt: .hint("Rule name"))
+                        TextField("Rule name", text: Binding(get: { rule.name }, set: { name in
+                            model.editText { rule.name = name }
+                        }), prompt: .hint("Rule name"))
                             .focused($nameFocused)
                             .labelsHidden()
                             .textFieldStyle(.plain)
@@ -428,7 +450,7 @@ private struct RuleEditor: View {
                     }
                 }
                 ForEach(rule.visibility.conditions.indices, id: \.self) { index in
-                    ConditionRow(condition: $rule.visibility.conditions[index], number: index + 1) {
+                    ConditionRow(condition: $rule.visibility.conditions[index], number: index + 1, editText: model.editText) {
                         rule.visibility.conditions.remove(at: index)
                     }
                 }
@@ -452,7 +474,7 @@ private struct RuleEditor: View {
                 // One form row holding the whole list: the grouped form pads each of its own
                 // rows to about 49 pt, so items stacked inside one row keep a list's rhythm.
                 VStack(spacing: 0) {
-                    ItemList(entries: $rule.entries, scripts: scripts, selection: $model.selectedItem, model: model)
+                    ItemList(entries: $rule.entries, scripts: scripts, selection: $model.selectedItem, model: model, ruleID: rule.id)
                 }
             } header: {
                 HStack {
@@ -463,13 +485,10 @@ private struct RuleEditor: View {
             }
         }
         .formStyle(.grouped)
-        .scrollPosition($position)
-        .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in
-            model.setScrollOffset(y, for: rule.id)
-        }
         // Back where it was: the saved scroll position, or else the selected item in view.
-        .onAppear { restoreScroll(proxy) }
-        .onChange(of: rule.id) { restoreScroll(proxy) }
+        .restoringScroll(using: model.scrollOffsets, for: .rule(rule.id)) {
+            if let item = model.selectedItem { proxy.scrollTo(item, anchor: .center) }
+        }
         }
         .task(id: rule.id) {
             guard model.pendingNameFocus else { return }
@@ -543,6 +562,7 @@ private struct ConditionRow: View {
     @Binding var condition: Condition
     /// Its place in the rule, so each row's controls are told apart ("condition 2").
     var number = 1
+    let editText: (() -> Void) -> Void
     let remove: () -> Void
 
     var body: some View {
@@ -599,10 +619,12 @@ private struct ConditionRow: View {
             }
             .labelsHidden().accessibilityLabel("Kind, condition \(number)").fixedSize()
         case let .fileExtension(list):
+            let extensionText = Binding(get: { list.joined(separator: ", ") }, set: { text in
+                let extensions = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                editText { condition = .fileExtension(extensions) }
+            })
             Text("is any of")
-            TextField("Extensions", text: Binding(get: { list.joined(separator: ", ") },
-                                                  set: { condition = .fileExtension($0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) }),
-                      prompt: .hint("jpg, png"))
+            TextField("Extensions", text: extensionText, prompt: .hint("jpg, png"))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Extensions, condition \(number)")
@@ -619,7 +641,9 @@ private struct ConditionRow: View {
                     ForEach(NameTest.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .labelsHidden().accessibilityLabel("Comparison, condition \(number)").fixedSize()
-                TextField("Text", text: Binding(get: { text }, set: { condition = test.make($0) }), prompt: .hint("Text"))
+                TextField("Text", text: Binding(get: { text }, set: { value in
+                    editText { condition = test.make(value) }
+                }), prompt: .hint("Text"))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Name text, condition \(number)")
@@ -806,6 +830,7 @@ private struct ItemList: View {
     @Binding var selection: LayoutEntry.ID?
     /// The editor model, for named undo; nil inside the submenu sheet.
     let model: MenuEditorModel?
+    var ruleID: MenuRule.ID? = nil
     @State private var editingSubmenu: LayoutEntry.ID?
     @FocusState private var focused: LayoutEntry.ID?
     @State private var typeSelect = TypeSelect()
@@ -883,10 +908,14 @@ private struct ItemList: View {
             if case .submenu = entries.first(where: { $0.id == selection })?.item { editingSubmenu = selection }
         }
         .sheet(item: Binding(get: { editingSubmenu.map(SubmenuID.init) }, set: { editingSubmenu = $0?.id })) { submenu in
-            if let index = entries.firstIndex(where: { $0.id == submenu.id }), case let .submenu(title, items) = entries[index].item {
+            if case let .submenu(title, items) = entries.first(where: { $0.id == submenu.id })?.item {
                 SubmenuEditor(title: title, items: items, editor: model, scripts: scripts, cancel: { editingSubmenu = nil }) { newTitle, newItems in
-                    change("Edit Submenu") { entries[index].item = .submenu(title: newTitle, items: newItems) }
-                    editingSubmenu = nil
+                    defer { editingSubmenu = nil }
+                    if let model, let ruleID {
+                        model.editSubmenu(submenu.id, in: ruleID, title: newTitle, items: newItems)
+                    } else if let index = entries.firstIndex(where: { $0.id == submenu.id }), case .submenu = entries[index].item {
+                        entries[index].item = .submenu(title: newTitle, items: newItems)
+                    }
                 }
             }
         }
@@ -1192,13 +1221,13 @@ func title(of item: LayoutItem) -> String {
 /// The menu Finder would show for a sample selection, drawn like a menu.
 private struct MenuPreview: View {
     @Bindable var model: MenuEditorModel
-    let layout: MenuLayout
-    let context: MenuContext
     @State private var dropTargeted = false
     private var samples: [URL] { model.previewSamples }
     private var kind: MenuKind { model.previewKind }
 
     var body: some View {
+        let config = model.previewConfig
+        let matching = config.matchingGroups(for: kind, selection: samples)
         VStack(alignment: .leading, spacing: 10) {
             Text("Preview").font(.headline)
             HStack(spacing: 6) {
@@ -1220,7 +1249,7 @@ private struct MenuPreview: View {
                 .fixedSize()
             }
             ScrollView {
-                menu
+                menu(lines(config))
                     .padding(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1240,7 +1269,7 @@ private struct MenuPreview: View {
         } isTargeted: { dropTargeted = $0 }
     }
 
-    private var menu: some View {
+    private func menu(_ lines: [Line]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if lines.isEmpty {
                 Text("Nothing from RightClickEntries").foregroundStyle(Color.secondaryText).padding(8)
@@ -1281,12 +1310,10 @@ private struct MenuPreview: View {
         }
     }
 
-    private var config: MenuConfig { layout.compile(context) }
     private var selection: [URL] { kind == .items || kind == .toolbar ? samples : [] }
-    private var matching: [String] { config.matchingGroups(for: kind, selection: samples) }
 
     /// The top level, as Finder shows it before a submenu opens.
-    private var lines: [Line] {
+    private func lines(_ config: MenuConfig) -> [Line] {
         config.visibleTree(for: kind, selection: selection).map { node in
             switch node {
             case let .entry(_, entry): .item(entry.title, entry.symbolName, submenu: false)

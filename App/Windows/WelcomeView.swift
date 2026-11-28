@@ -6,6 +6,7 @@ import SwiftUI
 /// turning something on there ticks it here.
 struct WelcomeView: View {
     let app: AppModel
+    @State private var appIsActive = NSApp.isActive
     private var permissions: Permissions { app.permissions }
 
     var body: some View {
@@ -23,15 +24,20 @@ struct WelcomeView: View {
             footer
         }
         .frame(minWidth: 600, idealWidth: 640, minHeight: 560, idealHeight: 640)
-        // Follows changes made in System Settings while the window is open.
-        .task {
-            while !Task.isCancelled {
+        // Follow System Settings while the app is inactive and check again on return.
+        .task(id: appIsActive) {
+            await permissions.refresh(afterCurrent: appIsActive)
+            while !Task.isCancelled && (!appIsActive || !permissions.allGranted) {
+                do { try await Task.sleep(for: .seconds(1.5)) }
+                catch { return }
                 await permissions.refresh()
-                try? await Task.sleep(for: .seconds(1.5))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await permissions.refresh() }
+            appIsActive = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            appIsActive = false
         }
         .onDisappear {
             UserDefaults.standard.set(true, forKey: Permissions.welcomeDoneKey)

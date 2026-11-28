@@ -21,9 +21,30 @@ public struct VisibilityRule: Codable, Hashable, Sendable {
 
     /// No conditions: always shown.
     public func matches(kind: MenuKind, selection: [URL]) -> Bool {
+        var fileTypes = SelectionFileTypes()
+        return matches(kind: kind, selection: selection, fileTypes: &fileTypes)
+    }
+
+    func matches(kind: MenuKind, selection: [URL], fileTypes: inout SelectionFileTypes) -> Bool {
         guard !conditions.isEmpty else { return true }
-        let results = conditions.lazy.map { $0.matches(kind: kind, selection: selection) }
-        return match == .all ? results.allSatisfy { $0 } : results.contains(true)
+        func matches(_ condition: Condition) -> Bool {
+            condition.matches(kind: kind, selection: selection, fileTypes: &fileTypes)
+        }
+        return match == .all ? conditions.allSatisfy(matches) : conditions.contains(where: matches)
+    }
+}
+
+/// Reuses filename type resolutions within one evaluation of a selection.
+struct SelectionFileTypes {
+    private var byExtension: [Data: UTType?] = [:]
+
+    mutating func resolve(_ filenameExtension: String) -> UTType? {
+        // The type registry can distinguish canonically equivalent spellings that Swift String compares as equal.
+        let key = Data(filenameExtension.utf8)
+        if let cached = byExtension[key] { return cached }
+        let type = UTType(filenameExtension: filenameExtension)
+        byExtension.updateValue(type, forKey: key) // Keep unsuccessful resolutions too.
+        return type
     }
 }
 
@@ -62,6 +83,11 @@ public enum Condition: Codable, Hashable, Sendable {
     }
 
     public func matches(kind menuKind: MenuKind, selection: [URL]) -> Bool {
+        var fileTypes = SelectionFileTypes()
+        return matches(kind: menuKind, selection: selection, fileTypes: &fileTypes)
+    }
+
+    func matches(kind menuKind: MenuKind, selection: [URL], fileTypes: inout SelectionFileTypes) -> Bool {
         func every(_ test: (URL) -> Bool) -> Bool { !selection.isEmpty && selection.allSatisfy(test) }
         func name(_ url: URL) -> String { url.lastPathComponent }
         switch self {
@@ -83,7 +109,7 @@ public enum Condition: Codable, Hashable, Sendable {
             guard let target = UTType(identifier) else { return false }
             return every { url in
                 if url.hasDirectoryPath { return UTType.folder.conforms(to: target) && Self.kind(of: url) == .folder }
-                return UTType(filenameExtension: url.pathExtension)?.conforms(to: target) ?? false
+                return fileTypes.resolve(url.pathExtension)?.conforms(to: target) ?? false
             }
         case let .count(min, max):
             return selection.count >= min && max.map { selection.count <= $0 } ?? true
@@ -273,17 +299,25 @@ public struct MenuContext: Sendable {
 
 extension MenuLayout {
     public func compile(_ context: MenuContext) -> MenuConfig {
+        // All built-ins in this layout expand against the same discovered context.
+        var defaultNodes: [MenuNode]?
+        func builtInNodes(_ builtIn: BuiltIn) -> [MenuNode] {
+            let nodes = defaultNodes ?? Self.defaultNodes(context)
+            defaultNodes = nodes
+            return Self.nodes(for: builtIn, in: nodes)
+        }
         let nodes: [MenuNode] = rules.filter(\.enabled).map { rule in
-            .group(name: rule.name, visibility: rule.visibility, children: rule.entries.flatMap { Self.nodes(for: $0, context) })
+            let children = rule.entries.flatMap { Self.nodes(for: $0, context, builtInNodes: builtInNodes) }
+            return .group(name: rule.name, visibility: rule.visibility, children: children)
         }
         return MenuConfig(nodes: nodes)
     }
 
-    static func nodes(for entry: LayoutEntry, _ context: MenuContext) -> [MenuNode] {
+    private static func nodes(for entry: LayoutEntry, _ context: MenuContext, builtInNodes: (BuiltIn) -> [MenuNode]) -> [MenuNode] {
         let nodes: [MenuNode]
         switch entry.item {
         case .separator: return [.separator]
-        case let .builtIn(builtIn): nodes = Self.nodes(for: builtIn, context)
+        case let .builtIn(builtIn): nodes = builtInNodes(builtIn)
         case let .app(app):
             nodes = [.entry(MenuEntry("Open in \(app.name)", symbol: "arrow.up.forward.app", action: .openWith(appPath: app.path),
                                       menus: [.items, .toolbar], requires: .selection))]
@@ -291,7 +325,9 @@ extension MenuLayout {
             guard let script = context.scripts.first(where: { $0.url.path(percentEncoded: false) == path }) else { return [] }
             nodes = [scriptEntry(script)]
         case let .submenu(title, items):
-            let children = items.flatMap { Self.nodes(for: LayoutEntry($0, hideIcon: entry.hideIcon), context) }
+            let children = items.flatMap {
+                Self.nodes(for: LayoutEntry($0, hideIcon: entry.hideIcon), context, builtInNodes: builtInNodes)
+            }
             nodes = children.isEmpty ? [] : [.submenu(title: title, symbolName: "folder", children: children)]
         }
         return entry.hideIcon ? nodes.map(\.withoutIcons) : nodes
@@ -307,17 +343,30 @@ extension MenuLayout {
 
     /// Each built-in, exactly as `MenuConfig.makeDefault` builds it.
     public static func nodes(for builtIn: BuiltIn, _ context: MenuContext) -> [MenuNode] {
-        let config = MenuConfig.makeDefault(templates: context.templates, openWithApps: context.openWithApps,
-                                            terminal: context.terminal, recentFolders: context.recentFolders,
-                                            sevenZip: context.sevenZip, compareTool: context.compareTool, scripts: context.scripts)
+        nodes(for: builtIn, in: defaultNodes(context))
+    }
+
+    /// Expands all built-ins from one default menu for the given context.
+    public static func nodesByBuiltIn(_ context: MenuContext) -> [BuiltIn: [MenuNode]] {
+        let defaults = defaultNodes(context)
+        return Dictionary(uniqueKeysWithValues: BuiltIn.allCases.map { ($0, nodes(for: $0, in: defaults)) })
+    }
+
+    private static func defaultNodes(_ context: MenuContext) -> [MenuNode] {
+        MenuConfig.makeDefault(templates: context.templates, openWithApps: context.openWithApps,
+                               terminal: context.terminal, recentFolders: context.recentFolders,
+                               sevenZip: context.sevenZip, compareTool: context.compareTool, scripts: context.scripts).nodes
+    }
+
+    private static func nodes(for builtIn: BuiltIn, in nodes: [MenuNode]) -> [MenuNode] {
         func entry(where test: (MenuAction) -> Bool) -> [MenuNode] {
-            config.nodes.filter { node in
+            nodes.filter { node in
                 if case let .entry(entry) = node { return test(entry.action) }
                 return false
             }
         }
         func submenu(_ title: String) -> [MenuNode] {
-            config.nodes.filter { if case let .submenu(t, _, _) = $0 { return t == title } else { return false } }
+            nodes.filter { if case let .submenu(t, _, _) = $0 { return t == title } else { return false } }
         }
         switch builtIn {
         case .copyPath: return submenu("Copy Path")

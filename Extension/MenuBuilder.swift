@@ -4,9 +4,38 @@ import Synchronization
 
 /// Turns the menu config into an NSMenu.
 enum MenuBuilder {
-    /// Tags carry the menu kind as well as the entry index, because the action can’t ask
-    /// Finder which menu it came from.
-    private static let kindStride = 10_000
+    struct Click: Sendable {
+        let title: String
+        let action: MenuAction
+        let kind: MenuKind
+    }
+
+    private struct Tags {
+        // Finder preserves the integer tag across copies. Start at a fresh random
+        // offset each process to make collisions with prior processes negligible.
+        var next = Int.random(in: (1 << 32)...(Int.max - 1))
+        var clicks: [Int: Click] = [:]
+    }
+
+    private static let tags = Mutex(Tags())
+    private static let retainedClickCount = 4096
+
+    private static func register(_ click: Click) -> Int {
+        tags.withLock { tags in
+            guard tags.next < Int.max else { return 0 }
+            let tag = tags.next
+            tags.next += 1
+            tags.clicks[tag] = click
+            tags.clicks.removeValue(forKey: tag - retainedClickCount)
+            return tag
+        }
+    }
+
+    static func resolve(tag: Int, currentUndo: @autoclosure () -> UndoAnnouncement.State?) -> Click? {
+        guard let click = tags.withLock({ $0.clicks[tag] }) else { return nil }
+        if case let .undo(id) = click.action, currentUndo()?.id != id { return nil }
+        return click
+    }
 
     static func menu(for kind: MenuKind, selection: [URL], config: MenuConfig, action: Selector) -> NSMenu {
         let menu = NSMenu(title: "")
@@ -17,10 +46,10 @@ enum MenuBuilder {
     private static func add(_ nodes: [VisibleNode], to menu: NSMenu, kind: MenuKind, action: Selector) {
         for node in nodes {
             switch node {
-            case let .entry(index, entry):
+            case let .entry(_, entry):
                 let item = NSMenuItem(title: entry.title, action: action, keyEquivalent: "")
                 item.image = entry.symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-                item.tag = kind.rawValue * kindStride + index
+                item.tag = register(Click(title: entry.title, action: entry.action, kind: kind))
                 menu.addItem(item)
             case let .submenu(title, symbolName, children):
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -35,27 +64,13 @@ enum MenuBuilder {
         }
     }
 
-    /// The entry index that stands for RightClickEntries' Undo item rather than a config entry.
-    private static let undoIndex = kindStride - 1
-
     /// Adds "Undo <operation>" at the end of the menu, where RightClickEntries' other items are.
     static func addUndo(_ state: UndoAnnouncement.State, to menu: NSMenu, kind: MenuKind, action: Selector) {
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let item = NSMenuItem(title: state.title, action: action, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
-        item.tag = kind.rawValue * kindStride + undoIndex
+        item.tag = register(Click(title: state.title, action: .undo(id: state.id), kind: kind))
         menu.addItem(item)
-    }
-
-    /// The menu kind, when `tag` is the Undo item's.
-    static func undoKind(tag: Int) -> MenuKind? {
-        tag % kindStride == undoIndex ? MenuKind(rawValue: tag / kindStride) : nil
-    }
-
-    static func decode(tag: Int, config: MenuConfig) -> (MenuEntry, MenuKind)? {
-        let entries = config.entries
-        guard let kind = MenuKind(rawValue: tag / kindStride), entries.indices.contains(tag % kindStride) else { return nil }
-        return (entries[tag % kindStride], kind)
     }
 }
 
@@ -65,61 +80,52 @@ final class UndoCache: Sendable {
     static let shared = UndoCache()
     static let hostID = "com.sarvagnan.RightClickEntries"
 
-    private let state = Mutex<UndoAnnouncement.State?>(nil)
-    private let observer = Mutex<NSObjectProtocol?>(nil)
+    private struct State {
+        var hosts: [NSRunningApplication] = []
+        var undo: UndoAnnouncement.State?
+    }
+
+    private struct Observers {
+        let undo: NSObjectProtocol
+        let hosts: NSKeyValueObservation
+    }
+
+    private let state = Mutex(State())
+    private let observers = Mutex<Observers?>(nil)
 
     /// The operation to offer, or nil when there's none or the host isn't running (it can
     /// quit without a chance to say so).
     var current: UndoAnnouncement.State? {
-        guard let state = state.withLock({ $0 }),
-              !NSRunningApplication.runningApplications(withBundleIdentifier: Self.hostID).isEmpty else { return nil }
-        return state
+        let snapshot = state.withLock { $0 }
+        // Termination can become visible on a retained app before the workspace list changes.
+        guard let undo = snapshot.undo, snapshot.hosts.contains(where: { !$0.isTerminated }) else { return nil }
+        return undo
     }
 
-    /// Starts listening, once per process, and asks the host for the current state.
+    /// Watches host instances and their Undo publications, once per extension process.
     func start() {
-        let center = DistributedNotificationCenter.default()
-        observer.withLock { observer in
-            guard observer == nil else { return }
-            observer = center.addObserver(forName: UndoAnnouncement.changed, object: nil, queue: .main) { note in
+        observers.withLock { observers in
+            guard observers == nil else { return }
+            let center = DistributedNotificationCenter.default()
+            let undo = center.addObserver(forName: UndoAnnouncement.changed, object: nil, queue: .main) { note in
                 let decoded = UndoAnnouncement.decode(note.object as? String)
-                self.state.withLock { $0 = decoded }
+                self.state.withLock { state in
+                    state.undo = state.hosts.isEmpty ? nil : decoded
+                }
             }
-        }
-        center.postNotificationName(UndoAnnouncement.request, object: nil, userInfo: nil, deliverImmediately: true)
-    }
-}
-
-/// The host’s menu config, reloaded only when the file changes. The host replaces it
-/// atomically, so a new file number catches saves that land within the same timestamp.
-/// Falls back to the built-in default if the host hasn’t written one yet.
-final class ConfigCache: Sendable {
-    static let shared = ConfigCache()
-
-    private struct Stamp: Equatable {
-        var modified: Date
-        var fileNumber: Int
-    }
-
-    private struct State {
-        var config = MenuConfig.makeDefault()
-        var stamp: Stamp?
-    }
-
-    private let state = Mutex(State())
-
-    var config: MenuConfig {
-        let url = MenuConfigStore.configURL
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
-        let stamp = (attributes?[.modificationDate] as? Date).map {
-            Stamp(modified: $0, fileNumber: (attributes?[.systemFileNumber] as? NSNumber)?.intValue ?? 0)
-        }
-        return state.withLock { state in
-            if stamp != state.stamp {
-                state.stamp = stamp
-                state.config = stamp == nil ? .makeDefault() : ((try? MenuConfigStore.load(from: url)) ?? .makeDefault())
+            let hosts = NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { workspace, _ in
+                let hosts = workspace.runningApplications.filter { $0.bundleIdentifier == Self.hostID }
+                let requestUndo = self.state.withLock { state in
+                    guard state.hosts != hosts else { return false }
+                    // Undo history belongs to the old process, even if a replacement is already running.
+                    state = State(hosts: hosts)
+                    return !hosts.isEmpty
+                }
+                if requestUndo {
+                    center.postNotificationName(UndoAnnouncement.request, object: nil, userInfo: nil, deliverImmediately: true)
+                }
             }
-            return state.config
+            observers = Observers(undo: undo, hosts: hosts)
         }
     }
 }

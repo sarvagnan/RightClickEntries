@@ -50,6 +50,17 @@ private func fileURLs(_ files: [IntentFile]) throws -> [URL] {
     return urls
 }
 
+/// Keeps the file grants open until the child has finished its work and cleanup.
+private func withIntentFiles<Value: Sendable>(_ urls: [URL], work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+    async let value = {
+        try Task.checkCancellation()
+        let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+        defer { for url in scoped { url.stopAccessingSecurityScopedResource() } }
+        return try await work()
+    }()
+    return try await value
+}
+
 struct CopyPathIntent: AppIntent {
     static let title: LocalizedStringResource = "Copy Path"
     static let description = IntentDescription("Copies the files' paths to the clipboard in the chosen format and returns them.")
@@ -91,8 +102,15 @@ struct ChecksumIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         guard let url = file.fileURL else { throw IntentError(message: "The file has no location on disk.") }
         let algorithm = algorithm.algorithm
-        let digest = try await Task.detached { try Checksum.compute(url, algorithms: [algorithm])[algorithm] ?? "" }.value
-        return .result(value: digest)
+        do {
+            let digest = try await withIntentFiles([url]) {
+                try Checksum.compute(url, algorithms: [algorithm], isCancelled: { Task.isCancelled })[algorithm] ?? ""
+            }
+            try Task.checkCancellation()
+            return .result(value: digest)
+        } catch is Checksum.Cancelled {
+            throw CancellationError()
+        }
     }
 }
 
@@ -113,9 +131,13 @@ struct CompressIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
         let urls = try fileURLs(files)
         let format = format.format
-        let (archive, entry) = try await Task.detached { try Archiver.compress(urls, format: format) }.value
-        await MainActor.run { AppModel.current?.jobs.record(entry) }
-        return .result(value: IntentFile(fileURL: archive))
+        let (file, entry) = try await withIntentFiles(urls) {
+            let (archive, entry) = try await Archiver.compressAsync(urls, format: format)
+            return (IntentFile(fileURL: archive), entry)
+        }
+        // If cancellation arrived after publication, the archive still needs its Undo entry.
+        await AppModel.recordIntentUndo(entry)
+        return .result(value: file)
     }
 }
 

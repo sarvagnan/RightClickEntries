@@ -7,37 +7,54 @@ import UserNotifications
 /// Everything the menu bar, the main window and the command windows share.
 @MainActor @Observable
 final class AppModel {
-    static let recentFoldersKey = "recentFolders"
+    nonisolated static let recentFoldersKey = "recentFolders"
     static let verifyCopiesKey = "verifyCopies"
 
     let health: HealthMonitor
     /// What the welcome window lists.
     let permissions: Permissions
-    let publisher = ConfigPublisher()
+    let publisher: ConfigPublisher
     /// Folders the App Store edition's sandbox may reach.
     let fileAccess: FileAccess
     let windows = WindowManager()
     let jobs: JobCenter
     /// Whether a text field is being edited, and its settings, for Edit's text submenus.
     let textEditing = TextEditingState()
+    let scrollOffsets: ScrollOffsets
     /// The Finder Menu editor’s model, shared by the main window and the menu bar commands.
     let menuEditor: MenuEditorModel
+    let scriptOptions: ScriptOptions
+    let paneFiles = PaneFileActions()
     @ObservationIgnored private(set) lazy var router = CommandRouter(app: self)
     @ObservationIgnored private(set) lazy var hotKeys = HotKeyCenter(app: self)
-    @ObservationIgnored private(set) lazy var services = ServiceProvider(app: self)
 
     /// The running app’s model, for App Intents that run in this process.
     @ObservationIgnored nonisolated(unsafe) static weak var current: AppModel?
+    private static var pendingIntentUndo = Journal()
 
-    init(fileAccess: FileAccess = FileAccess()) {
+    init(fileAccess: FileAccess = FileAccess(), initialLayout: MenuLayout) {
+        publisher = ConfigPublisher(initialLayout: initialLayout)
         self.fileAccess = fileAccess
         health = HealthMonitor(publisher: publisher, fileAccess: fileAccess)
         permissions = Permissions(fileAccess: fileAccess)
         jobs = JobCenter()
-        menuEditor = MenuEditorModel(publisher: publisher)
+        let scrollOffsets = ScrollOffsets()
+        self.scrollOffsets = scrollOffsets
+        menuEditor = MenuEditorModel(publisher: publisher, savedLayout: initialLayout, scrollOffsets: scrollOffsets)
+        scriptOptions = ScriptOptions(publisher: publisher, fileActions: paneFiles)
         sidebarSelection = section
         AppModel.current = self
         jobs.onLongJob = { [weak self] in self?.showProgress() }
+        for entry in Self.pendingIntentUndo.entries { jobs.record(entry) }
+        Self.pendingIntentUndo.removeAll()
+    }
+
+    static func recordIntentUndo(_ entry: JournalEntry) {
+        if let current {
+            current.jobs.record(entry)
+        } else {
+            pendingIntentUndo.append(entry)
+        }
     }
 
     /// Remembers a Copy To / Move To destination for the menu (newest first, five kept).
@@ -139,16 +156,16 @@ final class AppModel {
     /// The script selected in Scripts and the template selected in Templates, for the File
     /// menu; both come back at the next launch.
     var scriptSelection: URL? = UserDefaults.standard.url(forKey: "scriptSelection") {
-        didSet { UserDefaults.standard.set(scriptSelection, forKey: "scriptSelection") }
+        didSet {
+            if let oldValue, oldValue != scriptSelection { scriptOptions.flushPending(for: oldValue) }
+            UserDefaults.standard.set(scriptSelection, forKey: "scriptSelection")
+        }
     }
     /// A template rename that was being typed when the Templates section closed and couldn't
     /// be applied: the template, and the name typed so far. Templates resumes it.
     var templateRenameDraft: (template: String, name: String)?
     /// A template's name field is open in the Templates section.
     var templateRenaming = false
-    /// Script options that couldn't be saved, by script: kept here (not in the editor, which
-    /// goes when another script is selected) until a save succeeds; Quit asks about them.
-    var unsavedScriptManifests: [URL: ScriptManifest] = [:]
     /// Settings ▸ Record Shortcut For: the row whose recorder should start.
     var recordShortcutFor: HotKeyCommand?
 
@@ -216,10 +233,12 @@ final class AppModel {
     /// RightClickEntries ▸ Settings… (⌘,): General and Shortcuts.
     /// Opens Settings at `tab`, or where it was last left.
     func showSettings(_ tab: SettingsTab? = nil) {
-        windows.showSettings(selecting: tab?.rawValue, tabs: [
-            ("General", "gearshape", AnyView(GeneralSettings(app: self).frame(width: 620, height: 730)), CGSize(width: 620, height: 730)),
-            ("Shortcuts", "command", AnyView(ShortcutsPane(app: self).frame(width: 620, height: 480)), CGSize(width: 620, height: 480)),
-        ])
+        windows.showSettings(selecting: tab?.rawValue) {
+            [
+                ("General", "gearshape", AnyView(GeneralSettings(app: self).frame(width: 620, height: 730)), CGSize(width: 620, height: 730)),
+                ("Shortcuts", "command", AnyView(ShortcutsPane(app: self).frame(width: 620, height: 480)), CGSize(width: 620, height: 480)),
+            ]
+        }
     }
 
     /// The command the Command Guide shows, restored at launch.

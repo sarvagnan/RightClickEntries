@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import RightClickEntriesCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -7,20 +8,31 @@ import UniformTypeIdentifiers
 enum Editing {
     static let editorKey = "scriptEditorPath"
 
-    /// The chosen editor, or TextEdit when none is set.
-    static var editorURL: URL {
-        let path = UserDefaults.standard.string(forKey: editorKey) ?? ""
-        if !path.isEmpty, FileManager.default.fileExists(atPath: path) { return URL(filePath: path) }
-        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")!
-    }
+    /// The chosen editor, or TextEdit when none is set or it's gone.
+    @MainActor static var editorURL: URL { editor.url }
 
-    static var editorName: String {
-        FileManager.default.displayName(atPath: editorURL.path(percentEncoded: false)).replacingOccurrences(of: ".app", with: "")
+    /// Its name, for "Open in …" buttons and menu items.
+    @MainActor static var editorName: String { editor.name }
+
+    /// Looked up once per choice of editor: these are read while drawing (template tiles, the
+    /// script editor, menus), and the lookup asks the file system and Launch Services. Checked
+    /// again before opening a file, in case the app was removed.
+    @MainActor private static var cached: (path: String, url: URL, name: String)?
+
+    @MainActor private static var editor: (url: URL, name: String) {
+        let path = UserDefaults.standard.string(forKey: editorKey) ?? ""
+        if let cached, cached.path == path { return (cached.url, cached.name) }
+        let url = !path.isEmpty && FileManager.default.fileExists(atPath: path)
+            ? URL(filePath: path) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")!
+        let name = FileManager.default.displayName(atPath: url.path(percentEncoded: false)).replacingOccurrences(of: ".app", with: "")
+        cached = (path, url, name)
+        return (url, name)
     }
 
     /// Text files open in the editor, never their default app: double-clicking a `.sh` can run it.
     /// Anything else (a Pages template, say) opens the usual way.
-    static func open(_ url: URL) {
+    @MainActor static func open(_ url: URL) {
+        if let cached, !FileManager.default.fileExists(atPath: cached.url.path(percentEncoded: false)) { self.cached = nil }
         let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? .data
         let isText = [UTType.text, .sourceCode, .script, .shellScript, .propertyList, .json].contains { type.conforms(to: $0) }
             || url.pathExtension.isEmpty
@@ -34,6 +46,158 @@ enum Editing {
 
 // MARK: Scripts
 
+/// Keeps edits and Undo attached to the script URL even when its editor leaves the window.
+@MainActor @Observable
+final class ScriptOptions {
+    struct FileChange: Sendable {
+        let script: URL
+        let manifest: ScriptManifest?
+
+        func savePending() -> Result<Void, Error>? {
+            manifest.map { manifest in Result { try ScriptOptions.write(manifest, for: script) } }
+        }
+    }
+
+    private let publisher: ConfigPublisher
+    private let fileActions: PaneFileActions
+    private var pending: [URL: ScriptManifest] = [:]
+    private var fileChanges: [URL: FileChange] = [:]
+    private var failures: [URL: (manifest: ScriptManifest, message: String)] = [:]
+    /// A switched editor can reopen before the saved catalog has been published.
+    private var saved: [URL: ScriptManifest] = [:]
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var publication: Task<Void, Never>?
+
+    init(publisher: ConfigPublisher, fileActions: PaneFileActions) {
+        self.publisher = publisher
+        self.fileActions = fileActions
+    }
+
+    func draft(for url: URL) -> ScriptManifest? {
+        pending[url] ?? fileChanges[url]?.manifest ?? failures[url]?.manifest ?? saved[url]
+    }
+
+    var failedURLs: [URL] { Array(failures.keys) }
+
+    func error(for url: URL) -> String? { failures[url]?.message }
+
+    func isChangingFile(_ url: URL) -> Bool { fileChanges[url] != nil }
+
+    func change(_ manifest: ScriptManifest, from old: ScriptManifest, for url: URL, undoManager: UndoManager?) {
+        let reversing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
+        guard manifest != old, reversing || !isChangingFile(url) else { return }
+        pending[url] = manifest
+        if let undoManager {
+            let register = { [weak undoManager] in
+                undoManager?.registerUndo(withTarget: self) { [weak undoManager] options in
+                    MainActor.assumeIsolated {
+                        options.change(old, from: manifest, for: url, undoManager: undoManager)
+                    }
+                }
+                undoManager?.setActionName("Change Script Options")
+            }
+            if fileActions.changesInProgress > 0, !reversing {
+                fileActions.enqueue(changingFiles: true) { register() }
+            } else {
+                register()
+            }
+        }
+        scheduleSave()
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            self?.flushPending()
+        }
+    }
+
+    func flushPending() {
+        saveTask?.cancel()
+        saveTask = nil
+        for url in Array(pending.keys) { flushPending(for: url) }
+    }
+
+    func flushPending(for url: URL) {
+        guard !isChangingFile(url), let manifest = pending.removeValue(forKey: url) else { return }
+        save(manifest, for: url)
+    }
+
+    func retry(_ url: URL) {
+        guard !isChangingFile(url) else { return }
+        if let manifest = pending.removeValue(forKey: url) ?? failures[url]?.manifest {
+            save(manifest, for: url)
+        }
+    }
+
+    /// Take the pending edit before selection changes can flush it on the main actor.
+    func beginFileChange(for script: URL, onlyWithPendingOptions: Bool = false) -> FileChange? {
+        guard !isChangingFile(script), !onlyWithPendingOptions || pending[script] != nil else { return nil }
+        let change = FileChange(script: script, manifest: pending.removeValue(forKey: script))
+        fileChanges[script] = change
+        return change
+    }
+
+    func finishFileChange(_ change: FileChange, save: Result<Void, Error>?) {
+        if let manifest = change.manifest {
+            if let save {
+                finishSave(save, manifest: manifest, for: change.script)
+            } else if pending[change.script] == nil {
+                pending[change.script] = manifest
+            }
+        }
+        fileChanges[change.script] = nil
+        if pending[change.script] != nil { scheduleSave() }
+    }
+
+    nonisolated static func manifestURL(for script: URL) -> URL {
+        script.deletingLastPathComponent().appending(path: script.lastPathComponent + ".json")
+    }
+
+    private func save(_ manifest: ScriptManifest, for script: URL) {
+        finishSave(Result { try Self.write(manifest, for: script) }, manifest: manifest, for: script)
+    }
+
+    private nonisolated static func write(_ manifest: ScriptManifest, for script: URL) throws {
+        let url = Self.manifestURL(for: script)
+        // An external removal may have happened since the edit or Undo was queued.
+        _ = try FileManager.default.attributesOfItem(atPath: script.path(percentEncoded: false))
+        if manifest == ScriptManifest() {
+            if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                try FileManager.default.removeItem(at: url)
+            }
+        } else {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(manifest).write(to: url, options: .atomic)
+        }
+    }
+
+    private func finishSave(_ result: Result<Void, Error>, manifest: ScriptManifest, for script: URL) {
+        switch result {
+        case .success:
+            failures[script] = nil
+            saved[script] = manifest
+
+            // Request publication even if the directory watcher hasn't delivered the write yet.
+            // The watcher and editor share the same worker and debounce window.
+            let refresh = publisher.catalogChanged()
+            publication?.cancel()
+            publication = Task { [weak self] in
+                await refresh.value
+                guard !Task.isCancelled else { return }
+                self?.saved.removeAll()
+                self?.publication = nil
+            }
+        case let .failure(error):
+            let problem = Problem(error)
+            failures[script] = (manifest, "Couldn’t save \(Self.manifestURL(for: script).lastPathComponent)’s options: \(problem.message) \(problem.advice)")
+        }
+    }
+}
+
 /// Lists the scripts in the Scripts folder and edits each one’s options (its `.json` file).
 struct ScriptsPane: View {
     @State private var choosingSymbol = false
@@ -42,11 +206,10 @@ struct ScriptsPane: View {
     /// Scripts is the main window's current section (panes stay alive while hidden).
     @Environment(\.isActivePane) private var isActive
     @FocusState private var listFocused: Bool
-    @State private var scripts: [Script] = []
-    @State private var error: String?
-    /// How far the list was scrolled, kept between launches.
-    @AppStorage("scriptsListScrollOffset") private var listOffset = 0.0
-    @State private var listPosition = ScrollPosition()
+    @State private var diskScripts: [Script] = []
+    @State private var lastDiskReloadRevision: Int?
+    @State private var error: (selection: URL?, message: String)?
+    @State private var selectionRevision = 0
     /// A clicked script, highlighted before its editor is built.
     @State private var pendingScript: PendingSelection<URL?>?
 
@@ -56,9 +219,18 @@ struct ScriptsPane: View {
         nonmutating set { app.scriptSelection = newValue }
     }
 
+    private var scripts: [Script] {
+        // A local action can read disk before the publisher finishes its refresh.
+        if lastDiskReloadRevision == app.publisher.revision
+            || (lastDiskReloadRevision != nil && app.paneFiles.changesInProgress > 0) {
+            return diskScripts
+        }
+        return app.publisher.currentContext().scripts
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            List(selection: Binding(get: { app.scriptSelection }, set: { app.scriptSelection = $0 }).highlightingFirst($pendingScript)) {
+            List(selection: Binding(get: { selection }, set: selectFromList).highlightingFirst($pendingScript)) {
                 ForEach(scripts, id: \.url) { script in
                     HStack(spacing: 9) {
                         SymbolTile(symbol: script.manifest.symbol ?? ScriptEditor.defaultSymbol, color: script.kind.tint, size: 24)
@@ -88,9 +260,7 @@ struct ScriptsPane: View {
             } primaryAction: { urls in
                 urls.first.map(Editing.open)
             }
-            .scrollPosition($listPosition)
-            .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in listOffset = y }
-            .onAppear { if listOffset > 0 { listPosition.scrollTo(y: listOffset) } }
+            .restoringScroll(using: app.scrollOffsets, for: .scripts, ready: !scripts.isEmpty)
             .onDeleteCommand(perform: trashSelected)
             .onKeyPress(.return) {
                 guard let selected else { return .ignored }
@@ -108,7 +278,8 @@ struct ScriptsPane: View {
             Divider()
             Group {
                 if let script = selected {
-                    ScriptEditor(script: script, onError: { error = $0 }, choosingSymbol: $choosingSymbol).id(script.url)
+                    ScriptEditor(app: app, script: script, choosingSymbol: $choosingSymbol).id(script.url)
+                        .disabled(app.scriptOptions.isChangingFile(script.url))
                 } else {
                     EmptyState("No Script Selected", systemImage: "chevron.left.forwardslash.chevron.right",
                                            description: Text("Select a script in the list to change where it shows and how it runs, or make one with New Script."))
@@ -116,40 +287,38 @@ struct ScriptsPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // A message is about the script it came from: selecting another clears it (a script
-        // with unsaved options still says so, below, when selected again).
-        .onChange(of: app.scriptSelection) { error = nil }
+        // Clear a command error when selecting another script. Save errors follow their URLs.
+        .onChange(of: app.scriptSelection) { _, selection in
+            if error?.selection != selection { error = nil }
+        }
         .safeAreaInset(edge: .bottom) {
-            if let error {
+            let saveError = selected.flatMap { app.scriptOptions.error(for: $0.url) }
+            if let error = error?.message ?? saveError {
                 HStack {
                     Text(error).font(.callout).foregroundStyle(Color.dangerText)
                     Spacer()
                     // Options kept after a failed save can be saved again from here or File ▸ Try Saving Script Options Again.
-                    if let selected, app.unsavedScriptManifests[selected.url] != nil {
+                    if saveError != nil {
                         Button("Try Saving Again") { app.request(.saveScriptOptions, in: .scripts) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.bar)
-            } else if let selected, app.unsavedScriptManifests[selected.url] != nil {
-                // Back at a script whose options couldn't be saved earlier.
-                HStack {
-                    Text("\(selected.title)’s options haven’t been saved yet.").font(.callout).foregroundStyle(Color.dangerText)
-                    Spacer()
-                    Button("Try Saving Again") { app.request(.saveScriptOptions, in: .scripts) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(10).background(.bar)
             }
         }
-        .onAppear {
+        .onChange(of: isActive, initial: true) { wasActive, active in
+            guard active else {
+                if wasActive { app.scriptOptions.flushPending() }
+                return
+            }
             reload()
             handle(app.paneRequest)
         }
-        .onChange(of: isActive) { _, active in
-            guard active else { return }
-            reload()
-            handle(app.paneRequest)
+        .onChange(of: app.publisher.revision) {
+            if app.paneFiles.changesInProgress == 0 { selectAvailableScript() }
         }
-        .onChange(of: app.publisher.revision) { reload() }
+        .onChange(of: app.paneFiles.changesInProgress) { _, count in
+            if count == 0 { selectAvailableScript() }
+        }
         .onChange(of: app.paneRequest) { handle(app.paneRequest) }
     }
 
@@ -163,7 +332,7 @@ struct ScriptsPane: View {
 
     private func show(_ error: Error, doing action: String) {
         let problem = Problem(error)
-        self.error = "Couldn’t \(action): \(problem.message) \(problem.advice)"
+        self.error = (selection, "Couldn’t \(action): \(problem.message) \(problem.advice)")
     }
 
     /// File-menu commands, from the menu bar, when Scripts is the current section.
@@ -181,31 +350,83 @@ struct ScriptsPane: View {
     }
 
     private func reload() {
-        scripts = ScriptCatalog.load()
+        app.paneFiles.enqueue { await reloadFromDisk() }
+    }
+
+    private func reloadFromDisk() async {
+        let revision = app.publisher.revision
+        diskScripts = await Task.detached(priority: .userInitiated) { ScriptCatalog.load() }.value
+        lastDiskReloadRevision = revision
+        selectAvailableScript()
+    }
+
+    private func refreshAfterChange() async {
+        app.publisher.catalogChanged()
+        await reloadFromDisk()
+    }
+
+    private func selectAvailableScript() {
         if selected == nil { selection = scripts.first?.url }
     }
 
+    private func selectFromList(_ url: URL?) {
+        guard url != selection else { return }
+        selectionRevision += 1
+        selection = url
+    }
+
     private func create(_ ext: String) {
-        let folder = ScriptCatalog.folder
         let contents: String = switch ext {
         case "py": "#!/usr/bin/env python3\n# Selected paths arrive in sys.argv[1:].\nimport sys\n\nfor path in sys.argv[1:]:\n    print(path)\n"
         case "applescript": "on run argv\n\t-- argv is the list of selected paths\n\trepeat with p in argv\n\t\tlog p\n\tend repeat\nend run\n"
         default: "#!/bin/bash\n# The selected paths arrive as arguments.\nset -euo pipefail\n\nfor path in \"$@\"; do\n    echo \"$path\"\ndone\n"
         }
-        let url = folder.appending(path: UniqueName.make("New Script.\(ext)", in: folder))
-        do {
-            try Data(contents.utf8).write(to: url)
-            if ext != "applescript" {
-                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path(percentEncoded: false))
+        let selectionAtStart = selectionRevision
+        let change = selection.flatMap { app.scriptOptions.beginFileChange(for: $0, onlyWithPendingOptions: true) }
+        let undoManager = undoManager
+        app.paneFiles.enqueue(changingFiles: true) {
+            let (created, failure) = await Task.detached(priority: .userInitiated) { () -> (URL?, Error?) in
+                let folder = ScriptCatalog.folder
+                let url = folder.appending(path: UniqueName.make("New Script.\(ext)", in: folder))
+                do {
+                    try Data(contents.utf8).write(to: url, options: .withoutOverwriting)
+                } catch {
+                    return (nil, error)
+                }
+                do {
+                    if ext != "applescript" {
+                        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path(percentEncoded: false))
+                    }
+                    return (url, nil)
+                } catch let failure {
+                    // If cleanup fails, the leftover file still gets an Undo step.
+                    do {
+                        try FileManager.default.removeItem(at: url)
+                        return (nil, failure)
+                    } catch {
+                        return (url, failure)
+                    }
+                }
+            }.value
+            if let change { await savePendingOptions(change) }
+            if let created {
+                recordUndo("New Script", [.created(path: created.path(percentEncoded: false))],
+                           script: created, with: undoManager)
             }
-            FileUndo.register(JournalEntry(title: "New Script", steps: [.created(path: url.path(percentEncoded: false))]),
-                              with: undoManager) { reload() }
-            reload()
-            selection = url
-            error = nil
-        } catch {
-            show(error, doing: "create the script")
+            if let created, failure == nil, selectionRevision == selectionAtStart {
+                if let selection, let change = app.scriptOptions.beginFileChange(for: selection, onlyWithPendingOptions: true) {
+                    await savePendingOptions(change)
+                }
+                if selectionRevision == selectionAtStart { selection = created }
+            }
+            await refreshAfterChange()
+            if let failure { show(failure, doing: "create the script") } else { error = nil }
         }
+    }
+
+    private func savePendingOptions(_ change: ScriptOptions.FileChange) async {
+        let save = await Task.detached(priority: .userInitiated) { change.savePending() }.value
+        app.scriptOptions.finishFileChange(change, save: save)
     }
 
     private func trashSelected() {
@@ -216,23 +437,57 @@ struct ScriptsPane: View {
     /// Moves a script (and its options file) to the Trash; the selection moves on only if it
     /// was this script.
     private func trash(_ script: Script) {
-        var steps: [UndoStep] = []
-        defer {
-            FileUndo.register(JournalEntry(title: "Move Script to Trash", steps: steps), with: undoManager) { reload() }
-        }
-        do {
-            for url in [script.url, ScriptEditor.manifestURL(for: script)]
-            where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-                var trashed: NSURL?
-                try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
-                if let trashed = trashed as URL? {
-                    steps.append(.trashed(original: url.path(percentEncoded: false), trashedAt: trashed.path(percentEncoded: false)))
+        let script = script.url
+        guard let change = app.scriptOptions.beginFileChange(for: script) else { return }
+        let undoManager = undoManager
+        app.paneFiles.enqueue(changingFiles: true) {
+            let (save, steps, failure) = await Task.detached(priority: .userInitiated) {
+                let save = change.savePending()
+                var steps: [UndoStep] = []
+                do {
+                    for url in [script, ScriptOptions.manifestURL(for: script)]
+                    where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                        var trashed: NSURL?
+                        try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+                        if let trashed = trashed as URL? {
+                            steps.append(.trashed(original: url.path(percentEncoded: false), trashedAt: trashed.path(percentEncoded: false)))
+                        }
+                    }
+                    return (save, steps, nil as Error?)
+                } catch {
+                    return (save, steps, error)
                 }
+            }.value
+            app.scriptOptions.finishFileChange(change, save: save)
+            recordUndo("Move Script to Trash", steps, script: script, with: undoManager)
+            if failure == nil, selection == script { selection = nil }
+            await refreshAfterChange()
+            if let failure { show(failure, doing: "move \(script.lastPathComponent) to the Trash") } else { error = nil }
+        }
+    }
+
+    private func recordUndo(_ title: String, _ steps: [UndoStep], script: URL, with undoManager: UndoManager?) {
+        FileUndo.register(JournalEntry(title: title, steps: steps), with: undoManager, on: app.paneFiles) {
+            let change = app.scriptOptions.beginFileChange(for: script)
+            return { entry in
+                guard let entry else {
+                    if let change { app.scriptOptions.finishFileChange(change, save: nil) }
+                    return nil
+                }
+                let (save, inverse, failures) = await Task.detached(priority: .userInitiated) {
+                    let save = change?.savePending()
+                    let (inverse, failures) = Undo.reverse(entry)
+                    return (save, inverse, failures)
+                }.value
+                if let change { app.scriptOptions.finishFileChange(change, save: save) }
+                await refreshAfterChange()
+                if let failure = failures.first {
+                    error = (selection, "Couldn’t finish \(entry.title): \(failure.message)")
+                } else {
+                    error = nil
+                }
+                return inverse
             }
-            if selection == script.url { selection = nil }
-            reload()
-        } catch {
-            show(error, doing: "move \(script.url.lastPathComponent) to the Trash")
         }
     }
 }
@@ -241,27 +496,19 @@ struct ScriptsPane: View {
 struct ScriptEditor: View {
     static let defaultSymbol = "chevron.left.forwardslash.chevron.right"
 
+    let app: AppModel
     let script: Script
-    let onError: (String?) -> Void
-    @State private var manifest: ScriptManifest
     @Environment(\.undoManager) private var undoManager
     @AppStorage("showsScriptEnvironment") private var showsEnvironment = false
-    @State private var extensions: String
+    @State private var extensionsDraft: String?
     /// Kept by the pane, so File ▸ Choose Script Icon… can open the picker.
     @Binding var choosingSymbol: Bool
 
-    init(script: Script, onError: @escaping (String?) -> Void, choosingSymbol: Binding<Bool>) {
-        self.script = script
-        self.onError = onError
-        _choosingSymbol = choosingSymbol
-        // Options that couldn't be saved come back as they were left, not as last saved.
-        let manifest = AppModel.current?.unsavedScriptManifests[script.url] ?? script.manifest
-        _manifest = State(initialValue: manifest)
-        _extensions = State(initialValue: (manifest.extensions ?? []).joined(separator: ", "))
-    }
-
-    static func manifestURL(for script: Script) -> URL {
-        script.url.deletingLastPathComponent().appending(path: script.url.lastPathComponent + ".json")
+    private var manifest: ScriptManifest {
+        get { app.scriptOptions.draft(for: script.url) ?? script.manifest }
+        nonmutating set {
+            app.scriptOptions.change(newValue, from: manifest, for: script.url, undoManager: undoManager)
+        }
     }
 
     var body: some View {
@@ -279,9 +526,7 @@ struct ScriptEditor: View {
                         }
                     }
                     VStack(alignment: .trailing, spacing: 3) {
-                        TextField("File types", text: $extensions, prompt: .hint("Any"))
-                            .onSubmit(saveExtensions)
-                            .onChange(of: extensions) { saveExtensions() }
+                        TextField("File types", text: extensionBinding, prompt: .hint("Any"))
                             .accessibilityIdentifier("script-extensions")
                         Text("Leave empty for any file, or list extensions such as jpg, png.")
                             .font(.caption).foregroundStyle(Color.secondaryText)
@@ -329,24 +574,22 @@ struct ScriptEditor: View {
             .readableWidth(640)
         }
         // File ▸ Use Default Script Icon, Script Shows For/In and Script Output Window, from the menu bar.
-        .onChange(of: AppModel.current?.paneRequest) {
-            switch AppModel.current?.paneRequest {
+        .onChange(of: app.paneRequest) {
+            guard app.scriptSelection == script.url else { return }
+            switch app.paneRequest {
             case .useDefaultIcon: manifest.symbol = nil
             case let .outputWindow(always)?: manifest.showOutput = always ? true : nil
             case let .scriptRequirement(requirement)?: manifest.requires = requirement
             case let .scriptMenu(kind)?: menuBinding(kind).wrappedValue.toggle()
-            case .saveScriptOptions?: save()
+            case .saveScriptOptions?: app.scriptOptions.retry(script.url)
             default: return
             }
-            AppModel.current?.paneRequest = nil
+            app.paneRequest = nil
         }
-        .onChange(of: manifest) { old, _ in
-            save()
-            // Edit ▸ Undo puts the options back; undoing sets manifest, which registers Redo.
-            undoManager?.registerUndo(withTarget: UndoBox.shared) { _ in
-                MainActor.assumeIsolated { manifest = old }
+        .onChange(of: manifest.extensions) { _, value in
+            if let extensionsDraft, Self.parseExtensions(extensionsDraft) != value {
+                self.extensionsDraft = nil
             }
-            undoManager?.setActionName("Change Script Options")
         }
     }
 
@@ -359,7 +602,7 @@ struct ScriptEditor: View {
             .help("Choose the icon shown in Finder’s menu")
             .accessibilityLabel("Choose icon")
             .popover(isPresented: $choosingSymbol, arrowEdge: .bottom) {
-                SymbolPicker(symbol: $manifest.symbol)
+                SymbolPicker(symbol: Binding(get: { manifest.symbol }, set: { manifest.symbol = $0 }))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Title in Finder’s menu").font(.caption).foregroundStyle(Color.secondaryText)
@@ -426,33 +669,18 @@ struct ScriptEditor: View {
         (manifest.menus ?? MenuKind.allCases) == [kind]
     }
 
-    private func saveExtensions() {
-        let list = extensions.split(whereSeparator: { $0 == "," || $0 == " " })
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased() }
-            .filter { !$0.isEmpty }
-        let value = list.isEmpty ? nil : list
-        if manifest.extensions != value { manifest.extensions = value }
+    private var extensionBinding: Binding<String> {
+        Binding(get: { extensionsDraft ?? (manifest.extensions ?? []).joined(separator: ", ") }, set: { text in
+            extensionsDraft = text
+            manifest.extensions = Self.parseExtensions(text)
+        })
     }
 
-    private func save() {
-        let url = Self.manifestURL(for: script)
-        do {
-            if manifest == ScriptManifest() {
-                if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-                    try FileManager.default.removeItem(at: url)
-                }
-            } else {
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(manifest).write(to: url, options: .atomic)
-            }
-            onError(nil)
-            AppModel.current?.unsavedScriptManifests[script.url] = nil
-        } catch {
-            let problem = Problem(error)
-            onError("Couldn’t save \(url.lastPathComponent)’s options: \(problem.message) \(problem.advice)")
-            AppModel.current?.unsavedScriptManifests[script.url] = manifest
-        }
+    private static func parseExtensions(_ text: String) -> [String]? {
+        let list = text.split(whereSeparator: { $0 == "," || $0 == " " })
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased() }
+            .filter { !$0.isEmpty }
+        return list.isEmpty ? nil : list
     }
 
     private func edit() {
@@ -471,6 +699,16 @@ private struct SymbolPicker: View {
     @MainActor private static var customDraft = ""
     @State private var custom = SymbolPicker.customDraft
     private var customIsSymbol: Bool { NSImage(systemSymbolName: custom, accessibilityDescription: nil) != nil }
+
+    private var customBinding: Binding<String> {
+        Binding(get: { custom }, set: { name in
+            custom = name
+            // Use a valid name as soon as it's typed so clicking away keeps it.
+            let valid = customIsSymbol
+            Self.customDraft = valid ? "" : name
+            if valid { symbol = name }
+        })
+    }
 
     static let symbols = [
         "chevron.left.forwardslash.chevron.right", "terminal", "applescript", "gearshape", "wand.and.stars", "hammer",
@@ -516,14 +754,9 @@ private struct SymbolPicker: View {
             HStack {
                 // A visible label, since the prompt disappears once something is typed.
                 Text("Symbol name:")
-                TextField("Symbol name", text: $custom, prompt: .hint("e.g. tray.full"))
+                TextField("Symbol name", text: customBinding, prompt: .hint("e.g. tray.full"))
                     .labelsHidden()
                     .onSubmit { if customIsSymbol { symbol = custom } }
-                    // Used as soon as it names a symbol, so clicking away doesn't lose it.
-                    .onChange(of: custom) {
-                        Self.customDraft = customIsSymbol ? "" : custom
-                        if customIsSymbol { symbol = custom }
-                    }
                 Button("Default") { symbol = nil }
             }
             if !custom.isEmpty, !customIsSymbol {

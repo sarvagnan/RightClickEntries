@@ -23,14 +23,31 @@ final class CommandRouter {
             return
         }
         log.info("\(String(describing: envelope.action), privacy: .public) from \(String(describing: envelope.menuKind), privacy: .public) with \(envelope.selection.count) selected")
-        Task { await run(envelope) }
+        schedule(envelope)
     }
 
     /// Runs a command that didn’t come through the URL scheme (Services, hotkeys).
     func perform(_ envelope: CommandEnvelope) {
         log.info("\(String(describing: envelope.action), privacy: .public) from Services or a shortcut with \(envelope.selection.count) selected")
         if envelope.needsActivation { NSApp.activate() }
-        Task { await run(envelope) }
+        schedule(envelope)
+    }
+
+    private var pendingFileCommand: Task<Void, Never>?
+
+    private func schedule(_ envelope: CommandEnvelope) {
+        switch envelope.action {
+        case .copyPath, .newFile, .makeSymlink, .toggleFlag, .compareFiles, .runScript, .undo:
+            // Wait for the previous command's main-actor delivery as well as its disk work.
+            // This keeps unique names, Undo history, and clipboard writes in request order.
+            let previous = pendingFileCommand
+            pendingFileCommand = Task {
+                await previous?.value
+                await run(envelope)
+            }
+        default:
+            Task { await run(envelope) }
+        }
     }
 
     private func run(_ envelope: CommandEnvelope) async {
@@ -39,33 +56,43 @@ final class CommandRouter {
         if Edition.isAppStore, envelope.action.touchesFiles {
             let places = items + (envelope.workingFolder.map { [$0] } ?? [])
             let name = items.first?.lastPathComponent ?? envelope.workingFolder?.lastPathComponent ?? "these items"
-            guard app.fileAccess.ensure(places, for: "work on “\(name)”") else { return }
+            guard await app.fileAccess.ensure(places, for: "work on “\(name)”") else { return }
         }
         do {
             switch envelope.action {
             case let .copyPath(style):
-                let text = try PathFormat.format(items, as: style, context: .live())
+                let text = try await Task.detached(priority: .userInitiated) {
+                    try PathFormat.format(items, as: style, context: .live())
+                }.value
                 NSPasteboard.general.clearContents()
                 guard NSPasteboard.general.setString(text, forType: .string) else { throw Failure("Couldn’t write to the clipboard. Try Copy Path again; if it keeps failing, copy something else first, then try again.") }
 
             case let .newFile(template):
                 guard let folder = envelope.workingFolder else { throw Failure("No folder to create the file in. Right-click inside a folder window, or select a folder, then choose New File again.") }
-                let source = MenuConfigStore.templatesURL.appending(path: template)
-                guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else {
-                    throw Failure("The template “\(template)” is gone. Add it again in RightClickEntries ▸ Templates.")
+                let entry = try await fileMutation("New File") {
+                    let source = MenuConfigStore.templatesURL.appending(path: template)
+                    guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else {
+                        throw Failure("The template “\(template)” is gone. Add it again in RightClickEntries ▸ Templates.")
+                    }
+                    let file = try NewFile.create(from: source, in: folder)
+                    return JournalEntry(title: "New File “\(file.lastPathComponent)”",
+                                        steps: [.created(path: PathFormat.posixPath(file))])
                 }
-                let file = try NewFile.create(from: source, in: folder)
-                app.jobs.record(JournalEntry(title: "New File “\(file.lastPathComponent)”",
-                                             steps: [.created(path: PathFormat.posixPath(file))]))
+                app.jobs.record(entry)
 
             case .makeSymlink:
-                let links = try Symlink.create(for: items)
-                app.jobs.record(JournalEntry(title: links.count == 1 ? "Make Symlink “\(links[0].lastPathComponent)”" : "Make \(links.count) Symlinks",
-                                             steps: links.map { .created(path: PathFormat.posixPath($0)) }))
+                let entry = try await fileMutation("Make Symlink") {
+                    let links = try Symlink.create(for: items)
+                    return JournalEntry(title: links.count == 1 ? "Make Symlink “\(links[0].lastPathComponent)”" : "Make \(links.count) Symlinks",
+                                        steps: links.map { .created(path: PathFormat.posixPath($0)) })
+                }
+                app.jobs.record(entry)
 
             case let .toggleFlag(flag):
                 do {
-                    let (_, entry) = try Flags.toggleRecording(flag, on: items)
+                    let entry = try await fileMutation("Change File Flags") {
+                        try Flags.toggleRecording(flag, on: items).entry
+                    }
                     if !entry.steps.isEmpty { app.jobs.record(entry) }
                 } catch let partial as PartialFailure {
                     app.jobs.record(partial.entry)
@@ -114,14 +141,14 @@ final class CommandRouter {
                 try await transfer(items, mode: .move, to: folder)
 
             case let .compareFiles(tool):
-                try compareFiles(items, tool: tool)
+                try await compareFiles(items, tool: tool)
 
             case .compareFolders:
                 guard items.count == 2 else { throw Failure("Select exactly two folders to compare, then choose Compare Folders again.") }
                 showSync(left: items[0], right: items[1])
 
             case let .runScript(path, showsOutput):
-                try runScript(at: path, envelope: envelope, showOutput: showsOutput)
+                try await runScript(at: path, envelope: envelope, showOutput: showsOutput)
 
             case .showSizes:
                 let folder = items.count == 1 && items[0].hasDirectoryPath ? items[0] : envelope.workingFolder
@@ -145,6 +172,12 @@ final class CommandRouter {
         }
     }
 
+    private func fileMutation(_ title: String, work: @escaping @Sendable () throws -> JournalEntry) async throws -> JournalEntry {
+        try await app.jobs.track(title) {
+            try await Task.detached(priority: .userInitiated, operation: work).value
+        }
+    }
+
     // MARK: Phase 2 windows
 
     private func showRename(_ items: [URL]) {
@@ -152,8 +185,9 @@ final class CommandRouter {
         let model = RenameModel(files: items)
         app.windows.busy[id] = { model.isRenaming }
         app.windows.unappliedChanges[id] = {
-            if !model.plan.changes.isEmpty {
-                return "Discard the rename of \(model.plan.changes.count == 1 ? "1 item" : "\(model.plan.changes.count) items")?"
+            let changes = model.previewChangeCount
+            if changes > 0 {
+                return "Discard the rename of \(changes == 1 ? "1 item" : "\(changes) items")?"
             }
             if model.stepsEdited { return "Discard your rename steps?" }
             return NamePopover.hasDraft(model.presetDraftKey) ? "Discard the preset name you were typing?" : nil
@@ -161,19 +195,21 @@ final class CommandRouter {
         app.windows.show(id: id, title: items.count == 1 ? "Batch Rename: \(items[0].lastPathComponent)" : "Batch Rename: \(items.count) Items",
                          size: CGSize(width: 760, height: 600)) {
             RenameView(model: model, onRename: { [app] plan in
-                model.isRenaming = true
-                model.failure = nil
-                let title = plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items"
-                model.renameJobTitle = title
                 Task {
-                    let outcome = await app.jobs.runReporting(title, shownInWindow: true) { _, cancel in
+                    guard !model.isRenaming else { return }
+                    let jobID = UUID()
+                    model.renameJobID = jobID
+                    model.failure = nil
+                    let title = plan.changes.count == 1 ? "Rename" : "Rename \(plan.changes.count) items"
+                    let outcome = await app.jobs.runReporting(title, shownInWindow: true, jobID: jobID) { _, cancel in
                         try Renamer.apply(plan, isCancelled: { cancel.isCancelled })
                     }
-                    model.isRenaming = false
                     model.failure = outcome.failure
-                    if outcome.succeeded { app.windows.close(id) } else { model.updatePlan() }
+                    if !outcome.succeeded { model.refreshPlanAfterRename() }
+                    model.renameJobID = nil
+                    if outcome.succeeded { app.windows.close(id) }
                 }
-            }, onCancel: { [app] in app.windows.close(id) })
+            }, onStop: app.jobs.stop, onCancel: { [app] in app.windows.close(id) })
         }
     }
 
@@ -205,9 +241,25 @@ final class CommandRouter {
             // The window stays open, with its edits, through the administrator prompt and the
             // change; it closes only when the change succeeds.
             PermissionsView(files: items, draft: draft, onApply: { [app] change, owner, group in
-                let ownsAll = items.allSatisfy { (try? FileAttributes.read($0))?.isOwnedByCurrentUser == true }
+                let access: FileAttributes.SecurityAccess
+                do {
+                    let cancel = CancelFlag()
+                    access = try await app.jobs.track("Check permissions", cancel: cancel) {
+                        let access = try await Task.detached(priority: .userInitiated) {
+                            try FileAttributes.permissionAccess(change, owner: owner, group: group, on: items,
+                                                                isCancelled: { cancel.isCancelled })
+                        }.value
+                        if cancel.isCancelled { throw CancellationError() }
+                        return access
+                    }
+                } catch is CancellationError {
+                    return .stopped
+                } catch {
+                    return .failed("Change permissions failed. \(error.localizedDescription)")
+                }
+                if let reason = access.blockingReason { return .failed(reason) }
                 let outcome: JobCenter.Outcome
-                if ownsAll, owner == nil, group == nil {
+                if access == .ordinary {
                     outcome = await app.jobs.runReporting("Change permissions", shownInWindow: true) { _, cancel in
                         try FileAttributes.setPermissions(change, on: items, isCancelled: { cancel.isCancelled })
                     }
@@ -215,7 +267,7 @@ final class CommandRouter {
                     let what = items.count == 1 ? items[0].lastPathComponent : "\(items.count) items"
                     outcome = await app.jobs.runReporting("Change permissions", shownInWindow: true, canStop: false) { _, _ in
                         let (commands, undo) = try FileAttributes.adminPermissionCommands(change, owner: owner, group: group, on: items)
-                        try Admin.run(commands, reason: "RightClickEntries needs to change the owner or permissions of \(what).")
+                        try await Admin.run(commands, reason: "RightClickEntries needs to change the owner or permissions of \(what).")
                         return JournalEntry(title: "Change Permissions of \(what)", steps: [], adminUndo: undo, adminRedo: commands)
                     }
                 }
@@ -236,7 +288,7 @@ final class CommandRouter {
             guard password != nil else { return }
         }
         await app.jobs.run("Compress \(count(items, "item"))") { [password] _, cancel in
-            try Archiver.compress(items, format: format, password: password, isCancelled: { cancel.isCancelled }).1
+            try await Archiver.compressAsync(items, format: format, password: password, isCancelled: { cancel.isCancelled }).1
         }
     }
 
@@ -245,7 +297,7 @@ final class CommandRouter {
             let needsPassword = CancelFlag()
             await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
                 do {
-                    return try Archiver.expand(archive, isCancelled: { cancel.isCancelled }).1
+                    return try await Archiver.expandAsync(archive, isCancelled: { cancel.isCancelled }).1
                 } catch let error as ArchiveError where Self.looksPasswordProtected(error) {
                     needsPassword.cancel()  // used as a plain flag here
                     return nil
@@ -264,7 +316,7 @@ final class CommandRouter {
                                                            message: "Enter its password to expand it.", action: "Expand",
                                                            confirm: false) else { return }
         await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
-            try Archiver.expand(archive, password: password, isCancelled: { cancel.isCancelled }).1
+            try await Archiver.expandAsync(archive, password: password, isCancelled: { cancel.isCancelled }).1
         }
     }
 
@@ -281,39 +333,39 @@ final class CommandRouter {
             guard let chosen = await app.windows.chooseFolder(prompt: mode.verb,
                                                                message: "\(mode.verb) \(count(items, "item")) to:") else { return }
             // Choosing it in the panel grants access; keep it for the recent-folders menu.
-            app.fileAccess.add(chosen)
+            await app.fileAccess.add(chosen)
             folder = chosen
         }
-        guard app.fileAccess.ensure([folder], for: "\(mode.verb.lowercased()) items to “\(folder.lastPathComponent)”") else { return }
-        var plan = try Transfer.plan(items, into: folder, mode: mode)
+        guard await app.fileAccess.ensure([folder], for: "\(mode.verb.lowercased()) items to “\(folder.lastPathComponent)”") else { return }
+        var plan: TransferPlan
+        do {
+            plan = try await app.jobs.planTransfer(items, into: folder, mode: mode)
+        } catch is CancellationError {
+            return
+        }
         plan.verify = UserDefaults.standard.bool(forKey: AppModel.verifyCopiesKey)
         app.rememberFolder(folder)
         if plan.conflicts.isEmpty {
-            await runTransfer(plan)
+            let attempt = await app.jobs.runTransfer(plan)
+            if attempt.hasChanges, let retry = attempt.retry {
+                showTransferWindow(retry, message: attempt.outcome.interruptionMessage)
+            }
             return
         }
+        showTransferWindow(plan)
+    }
+
+    private func showTransferWindow(_ plan: TransferPlan, message: String? = nil) {
         let id = "transfer-\(UUID().uuidString)"
         let draft = DraftState()
         app.windows.unappliedChanges[id] = { draft.question }
         app.windows.busy[id] = { draft.busy }
-        app.windows.show(id: id, title: "\(mode.verb) To: \(folder.lastPathComponent)", size: CGSize(width: 580, height: 420)) {
-            // The window keeps the choices until the transfer succeeds.
-            TransferConflictView(plan: plan, draft: draft, onStart: { [weak self, app] plan in
-                let outcome = await self?.runTransfer(plan, shownInWindow: true) ?? .stopped
-                if outcome.succeeded { app.windows.close(id) }
-                return outcome
+        app.windows.show(id: id, title: "\(plan.mode.verb) To: \(plan.folder.lastPathComponent)", size: CGSize(width: 580, height: 420)) {
+            TransferConflictView(plan: plan, draft: draft, message: message, onStart: { [app] plan in
+                let attempt = await app.jobs.runTransfer(plan, shownInWindow: true)
+                if attempt.outcome.succeeded { app.windows.close(id) }
+                return attempt
             }, onCancel: { [app] in app.windows.close(id) })
-        }
-    }
-
-    @discardableResult
-    private func runTransfer(_ plan: TransferPlan, shownInWindow: Bool = false) async -> JobCenter.Outcome {
-        let total = max(Transfer.totalBytes(plan.items.map(\.source)), 1)
-        let what = plan.items.count == 1 ? plan.items[0].source.lastPathComponent : "\(plan.items.count) items"
-        return await app.jobs.runReporting("\(plan.mode == .copy ? "Copying" : "Moving") \(what)", shownInWindow: shownInWindow) { progress, cancel in
-            let result = try Transfer.apply(plan, progress: { progress(Double($0) / Double(total)) },
-                                            isCancelled: { cancel.isCancelled })
-            return result.entry
         }
     }
 
@@ -322,23 +374,31 @@ final class CommandRouter {
     /// Compare tools keep running after we start them; hold on until they exit.
     private var running: Set<Process> = []
 
-    private func compareFiles(_ items: [URL], tool: String) throws {
+    private func compareFiles(_ items: [URL], tool: String) async throws {
         guard items.count == 2 else { throw Failure("Select exactly two files to compare, then choose Compare Files again.") }
-        let command = CompareTool.allCases.first { $0.executable == tool }?.command(items[0], items[1])
-            ?? ArchiveCommand(executable: tool, arguments: items.map { PathFormat.posixPath($0) })
-        guard FileManager.default.isExecutableFile(atPath: command.executable) else {
-            throw Failure("The compare tool at \(tool) is missing. Pick another in Settings.")
-        }
         let process = Process()
-        process.executableURL = URL(filePath: command.executable)
-        process.arguments = command.arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
         process.terminationHandler = { [weak self] finished in
             Task { @MainActor in self?.running.remove(finished) }
         }
-        try process.run()
+        // A short-lived process can finish before the worker's result reaches the main actor.
         running.insert(process)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                let command = CompareTool.allCases.first { $0.executable == tool }?.command(items[0], items[1])
+                    ?? ArchiveCommand(executable: tool, arguments: items.map { PathFormat.posixPath($0) })
+                guard FileManager.default.isExecutableFile(atPath: command.executable) else {
+                    throw Failure("The compare tool at \(tool) is missing. Pick another in Settings.")
+                }
+                process.executableURL = URL(filePath: command.executable)
+                process.arguments = command.arguments
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                try process.run()
+            }.value
+        } catch {
+            running.remove(process)
+            throw error
+        }
     }
 
     private func showSync(left: URL, right: URL) {
@@ -349,17 +409,14 @@ final class CommandRouter {
         app.windows.busy[id] = { model.syncing }
         // Rows left out of the sync or a changed direction are choices worth asking about on close.
         app.windows.unappliedChanges[id] = {
-            guard model.synced == nil, !model.actions.isEmpty,
-                  model.actions.contains(where: { !$0.enabled }) || model.direction != .leftToRight else { return nil }
+            guard model.synced == nil, !model.rows.isEmpty,
+                  model.enabledCount != model.rows.count || model.direction != .leftToRight else { return nil }
             return "Discard your choices for this sync?"
         }
         app.windows.show(id: id, title: "Compare Folders: \(left.lastPathComponent) and \(right.lastPathComponent)",
                          size: CGSize(width: 820, height: 560)) {
             SyncView(model: model, onApply: { [app] model in
-                guard !model.syncing else { return }
-                let (actions, left, right) = (model.actions, model.left, model.right)
-                model.failure = nil
-                model.syncing = true
+                guard let (actions, left, right) = model.beginSync() else { return }
                 Task {
                     let outcome = await app.jobs.runReporting("Sync \(left.lastPathComponent) and \(right.lastPathComponent)", shownInWindow: true) { _, cancel in
                         try FolderCompare.apply(actions, left: left, right: right, isCancelled: { cancel.isCancelled })
@@ -369,19 +426,25 @@ final class CommandRouter {
                     // rows the person left out stay left out.
                     await model.scan()
                     // Says what happened, rather than an empty list that looks as if nothing did.
-                    if outcome.succeeded { model.synced = actions.count }
+                    if outcome.succeeded { model.synced = actions.count(where: \.enabled) }
                     model.failure = outcome.failure
                 }
             })
         }
     }
 
-    private func runScript(at path: String, envelope: CommandEnvelope, showOutput: Bool) throws {
-        guard let script = ScriptCatalog.load().first(where: { PathFormat.posixPath($0.url) == PathFormat.posixPath(URL(filePath: path)) }) else {
-            throw Failure("The script \(URL(filePath: path).lastPathComponent) is gone. Choose it again in RightClickEntries ▸ Scripts, or check the Scripts folder.")
-        }
-        let command = ScriptCatalog.command(for: script, envelope: envelope)
-        let model = ScriptOutputModel(title: script.title)
+    private func runScript(at path: String, envelope: CommandEnvelope, showOutput: Bool) async throws {
+        let (script, command) = try await Task.detached(priority: .userInitiated) {
+            let requested = URL(filePath: path)
+            let requestedPath = PathFormat.posixPath(requested)
+            guard let script = ScriptCatalog.load().first(where: { PathFormat.posixPath($0.url) == requestedPath }) else {
+                throw Failure("The script \(requested.lastPathComponent) is gone. Choose it again in RightClickEntries ▸ Scripts, or check the Scripts folder.")
+            }
+            return (script, ScriptCatalog.command(for: script, envelope: envelope))
+        }.value
+        let usesUserScriptTask = Edition.isAppStore
+        // The system script task has a completion callback but no Stop API.
+        let model = ScriptOutputModel(title: script.title, canStop: !usesUserScriptTask)
         let id = "script-\(UUID().uuidString)"
         func showWindow() {
             app.windows.show(id: id, title: script.title, size: CGSize(width: 640, height: 400)) { ScriptOutputView(model: model) }
@@ -389,19 +452,16 @@ final class CommandRouter {
         if showOutput { showWindow() }
         let cancel = model.cancel
         Task { [app] in
-            let output: @Sendable (String) -> Void = { chunk in Task { @MainActor in model.append(chunk) } }
-            // A running script shows in progress with Stop, and Quit asks about it.
+            // Keep tracking the script for Progress and Finish and Quit until the runner returns.
             let result = await app.jobs.track(script.title, cancel: cancel, showsProgress: !showOutput) {
-                if Edition.isAppStore {
-                    let paths = envelope.items.map { PathFormat.posixPath($0) }
-                    return await Task.detached { () async -> Result<Int32, any Error> in
-                        do { return .success(try await UserScriptRunner.run(script, paths: paths, output: output)) } catch { return .failure(error) }
-                    }.value
+                await model.collectOutput { output in
+                    if usesUserScriptTask {
+                        let paths = envelope.items.map { PathFormat.posixPath($0) }
+                        return try await UserScriptRunner.run(script, paths: paths, output: output)
+                    }
+                    return try await ScriptRunner.runAsync(command, output: output, isCancelled: { cancel?.isCancelled == true })
                 }
-                return await Task.detached { Result { try ScriptRunner.run(command, output: output, isCancelled: { cancel.isCancelled }) } }.value
             }
-            // Let queued output land before reporting.
-            await Task.yield()
             switch result {
             case let .success(status):
                 model.finish(status)
@@ -413,7 +473,6 @@ final class CommandRouter {
                 model.finish(nil, cancelled: true)
             case let .failure(error):
                 model.finish(nil)
-                model.append(error.localizedDescription)
                 if !showOutput { showWindow() }
                 fail(alertIfSilenced: false, "Couldn’t run \(script.title): \(error.localizedDescription)")
             }
@@ -422,35 +481,24 @@ final class CommandRouter {
 
     private func showSizes(_ folder: URL) {
         let id = "sizes-\(PathFormat.posixPath(folder))"
+        if app.windows.isOpen(id) {
+            app.windows.bringForward(id)
+            return
+        }
         let model = SizeBrowserModel(root: folder)
         app.windows.busy[id] = { model.trashing }
-        app.windows.show(id: id, title: "Show Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560)) {
+        app.windows.show(id: id, title: "Show Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560),
+                         onClose: { model.dismiss() }) {
             SizeBrowserView(model: model, onTrash: { [app] nodes in
-                guard !model.trashing else { return }
+                guard !nodes.isEmpty, !model.scanning, !model.trashing else { return }
                 let title = "Move \(nodes.count == 1 ? nodes[0].name : "\(nodes.count) Items") to the Trash"
                 model.failure = nil
                 model.trashing = true
                 Task {
                     defer { model.trashing = false }
-                    let outcome = await app.jobs.runReporting(title, shownInWindow: true, canStop: false) { _, _ in
-                        var steps: [UndoStep] = []
-                        for node in nodes {
-                            var trashed: NSURL?
-                            do {
-                                try FileManager.default.trashItem(at: node.url, resultingItemURL: &trashed)
-                            } catch {
-                                guard !steps.isEmpty else { throw error }
-                                throw PartialFailure(entry: JournalEntry(title: title, steps: steps), underlying: error)
-                            }
-                            if let trashed = trashed as URL? {
-                                steps.append(.trashed(original: node.path, trashedAt: trashed.path(percentEncoded: false)))
-                            }
-                        }
-                        return JournalEntry(title: title, steps: steps)
-                    }
-                    model.failure = outcome.failure
-                    // Drop what actually went (all of it, or up to a failure).
-                    model.removed(nodes.filter { !FileManager.default.fileExists(atPath: $0.path) })
+                    let result = await app.jobs.runSizeTrash(nodes, title: title)
+                    model.failure = result.failure
+                    model.removed(result.moved)
                 }
             })
         }
@@ -466,27 +514,23 @@ final class CommandRouter {
         let model = ACLModel(url: item)
         app.windows.show(id: id, title: "Access Control: \(item.lastPathComponent)", size: CGSize(width: 760, height: 560)) {
             ACLView(model: model, onApply: { [app] model in
-                let (entries, previous, url) = (model.entries, model.original, model.url)
+                guard model.canApply, let snapshot = model.snapshot else { return }
+                let (entries, url) = (model.entries, model.url)
                 model.applying = true
                 model.failure = nil
                 Task {
                     defer { model.applying = false }
-                    let denied = CancelFlag()  // set when the ACL can only be changed as root
-                    var outcome = await app.jobs.runReporting("Change ACL", shownInWindow: true, canStop: false) { _, _ in
-                        do {
-                            return try ACL.write(entries, to: url)
-                        } catch let error as ACLError where error.description.contains("not permitted") {
-                            denied.cancel()
-                            return nil
+                    let outcome = await app.jobs.runReporting("Change ACL", shownInWindow: true, canStop: false) { _, _ in
+                        if let reason = FileAttributes.securityAccess(on: url).blockingReason {
+                            throw Failure(reason)
                         }
-                    }
-                    if denied.isCancelled {
-                        let path = PathFormat.posixPath(url)
-                        outcome = await app.jobs.runReporting("Change ACL as administrator", shownInWindow: true, canStop: false) { _, _ in
-                            let apply = Admin.replaceACL(entries, path: path)
-                            try Admin.run(apply, reason: "RightClickEntries needs to change the access control list of \(url.lastPathComponent).")
-                            return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [],
-                                                 adminUndo: Admin.replaceACL(previous, path: path), adminRedo: apply)
+                        do {
+                            return try ACL.write(entries, to: url, expecting: snapshot)
+                        } catch let error as ACLError where error.requiresAdministrator {
+                            guard !Edition.isAppStore else {
+                                throw Failure("\(error.description). The App Store edition can’t request administrator access.")
+                            }
+                            return try await Admin.applyACL(entries, to: url, expecting: snapshot)
                         }
                     }
                     // A failure or a dismissed prompt keeps the edits, ready to try again.
@@ -495,7 +539,9 @@ final class CommandRouter {
                     // Apply no longer apply. A failure keeps them undoable.
                     if outcome.succeeded {
                         model.undoManager?.removeAllActions(withTarget: UndoBox.shared)
-                        model.reload()
+                        await model.reload()
+                    } else {
+                        await model.refreshWriteAccess()
                     }
                 }
             })
@@ -516,8 +562,9 @@ final class CommandRouter {
 
     // MARK: Reporting
 
-    private struct Failure: Error {
+    private struct Failure: LocalizedError {
         let message: String
+        var errorDescription: String? { message }
         init(_ message: String) { self.message = message }
     }
 

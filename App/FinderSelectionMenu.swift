@@ -1,3 +1,4 @@
+import AppKit
 import RightClickEntriesCore
 import SwiftUI
 
@@ -12,19 +13,24 @@ struct FinderSelectionMenu: View {
     var flat = false
 
     var body: some View {
-        let context = app.publisher.currentContext()
+        let terminal = app.publisher.currentContext().terminal
+        let nodesByBuiltIn = app.publisher.finderSelectionNodes()
+        let shortcuts: [MenuAction: KeyboardShortcut] = Dictionary(uniqueKeysWithValues: app.hotKeys.combos.compactMap { command, combo in
+            guard let action = command.action(terminal: terminal), let shortcut = combo.keyboardShortcut else { return nil }
+            return (action, shortcut)
+        })
         // Groups as in the Command Guide, set apart by separators. No section headings: macOS
         // draws menu headings too faint to read (about 2:1).
         ForEach(Array(BuiltIn.Group.allCases.enumerated()), id: \.offset) { index, group in
             if index > 0 { Divider() }
-            let nodes = BuiltIn.allCases.filter { $0.group == group }.flatMap { MenuLayout.nodes(for: $0, context) }
+            let nodes = BuiltIn.allCases.filter { $0.group == group }.flatMap { nodesByBuiltIn[$0] ?? [] }
             if flat {
                 ForEach(Array(Self.flatten(nodes).enumerated()), id: \.offset) { _, item in
-                    FinderSelectionItem(node: .entry(item.entry), app: app, title: item.title)
+                    FinderSelectionItem(node: .entry(item.entry), app: app, shortcuts: shortcuts, title: item.title)
                 }
             } else {
                 ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
-                    FinderSelectionItem(node: node, app: app)
+                    FinderSelectionItem(node: node, app: app, shortcuts: shortcuts)
                 }
             }
         }
@@ -59,14 +65,9 @@ extension FinderSelectionMenu {
 private struct FinderSelectionItem: View {
     let node: MenuNode
     let app: AppModel
+    let shortcuts: [MenuAction: KeyboardShortcut]
     /// The entry's title as shown, when it differs from its own (a flattened submenu's).
     var title: String? = nil
-
-    private func shortcut(for action: MenuAction) -> KeyboardShortcut? {
-        let terminal = app.publisher.terminal
-        guard let (_, combo) = app.hotKeys.combos.first(where: { $0.key.action(terminal: terminal) == action }) else { return nil }
-        return combo.keyboardShortcut
-    }
 
     var body: some View {
         switch node {
@@ -75,11 +76,11 @@ private struct FinderSelectionItem: View {
                 if let symbol = entry.symbolName { Label(title ?? entry.title, systemImage: symbol) } else { Text(title ?? entry.title) }
             }
             // The global shortcut set for this command in Settings, shown where the command is.
-            .keyboardShortcut(shortcut(for: entry.action))
+            .keyboardShortcut(shortcuts[entry.action])
         case let .submenu(title, symbol, children):
             Menu {
                 ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-                    AnyView(FinderSelectionItem(node: child, app: app))
+                    AnyView(FinderSelectionItem(node: child, app: app, shortcuts: shortcuts))
                 }
             } label: {
                 if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
@@ -88,7 +89,7 @@ private struct FinderSelectionItem: View {
             Divider()
         case let .group(_, _, children):
             ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-                AnyView(FinderSelectionItem(node: child, app: app))
+                AnyView(FinderSelectionItem(node: child, app: app, shortcuts: shortcuts))
             }
         }
     }
@@ -97,13 +98,99 @@ private struct FinderSelectionItem: View {
 extension AppModel {
     /// Runs a command on Finder's selection (or, with nothing selected, its front window's
     /// folder), as the global keyboard shortcuts do.
-    func runOnFinderSelection(_ action: MenuAction, title: String) {
-        do {
-            let (selection, folder) = try HotKeyCenter.finderSelection()
-            router.perform(CommandEnvelope(action: action, menuKind: selection.isEmpty ? .container : .items,
-                                           selection: selection, folder: folder))
-        } catch {
-            Notifier.post("\(title): \(error.localizedDescription)")
+    func runOnFinderSelection(_ resolveAction: @autoclosure @escaping @Sendable () -> MenuAction?, title: String) {
+        FinderSelection.queue.async {
+            guard let action = resolveAction() else { return }
+            let result = Result { try FinderSelection.query() }
+            DispatchQueue.main.async {
+                switch result {
+                case let .success(selection):
+                    self.router.perform(CommandEnvelope(action: action,
+                                                        menuKind: selection.paths.isEmpty ? .container : .items,
+                                                        selection: selection.paths, folder: selection.folder))
+                case let .failure(error):
+                    Notifier.post("\(title): \(error.localizedDescription)")
+                }
+            }
         }
+    }
+}
+
+/// Finder queries can wait for an Automation decision. NSAppleScript must run on a
+/// process's main thread, so run it in a headless invocation of the same signed app.
+struct FinderSelection: Codable, Sendable {
+    static let workerArgument = "--finder-selection-worker"
+    // Keep queries in the order requested and avoid overlapping Automation requests.
+    fileprivate static let queue = DispatchQueue(label: "com.sarvagnan.RightClickEntries.finder-selection", qos: .userInitiated)
+
+    let paths: [String]
+    let folder: String
+
+    private enum Reply: Codable {
+        case selection(FinderSelection)
+        case failure(String)
+    }
+
+    private struct QueryError: LocalizedError {
+        var message = "Finder didn’t answer."
+
+        var errorDescription: String? {
+            "Couldn’t get Finder’s selection: \(message) Allow RightClickEntries under System Settings ▸ Privacy & Security ▸ Automation."
+        }
+    }
+
+    fileprivate static func query() throws -> FinderSelection {
+        guard let executable = Bundle.main.executableURL else { throw QueryError() }
+        let worker = Process()
+        let output = Pipe()
+        worker.executableURL = executable
+        worker.arguments = [workerArgument]
+        worker.standardOutput = output
+        let reply: Reply
+        do {
+            try worker.run()
+            // Drain the pipe before waiting for exit, including for large selections.
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            worker.waitUntilExit()
+            guard worker.terminationStatus == EXIT_SUCCESS else { throw QueryError() }
+            reply = try JSONDecoder().decode(Reply.self, from: data)
+        } catch {
+            throw QueryError()
+        }
+        switch reply {
+        case let .selection(selection): return selection
+        case let .failure(message): throw QueryError(message: message)
+        }
+    }
+
+    @MainActor static func writeWorkerReply() -> Int32 {
+        guard !Edition.isAppStore else { return EXIT_FAILURE }
+        do {
+            try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(scriptReply()))
+            return EXIT_SUCCESS
+        } catch {
+            return EXIT_FAILURE
+        }
+    }
+
+    @MainActor private static func scriptReply() -> Reply {
+        let source = """
+        tell application "Finder"
+            set selectedPaths to {}
+            repeat with anItem in (selection as alias list)
+                set end of selectedPaths to POSIX path of anItem
+            end repeat
+            return {selectedPaths, POSIX path of (insertion location as alias)}
+        end tell
+        """
+        var error: NSDictionary?
+        guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error),
+              let selectedPaths = result.atIndex(1),
+              let folder = result.atIndex(2)?.stringValue else {
+            return .failure(error?[NSAppleScript.errorMessage] as? String ?? "Finder didn’t answer.")
+        }
+        let paths = (0..<selectedPaths.numberOfItems).compactMap { selectedPaths.atIndex($0 + 1)?.stringValue }
+        guard paths.count == selectedPaths.numberOfItems else { return .failure("Finder didn’t answer.") }
+        return .selection(FinderSelection(paths: paths, folder: folder))
     }
 }

@@ -5,56 +5,138 @@ import SwiftUI
 @MainActor @Observable
 final class ACLModel {
     let url: URL
-    let isFolder: Bool
+    private(set) var isFolder: Bool
     var entries: [ACLEntry] = [] {
         didSet { registerUndo(from: oldValue) }
     }
-    private(set) var original: [ACLEntry] = []
+    private var original: [ACLEntry] = []
+    private(set) var snapshot: ACL.Snapshot?
     /// The users and groups to choose from, loaded after the window opens: reading the
     /// directory takes long enough to delay the window.
     private(set) var principals: [ACLPrincipal] = []
     private(set) var error: String?
-    var selection: ACLEntry.ID?
-    var accessUser: ACLPrincipal?
+    var selection: ACLEntry.ID? {
+        didSet {
+            if selection != oldValue { selectionVersion &+= 1 }
+        }
+    }
+    private(set) var accessUser: ACLPrincipal?
     private(set) var access: [ACL.Access] = []
+    private(set) var accessError: String?
+    private(set) var accessLoading = false
+    private var loaded = false
+    private var reloading = false
+    private var currentUser: ACLPrincipal?
+    private var addTask: Task<Void, Never>?
+    @ObservationIgnored private var selectionVersion = 0
+    @ObservationIgnored private var accessTask: Task<Void, Never>?
 
     init(url: URL) {
         self.url = url
-        isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? url.hasDirectoryPath
-        needsAdmin = (try? FileAttributes.read(url))?.isOwnedByCurrentUser == false
-        accessUser = ACL.user(named: NSUserName())
-        reload()
-        Task { [weak self] in
-            let loaded = await Task.detached(priority: .userInitiated) { ACL.principals() }.value
-            self?.principals = loaded
-        }
+        isFolder = url.hasDirectoryPath
     }
 
     /// True while Apply is running (and asking for an administrator).
     var applying = false
     /// Why the last Apply failed, shown in the window until the next try.
     var failure: String?
-    /// The item isn't the person's own, so Apply asks for an administrator.
-    let needsAdmin: Bool
+    private(set) var writeAccess: FileAttributes.SecurityAccess = .ordinary
+    private(set) var checkingWriteAccess = false
 
     var hasChanges: Bool { entries.map(comparable) != original.map(comparable) }
+    var loadingEntries: Bool { !loaded || reloading }
+    var editingDisabled: Bool { loadingEntries || applying }
+    var canAdd: Bool { !editingDisabled && addTask == nil }
+    var canApply: Bool {
+        !editingDisabled && !checkingWriteAccess && addTask == nil && snapshot != nil && hasChanges && writeAccess.blockingReason == nil
+    }
 
     /// Entries compared without their random ids.
     private func comparable(_ entry: ACLEntry) -> String {
         "\(entry.allow)|\(entry.principal.uuid)|\(entry.permissions.map(\.rawValue).sorted())|\(entry.inheritance.map(\.rawValue).sorted())|\(entry.inherited)"
     }
 
-    func reload() {
-        restoring = true
-        defer { restoring = false }
-        do {
-            entries = try ACL.read(url)
+    func load() async {
+        if !loaded {
+            await reload()
+        } else if accessTask == nil && access.isEmpty && accessError == nil {
+            refreshAccess()
+        }
+    }
+
+    func loadPrincipals() async {
+        guard principals.isEmpty, let list = try? await Self.readOffMain({ ACL.principals() }),
+              !Task.isCancelled else { return }
+        principals = list
+    }
+
+    func reload() async {
+        guard !reloading else { return }
+        reloading = true
+        clearAccess()
+        defer {
+            reloading = false
+            if !Task.isCancelled { refreshAccess() }
+        }
+        let url = url
+        let initial = !loaded
+        let previousEntries = entries
+        guard let result = try? await Self.readOffMain({
+            let metadata: (isFolder: Bool, user: ACLPrincipal?)? = if initial {
+                ((try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? url.hasDirectoryPath,
+                 ACL.user(named: NSUserName()))
+            } else {
+                nil
+            }
+            return (metadata: metadata, acl: Result { try ACL.inspect(url) }, writeAccess: FileAttributes.securityAccess(on: url))
+        }), !Task.isCancelled else { return }
+        if let metadata = result.metadata {
+            isFolder = metadata.isFolder
+            currentUser = metadata.user
+            if accessUser == nil { accessUser = metadata.user }
+        }
+        writeAccess = result.writeAccess
+        loaded = true
+        switch result.acl {
+        case let .success((entries, snapshot)):
+            guard self.entries == previousEntries else {
+                self.snapshot = nil
+                error = "The entries changed while Access Control was reloading. Reopen Access Control to review the saved entries."
+                return
+            }
+            restoring = true
+            self.entries = entries
+            restoring = false
             original = entries
+            self.snapshot = snapshot
             error = nil
-        } catch {
+        case let .failure(error):
+            snapshot = nil
             self.error = "Couldn’t read its access control list: \(error). Check that \(url.lastPathComponent) still exists and that you can read it, then choose Access Control again."
         }
-        computeAccess()
+    }
+
+    func refreshWriteAccess() async {
+        guard !checkingWriteAccess else { return }
+        checkingWriteAccess = true
+        defer { checkingWriteAccess = false }
+        let url = url
+        if let access = try? await Self.readOffMain({ FileAttributes.securityAccess(on: url) }), !Task.isCancelled {
+            writeAccess = access
+        }
+    }
+
+    private static func readOffMain<Value: Sendable>(_ read: @escaping @Sendable () -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        let query = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return read()
+        }
+        return try await withTaskCancellationHandler {
+            try await query.value
+        } onCancel: {
+            query.cancel()
+        }
     }
 
     /// Edit ▸ Undo for changes to the entries before Apply.
@@ -75,15 +157,33 @@ final class ACLModel {
     }
 
     func add() {
-        guard let me = ACL.user(named: NSUserName()) else { return }
-        let entry = ACLEntry(allow: true, principal: me, permissions: ACLPermission.readOnly)
+        guard canAdd else { return }
+        if let currentUser {
+            appendEntry(for: currentUser, select: true)
+            return
+        }
+        // Retry if the current account couldn’t be resolved when the window opened.
+        let previousSelectionVersion = selectionVersion
+        addTask = Task { [weak self] in
+            let user = try? await Self.readOffMain { ACL.user(named: NSUserName()) }
+            guard let self, !Task.isCancelled else { return }
+            addTask = nil
+            guard let user, !editingDisabled else { return }
+            currentUser = user
+            appendEntry(for: user, select: selectionVersion == previousSelectionVersion)
+        }
+    }
+
+    private func appendEntry(for user: ACLPrincipal, select: Bool) {
+        let entry = ACLEntry(allow: true, principal: user, permissions: ACLPermission.readOnly)
         entries.append(entry)
-        selection = entry.id
+        if select { selection = entry.id }
     }
 
     /// Removes the entry with `id` (the selected one by default); a right-clicked entry other
     /// than the selected one goes without changing the selection.
     func remove(_ id: ACLEntry.ID? = nil) {
+        guard !editingDisabled else { return }
         let target = id ?? selection
         entries.removeAll { $0.id == target }
         if selection == target { selection = nil }
@@ -97,7 +197,8 @@ final class ACLModel {
     }
 
     func move(_ id: ACLEntry.ID? = nil, by offset: Int) {
-        guard canMove(id, by: offset), let index = entries.firstIndex(where: { $0.id == (id ?? selection) }) else { return }
+        guard !editingDisabled, let index = entries.firstIndex(where: { $0.id == (id ?? selection) }),
+              entries.indices.contains(index + offset) else { return }
         entries.swapAt(index, index + offset)
     }
 
@@ -113,19 +214,51 @@ final class ACLModel {
 
     /// Changes the selected entry (the Access menu's routes to the entry editor).
     func editSelected(_ change: (inout ACLEntry) -> Void) {
-        guard let index = entries.firstIndex(where: { $0.id == selection }) else { return }
+        guard !editingDisabled, let index = entries.firstIndex(where: { $0.id == selection }) else { return }
         change(&entries[index])
     }
 
     /// Gives the selected entry one of the permission presets.
     func setSelectedPermissions(_ permissions: Set<ACLPermission>, of id: ACLEntry.ID? = nil) {
-        guard let index = entries.firstIndex(where: { $0.id == (id ?? selection) }) else { return }
+        guard !editingDisabled, let index = entries.firstIndex(where: { $0.id == (id ?? selection) }) else { return }
         entries[index].permissions = permissions
     }
 
-    func computeAccess() {
-        guard let user = accessUser else { access = []; return }
-        access = (try? ACL.effectiveAccess(for: user, on: url)) ?? []
+    func selectAccessUser(_ user: ACLPrincipal?) {
+        accessUser = user
+        refreshAccess()
+    }
+
+    private func refreshAccess() {
+        clearAccess()
+        guard !loadingEntries, let user = accessUser else { return }
+        let url = url
+        accessLoading = true
+        accessTask = Task { [weak self] in
+            let result = try? await Self.readOffMain { Result { try ACL.effectiveAccess(for: user, on: url) } }
+            // A native lookup can finish after cancellation, including after reselecting this user.
+            guard let self, let result, !Task.isCancelled else { return }
+            accessTask = nil
+            accessLoading = false
+            switch result {
+            case let .success(rows): access = rows
+            case let .failure(error): accessError = "Couldn’t determine effective access: \(error)"
+            }
+        }
+    }
+
+    private func clearAccess() {
+        accessTask?.cancel()
+        accessTask = nil
+        access = []
+        accessError = nil
+        accessLoading = false
+    }
+
+    func cancelPendingQueries() {
+        addTask?.cancel()
+        addTask = nil
+        if accessLoading { clearAccess() }
     }
 }
 
@@ -135,8 +268,9 @@ struct ACLView: View {
     @State private var showingAccess = false
     @Environment(\.undoManager) private var undoManager
 
-    /// Apply asks for an administrator when the item isn't the person's own; the title says so.
-    private var applyTitle: String { model.needsAdmin ? "Apply as Administrator…" : "Apply" }
+    private var applyTitle: String {
+        model.writeAccess == .administrator && !Edition.isAppStore ? "Apply as Administrator…" : "Apply"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -153,58 +287,77 @@ struct ACLView: View {
             .padding(.vertical, 10)
             Divider()
             Group {
-                // While Apply runs, the entries can't change under it.
-                if showingAccess { accessTab } else { entriesTab.disabled(model.applying) }
+                if showingAccess {
+                    accessTab
+                } else if model.loadingEntries {
+                    ProgressView("Loading access entries…")
+                } else {
+                    // While Apply runs, the entries can't change under it.
+                    entriesTab.disabled(model.editingDisabled)
+                }
             }
-            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             WindowFooter(command: .accessControl) {
                 if let failure = model.failure {
-                    FailureNote(failure)
+                    FailureNote(failure).lineLimit(nil)
                 } else if let error = model.error {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dangerText)
+                } else if let reason = model.writeAccess.blockingReason {
+                    Label(reason, systemImage: "lock").lineLimit(nil)
+                } else if Edition.isAppStore {
+                    Text("Earlier entries win. The App Store edition can save changes that macOS allows with your current access.")
                 } else {
-                    Text("Earlier entries win. Apply asks for an administrator if the item isn’t yours.")
+                    Text("Earlier entries win. Apply can ask for an administrator if macOS refuses the change.")
                 }
             } buttons: {
-                // Apply is in the toolbar: this window stays open after applying, so its bottom
-                // edge may be off-screen. The footer only explains.
-                EmptyView()
+                if model.writeAccess.blockingReason != nil {
+                    Button("Check Again") {
+                        Task { await model.refreshWriteAccess() }
+                    }
+                    .disabled(model.checkingWriteAccess || model.applying)
+                }
             }
         }
         .frame(minWidth: 720, minHeight: 520)
         .onAppear { model.undoManager = undoManager }
+        .task { await model.load() }
+        .task { await model.loadPrincipals() }
+        .onDisappear { model.cancelPendingQueries() }
         .windowMenu("Access", [
-            .button("Add Entry", key: "n", modifiers: [.command, .shift], enabled: !model.applying) { model.add() },
-            .button("Remove Entry", enabled: model.selection != nil && !model.applying) { model.removeSelected() },
-            .button("Move Entry Up", key: .upArrow, modifiers: [.command, .option], enabled: model.canMove(by: -1) && !model.applying) { model.move(by: -1) },
-            .button("Move Entry Down", key: .downArrow, modifiers: [.command, .option], enabled: model.canMove(by: 1) && !model.applying) { model.move(by: 1) },
-            .menu("Permissions Preset", enabled: model.selection != nil && !model.applying, [
+            .button("Add Entry", key: "n", modifiers: [.command, .shift], enabled: model.canAdd) { model.add() },
+            .button("Remove Entry", enabled: model.selection != nil && !model.editingDisabled) { model.removeSelected() },
+            .button("Move Entry Up", key: .upArrow, modifiers: [.command, .option], enabled: model.canMove(by: -1) && !model.editingDisabled) { model.move(by: -1) },
+            .button("Move Entry Down", key: .downArrow, modifiers: [.command, .option], enabled: model.canMove(by: 1) && !model.editingDisabled) { model.move(by: 1) },
+            .menu("Permissions Preset", enabled: model.selection != nil && !model.editingDisabled, [
                 .button("Read Only") { model.setSelectedPermissions(ACLPermission.readOnly) },
                 .button("Read & Write") { model.setSelectedPermissions(ACLPermission.readWrite) },
                 .button("All") { model.setSelectedPermissions(Set(ACLPermission.allCases)) },
                 .button("None") { model.setSelectedPermissions([]) },
             ]),
             // The entry editor's controls, for the selected entry.
-            .toggle("Allow", isOn: model.selectedEntry?.allow == true, enabled: model.selection != nil && !model.applying) {
+            .toggle("Allow", isOn: model.selectedEntry?.allow == true, enabled: model.selection != nil && !model.editingDisabled) {
                 model.editSelected { $0.allow = true }
             },
-            .toggle("Deny", isOn: model.selectedEntry?.allow == false, enabled: model.selection != nil && !model.applying) {
+            .toggle("Deny", isOn: model.selectedEntry?.allow == false, enabled: model.selection != nil && !model.editingDisabled) {
                 model.editSelected { $0.allow = false }
             },
             // The entry editor's User or group picker.
-            .menu("User or Group", enabled: model.selection != nil && !model.applying, model.principals.map { principal in
-                WindowMenu.Item(id: "principal-\(principal.id)", title: principal.displayName,
-                                checked: model.selectedEntry?.principal == principal,
-                                action: { model.editSelected { $0.principal = principal } })
-            }),
-            .menu("Entry Permissions", enabled: model.selection != nil && !model.applying, ACLPermission.allCases.map { permission in
+            .deferredMenu("User or Group", enabled: model.selection != nil && !model.editingDisabled) {
+                let selected = model.selectedEntry?.principal
+                return model.principals.map { principal in
+                    WindowMenu.Item(id: "principal-\(principal.id)", title: principal.displayName,
+                                    checked: selected == principal,
+                                    action: { model.editSelected { $0.principal = principal } })
+                }
+            },
+            .menu("Entry Permissions", enabled: model.selection != nil && !model.editingDisabled, ACLPermission.allCases.map { permission in
                 .toggle(permission.title(forFolder: model.isFolder), isOn: model.selectedEntry?.permissions.contains(permission) == true) {
                     model.editSelected { entry in
                         if entry.permissions.contains(permission) { entry.permissions.remove(permission) } else { entry.permissions.insert(permission) }
                     }
                 }
             }),
-            .menu("Applies To", enabled: model.isFolder && model.selection != nil && !model.applying, ACLInheritance.allCases.map { flag in
+            .menu("Applies To", enabled: model.isFolder && model.selection != nil && !model.editingDisabled, ACLInheritance.allCases.map { flag in
                 .toggle(flag.title, isOn: model.selectedEntry?.inheritance.contains(flag) == true) {
                     model.editSelected { entry in
                         if entry.inheritance.contains(flag) { entry.inheritance.remove(flag) } else { entry.inheritance.insert(flag) }
@@ -215,19 +368,22 @@ struct ACLView: View {
             .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
             .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },
             // Who Can Do What's User picker.
-            .menu("Show Access For", model.users.map { user in
-                WindowMenu.Item(id: "access-\(user.id)", title: user.name, checked: model.accessUser == user,
-                                action: { showingAccess = true; model.accessUser = user; model.computeAccess() })
-            }),
+            .deferredMenu("Show Access For") {
+                let selected = model.accessUser
+                return model.users.map { user in
+                    WindowMenu.Item(id: "access-\(user.id)", title: user.name, checked: selected == user,
+                                    action: { showingAccess = true; model.selectAccessUser(user) })
+                }
+            },
             .divider("apply"),
-            .button(applyTitle, key: .return, enabled: model.hasChanges && !model.applying) { onApply(model) },
+            .button(applyTitle, key: .return, enabled: model.canApply) { onApply(model) },
         ])
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(applyTitle) { onApply(model) }
                     .buttonStyle(.glassProminent)
                     .keyboardShortcut(.defaultAction).tint(.accentFill)
-                    .disabled(!model.hasChanges || model.applying)
+                    .disabled(!model.canApply)
                     .help("Save the entries to the item")
                     .accessibilityIdentifier("acl-apply")
             }
@@ -240,6 +396,7 @@ struct ACLView: View {
                 // Above the list, not at the window's bottom edge, which may be off-screen.
                 HStack {
                     Button { model.add() } label: { Image(systemName: "plus") }.help("Add an entry").accessibilityLabel("Add entry")
+                        .disabled(!model.canAdd)
                     Button { model.removeSelected() } label: { Image(systemName: "minus") }
                         .disabled(model.selection == nil).help("Remove this entry").accessibilityLabel("Remove entry")
                     Spacer()
@@ -323,7 +480,7 @@ struct ACLView: View {
     private var accessTab: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Picker("User", selection: Binding(get: { model.accessUser }, set: { model.accessUser = $0; model.computeAccess() })) {
+                Picker("User", selection: Binding(get: { model.accessUser }, set: { model.selectAccessUser($0) })) {
                     ForEach(model.users) { Text($0.name).tag(ACLPrincipal?.some($0)) }
                 }
                 .frame(maxWidth: 300)
@@ -343,6 +500,13 @@ struct ACLView: View {
             }
             .alternatingRowBackgrounds(.disabled)
             .accessibilityLabel("Effective access")
+            .overlay {
+                if model.loadingEntries || model.accessLoading {
+                    ProgressView("Checking effective access…")
+                } else if let error = model.accessError {
+                    FailureNote(error).padding()
+                }
+            }
         }
         .padding(16)
     }

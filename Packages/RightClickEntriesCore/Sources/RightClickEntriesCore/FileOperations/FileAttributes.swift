@@ -31,6 +31,22 @@ public enum FileAttributes {
                     isOwnedByCurrentUser: ownerID == getuid())
     }
 
+    /// Reads every selected item in order. A missing or unreadable item fails the selection.
+    public static func readSelection(_ urls: [URL], fileManager: FileManager = .default,
+                                     isCancelled: () -> Bool = { false }) throws -> [Info] {
+        try urls.map { url in
+            if isCancelled() { throw CancellationError() }
+            try Task.checkCancellation()
+            do {
+                return try read(url, fileManager: fileManager)
+            } catch {
+                let failure = error as NSError
+                var details = failure.userInfo
+                details[NSLocalizedDescriptionKey] = "Couldn’t read “\(url.lastPathComponent)”. \(failure.localizedDescription)"
+                throw NSError(domain: failure.domain, code: failure.code, userInfo: details)
+            }
+        }
+    }
 
     /// Puts back whatever `saved` recorded; nil fields are left alone.
     public static func restore(_ saved: SavedAttributes, on url: URL, fileManager: FileManager = .default) throws {
@@ -90,9 +106,10 @@ public enum FileAttributes {
 
     @discardableResult
     public static func setDates(_ change: DateChange, on urls: [URL], fileManager: FileManager = .default) throws -> JournalEntry {
+        // Make sure every selected item can be read before writing any dates.
+        let infos = try readSelection(urls, fileManager: fileManager)
         var steps: [UndoStep] = []
-        for url in urls {
-            let before = try read(url, fileManager: fileManager)
+        for before in infos {
             var target = before.url
             var values = URLResourceValues()
             values.creationDate = change.created
@@ -120,6 +137,55 @@ public enum FileAttributes {
 
     // MARK: Permissions
 
+    public enum SecurityAccess: Equatable, Sendable {
+        case ordinary
+        case administrator
+        case unavailable(String)
+
+        public var blockingReason: String? {
+            switch self {
+            case let .unavailable(reason): reason
+            case .administrator where Edition.isAppStore: Admin.appStoreRefusal
+            default: nil
+            }
+        }
+
+        public static func required(by items: some Sequence<Self>) -> Self {
+            var result = Self.ordinary
+            for item in items {
+                switch item {
+                case .ordinary: continue
+                case .administrator: result = item
+                case .unavailable: return item
+                }
+            }
+            return result
+        }
+    }
+
+    /// A preflight for writing permission metadata, independent of data access and ownership.
+    /// The actual write still checks filesystem and sandbox policy.
+    public static func securityAccess(on url: URL, followSymbolicLink: Bool = false) -> SecurityAccess {
+        let path = PathFormat.posixPath(url)
+        var info = stat()
+        let status = followSymbolicLink ? stat(path, &info) : lstat(path, &info)
+        guard status == 0 else { return .ordinary }
+        let name = url.lastPathComponent
+        if info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE) != 0 {
+            return .unavailable("“\(name)” is locked. Unlock it before changing permissions.")
+        }
+        if info.st_flags & UInt32(UF_APPEND | SF_APPEND) != 0 {
+            return .unavailable("“\(name)” is append-only. Clear that flag before changing permissions.")
+        }
+        let flags = followSymbolicLink ? AT_EACCESS : AT_EACCESS | AT_SYMLINK_NOFOLLOW
+        if faccessat(AT_FDCWD, path, _WPERM_OK, flags) == 0 { return .ordinary }
+        switch errno {
+        case EACCES, EPERM: return .administrator
+        case EROFS: return .unavailable("“\(name)” is on a read-only volume.")
+        default: return .ordinary
+        }
+    }
+
     /// Bits a permissions change sets. With `recursive`, the same mode goes to everything
     /// inside folders, except that files only keep execute bits if they already had one
     /// (like chmod’s `X`), so documents don’t become executable.
@@ -137,18 +203,48 @@ public enum FileAttributes {
             let executable = info.permissions & 0o111 != 0
             return executable ? mode : mode & ~0o111
         }
+
+        public func requiredAccess(for info: Info, isTopLevel: Bool = true, owner: String?, group: String?,
+                                   checking access: @autoclosure () -> SecurityAccess) -> SecurityAccess {
+            let changesOwnerOrGroup = owner.map { $0 != info.owner } == true || group.map { $0 != info.group } == true
+            guard changesOwnerOrGroup || mode(for: info, isTopLevel: isTopLevel) != info.permissions else {
+                return .ordinary
+            }
+            let currentAccess = access()
+            return changesOwnerOrGroup && currentAccess == .ordinary ? .administrator : currentAccess
+        }
+    }
+
+    /// Recheck every affected item before choosing whether the current request needs authorization.
+    public static func permissionAccess(_ change: PermissionChange, owner: String?, group: String?,
+                                        on urls: [URL], isCancelled: @escaping () -> Bool = { false }) throws -> SecurityAccess {
+        let targets = try permissionTargets(change, on: urls, isCancelled: isCancelled)
+        let infos = try readSelection(targets.map(\.url), isCancelled: isCancelled)
+        let pending = zip(targets, infos).lazy.prefix { _ in !isCancelled() }
+        let access = SecurityAccess.required(by: pending.map { target, info in
+            change.requiredAccess(for: info, isTopLevel: target.isTopLevel, owner: owner, group: group,
+                                  checking: securityAccess(on: info.url, followSymbolicLink: true))
+        })
+        if isCancelled() { throw CancellationError() }
+        return access
     }
 
     /// Every item the change touches: the items themselves, plus their contents if recursive.
     public static func permissionTargets(_ change: PermissionChange, on urls: [URL],
-                                         fileManager: FileManager = .default) -> [(url: URL, isTopLevel: Bool)] {
+                                         fileManager: FileManager = .default,
+                                         isCancelled: () -> Bool = { false }) throws -> [(url: URL, isTopLevel: Bool)] {
         var targets: [(URL, Bool)] = []
         for url in urls {
+            if isCancelled() { throw CancellationError() }
             let item = URL(filePath: PathFormat.posixPath(url))
             targets.append((item, true))
             guard change.recursive, (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
                   let enumerator = fileManager.enumerator(at: item, includingPropertiesForKeys: nil) else { continue }
-            for case let child as URL in enumerator { targets.append((child, false)) }
+            while true {
+                if isCancelled() { throw CancellationError() }
+                guard let child = enumerator.nextObject() as? URL else { break }
+                targets.append((child, false))
+            }
         }
         return targets
     }
@@ -162,16 +258,17 @@ public enum FileAttributes {
         let title = urls.count == 1 ? "Change Permissions of \(urls[0].lastPathComponent)"
             : "Change Permissions of \(urls.count) Items"
         var steps: [UndoStep] = []
-        for (url, isTopLevel) in permissionTargets(change, on: urls, fileManager: fileManager) {
-            if isCancelled() { throw PartialFailure(entry: JournalEntry(title: title, steps: steps), underlying: CancellationError()) }
-            let before = try read(url, fileManager: fileManager)
-            let newMode = change.mode(for: before, isTopLevel: isTopLevel)
-            guard newMode != before.permissions else { continue }
-            steps.append(.attributes(path: before.url.path(percentEncoded: false), saved: SavedAttributes(permissions: before.permissions)))
+        let targets = try permissionTargets(change, on: urls, fileManager: fileManager, isCancelled: isCancelled)
+        for (url, isTopLevel) in targets {
             do {
-                try fileManager.setAttributes([.posixPermissions: newMode], ofItemAtPath: before.url.path(percentEncoded: false))
+                if isCancelled() { throw CancellationError() }
+                let before = try read(url, fileManager: fileManager)
+                let newMode = change.mode(for: before, isTopLevel: isTopLevel)
+                guard newMode != before.permissions else { continue }
+                let path = before.url.path(percentEncoded: false)
+                try fileManager.setAttributes([.posixPermissions: newMode], ofItemAtPath: path)
+                steps.append(.attributes(path: path, saved: SavedAttributes(permissions: before.permissions)))
             } catch {
-                steps.removeLast()
                 throw PartialFailure(entry: JournalEntry(title: title, steps: steps), underlying: error)
             }
         }
@@ -205,10 +302,13 @@ public enum FileAttributes {
 public struct PartialFailure: Error, Sendable {
     public var entry: JournalEntry
     public var underlying: any Error
+    /// The work a transfer still has to do, including any published copy awaiting source removal.
+    public let transferRetry: TransferPlan?
 
-    public init(entry: JournalEntry, underlying: any Error) {
+    public init(entry: JournalEntry, underlying: any Error, transferRetry: TransferPlan? = nil) {
         self.entry = entry
         self.underlying = underlying
+        self.transferRetry = transferRetry
     }
 
     public var message: String { (underlying as NSError).localizedDescription }

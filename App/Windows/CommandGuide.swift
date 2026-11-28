@@ -7,9 +7,6 @@ struct CommandGuideView: View {
     @Bindable var app: AppModel
     /// Kept between launches, like the rest of the window's state.
     @AppStorage("guideSearch") private var search = ""
-    /// How far the list was scrolled, kept between launches.
-    @AppStorage("guideScrollOffset") private var savedOffset = -1.0
-    @State private var position = ScrollPosition()
     @State private var focusSearch = false
     /// The Guide is the main window's current section (panes stay alive while hidden).
     @Environment(\.isActivePane) private var isActive
@@ -17,6 +14,7 @@ struct CommandGuideView: View {
     @State private var pendingCommand: PendingSelection<BuiltIn?>?
 
     var body: some View {
+        let matching = self.matching
         HStack(spacing: 0) {
             VStack(spacing: 0) {
             // In the list's column rather than the toolbar, where macOS draws the prompt
@@ -33,8 +31,7 @@ struct CommandGuideView: View {
             ScrollViewReader { proxy in
             List(selection: $app.guideCommand.highlightingFirst($pendingCommand)) {
                 ForEach(BuiltIn.Group.allCases, id: \.self) { group in
-                    let commands = matching.filter { $0.group == group }
-                    if !commands.isEmpty {
+                    if let commands = matching[group] {
                         Section {
                             ForEach(commands, id: \.self) { command in
                                 GuideRow(command: command, app: app)
@@ -51,11 +48,11 @@ struct CommandGuideView: View {
                 guard let command = app.guideCommand else { return [] }
                 return [NSItemProvider(object: AppModel.guideLink(command) as NSString)]
             }
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in savedOffset = y }
             // Back where it was left; or, when a ? button opened it at a command, at that command.
-            .onAppear { restoreScroll(proxy) }
-            .onChange(of: app.guideRevealsCommand) { if app.guideRevealsCommand { restoreScroll(proxy) } }
+            .restoringScroll(using: app.scrollOffsets, for: .guide, reveal: app.guideRevealsCommand) {
+                if let command = app.guideCommand { proxy.scrollTo(command, anchor: .center) }
+                app.guideRevealsCommand = false
+            }
             .overlay {
                 if matching.isEmpty {
                     EmptyState("No Matches", systemImage: "magnifyingglass",
@@ -83,15 +80,6 @@ struct CommandGuideView: View {
         .onChange(of: isActive) { if isActive { handle(app.paneRequest) } }
     }
 
-    private func restoreScroll(_ proxy: ScrollViewProxy) {
-        if !app.guideRevealsCommand, savedOffset >= 0 {
-            position.scrollTo(y: savedOffset)
-        } else if let command = app.guideCommand {
-            proxy.scrollTo(command, anchor: .center)
-        }
-        app.guideRevealsCommand = false
-    }
-
     /// Edit ▸ Find ▸ Find Command…
     private func handle(_ request: AppModel.PaneRequest?) {
         guard isActive, request == .focusSearch else { return }
@@ -99,12 +87,13 @@ struct CommandGuideView: View {
         focusSearch = true
     }
 
-    private var matching: [BuiltIn] {
+    private var matching: [BuiltIn.Group: [BuiltIn]] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return BuiltIn.allCases }
-        return BuiltIn.allCases.filter {
-            $0.guideTitle.localizedCaseInsensitiveContains(query) || $0.info.searchableText.localizedCaseInsensitiveContains(query)
+        let commands = BuiltIn.allCases.filter {
+            query.isEmpty || $0.guideTitle.localizedCaseInsensitiveContains(query)
+                || $0.info.searchableText.localizedCaseInsensitiveContains(query)
         }
+        return Dictionary(grouping: commands, by: \.group)
     }
 }
 

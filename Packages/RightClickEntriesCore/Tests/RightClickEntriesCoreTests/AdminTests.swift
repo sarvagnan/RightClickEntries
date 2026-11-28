@@ -39,24 +39,108 @@ struct AdminTests {
         #expect(Admin.chmod(0o4755, path: "/a") == ["/bin/chmod", "4755", "/a"])
     }
 
-    @Test func aclReplacementSyntaxWorksWithChmod() throws {
+    func executeACLCommand(_ commands: [Admin.Command], _: String) throws {
+        let command = try #require(commands.first)
+        #expect(commands.count == 1)
+        try Admin.performACLCommand(Array(command.dropFirst()))
+    }
+
+    @Test func administratorACLRestoresTheActualPreApplyACL() throws {
         let f = try Fixture()
-        let folder = try f.folder("F")
+        let folder = try f.folder("F's folder")
         let me = try #require(ACL.user(named: NSUserName()))
         let staff = try #require(ACL.group(named: "staff"))
-        let entries = [
-            ACLEntry(allow: false, principal: staff, permissions: [.delete, .deleteChild], inheritance: [.fileInherit]),
-            ACLEntry(allow: true, principal: me, permissions: ACLPermission.readWrite, inheritance: [.directoryInherit]),
-        ]
-        #expect(Admin.aclText(entries[0]) == "group:staff deny delete,delete_child,file_inherit")
-        #expect(try runUnprivileged(Admin.replaceACL(entries, path: folder.path(percentEncoded: false))) == 0)
-        let read = try ACL.read(folder)
-        #expect(read.map(\.principal) == [staff, me])
-        #expect(read.map(\.allow) == [false, true])
-        #expect(read[0].permissions == [.delete, .deleteChild] && read[0].inheritance == [.fileInherit])
-        #expect(read[1].permissions == ACLPermission.readWrite && read[1].inheritance == [.directoryInherit])
-        #expect(try runUnprivileged(Admin.replaceACL([], path: folder.path(percentEncoded: false))) == 0)
-        #expect(try ACL.read(folder).isEmpty)
+        try ACL.write([ACLEntry(allow: true, principal: staff, permissions: [.readData], inheritance: [.fileInherit])], to: folder)
+        let file = try f.file("F's folder/child")
+        let (window, original) = try ACL.inspect(file)
+        #expect(window.map(\.inherited) == [true])
+        let external = ACLEntry(allow: false, principal: staff, permissions: [.execute])
+        try ACL.write([external] + window, to: file)
+        let (current, before) = try ACL.inspect(file)
+        let mode = try FileAttributes.read(file).permissions
+        let edit = ACLEntry(allow: true, principal: me, permissions: [.writeAttributes])
+
+        #expect(throws: ACLError.self) { try ACL.write([edit] + window, to: file, expecting: original) }
+        #expect(throws: ACLError.self) {
+            try Admin.applyACL([edit] + window, to: file, expecting: original) { _, _ in
+                Issue.record("A conflict before authorization must not call the executor")
+            }
+        }
+        #expect(try ACL.inspect(file).snapshot == before)
+
+        let entry = try Admin.applyACL([edit] + current, to: file, expecting: before, run: executeACLCommand)
+        let (applied, after) = try ACL.inspect(file)
+        #expect(applied.map(\.inherited) == [false, false, true])
+        #expect(applied.map(\.permissions) == [[.writeAttributes], [.execute], [.readData]])
+        #expect(try FileAttributes.read(file).permissions == mode)
+        try executeACLCommand(try #require(entry.adminUndo), "")
+        #expect(try ACL.inspect(file).snapshot == before)
+        try executeACLCommand(try #require(entry.adminReversal?.adminUndo), "")
+        #expect(try ACL.inspect(file).snapshot == after)
+        try ACL.write([external], to: file)
+        #expect(throws: ACLError.self) { try executeACLCommand(try #require(entry.adminUndo), "") }
+        #expect(try ACL.read(file).map(\.permissions) == [[.execute]])
+    }
+
+    @Test func administratorACLChecksForChangesDuringAuthorization() throws {
+        let f = try Fixture()
+        let file = try f.file("item")
+        let me = try #require(ACL.user(named: NSUserName()))
+        let before = try ACL.inspect(file).snapshot
+        let edit = ACLEntry(allow: true, principal: me, permissions: [.readData])
+        #expect(throws: ACLError.self) {
+            try Admin.applyACL([edit], to: file, expecting: before) { commands, reason in
+                try ACL.write([edit], to: file)  // An external writer can even make the same edit.
+                try executeACLCommand(commands, reason)
+            }
+        }
+        #expect(try ACL.read(file).map(\.permissions) == [[.readData]])
+    }
+
+    @Test func administratorACLValidatesTheEntireReplacementBeforeWriting() throws {
+        let f = try Fixture()
+        let file = try f.file("item")
+        let me = try #require(ACL.user(named: NSUserName()))
+        let original = ACLEntry(allow: true, principal: me, permissions: [.readData], inherited: true)
+        try ACL.write([original], to: file)
+        let before = try ACL.inspect(file).snapshot
+        let first = ACLEntry(allow: true, principal: me, permissions: [.writeData])
+
+        #expect(throws: ACLError.self) {
+            try Admin.applyACL([first, original], to: file, expecting: before) { commands, reason in
+                var command = try #require(commands.first)
+                command[command.count - 1] += "invalid second entry\n"
+                try executeACLCommand([command], reason)
+            }
+        }
+        #expect(try ACL.inspect(file).snapshot == before)
+    }
+
+    @Test func administratorACLDistinguishesCancellationFromUnconfirmedCompletion() throws {
+        let f = try Fixture()
+        let file = try f.file("item")
+        let me = try #require(ACL.user(named: NSUserName()))
+        let original = ACLEntry(allow: true, principal: me, permissions: [.readData], inherited: true)
+        try ACL.write([original], to: file)
+        let before = try ACL.inspect(file).snapshot
+        let cancelled = Admin.Failure(description: "Cancelled.", cancelled: true)
+        #expect(throws: Admin.Failure.self) {
+            try Admin.applyACL([], to: file, expecting: before) { _, _ in throw cancelled }
+        }
+        #expect(try ACL.inspect(file).snapshot == before)
+
+        do {
+            _ = try Admin.applyACL([], to: file, expecting: before) { commands, reason in
+                try executeACLCommand(commands, reason)
+                throw Admin.Failure(description: "Executor response lost.", cancelled: false)
+            }
+            Issue.record("Expected an unconfirmed result with a recovery entry")
+        } catch let recovery as Admin.ACLRecovery {
+            #expect(try ACL.read(file).isEmpty)
+            #expect(recovery.entry.adminReversal == nil)
+            try executeACLCommand(try #require(recovery.entry.adminUndo), "")
+            #expect(try ACL.inspect(file).snapshot == before)
+        }
     }
 
     @Test func permissionCommandsComeWithTheirUndo() throws {

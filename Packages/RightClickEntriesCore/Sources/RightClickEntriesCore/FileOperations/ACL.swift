@@ -103,23 +103,67 @@ public struct ACLEntry: Hashable, Codable, Sendable, Identifiable {
 
 public struct ACLError: Error, CustomStringConvertible, Sendable {
     public var description: String
-    init(_ description: String) { self.description = description }
+    public let requiresAdministrator: Bool
 
-    static func posix(_ action: String) -> ACLError {
-        ACLError("\(action): \(String(cString: strerror(errno)))")
+    init(_ description: String, requiresAdministrator: Bool = false) {
+        self.description = description
+        self.requiresAdministrator = requiresAdministrator
+    }
+
+    static let conflict = ACLError("The item or its ACL has changed. Reopen Access Control to review the current entries.")
+
+    static func posix(_ action: String, writing: Bool = false) -> ACLError {
+        let code = errno
+        return ACLError("\(action): \(String(cString: strerror(code)))",
+                        requiresAdministrator: writing && (code == EPERM || code == EACCES))
     }
 }
 
 public enum ACL {
+    public struct Snapshot: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let text: String?
+    }
+
     // MARK: Reading
 
     public static func read(_ url: URL) throws -> [ACLEntry] {
+        try withACL(on: url) { acl in acl.map(readEntries) ?? [] }
+    }
+
+    /// Reads the entries and the conflict/Undo snapshot from the same native ACL.
+    public static func inspect(_ url: URL) throws -> (entries: [ACLEntry], snapshot: Snapshot) {
+        try inspect(url, entries: { $0.map(readEntries) ?? [] })
+    }
+
+    static func snapshot(_ url: URL) throws -> Snapshot {
+        try inspect(url, entries: { _ in () }).snapshot
+    }
+
+    private static func inspect<T>(_ url: URL, entries: (acl_t?) -> T) throws -> (entries: T, snapshot: Snapshot) {
         let path = PathFormat.posixPath(url)
-        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else {
-            if errno == ENOENT { return [] }  // no ACL at all
-            throw ACLError.posix("Couldn’t read the ACL")
+        var item = stat()
+        guard lstat(path, &item) == 0 else { throw ACLError.posix("Couldn’t find the item") }
+        return try withACL(on: url) { acl in
+            let snapshot = Snapshot(device: item.st_dev, inode: item.st_ino, text: try acl.map(encode))
+            guard lstat(path, &item) == 0 else { throw ACLError.posix("Couldn’t find the item") }
+            guard item.st_dev == snapshot.device, item.st_ino == snapshot.inode else { throw ACLError.conflict }
+            return (entries(acl), snapshot)
         }
-        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+    }
+
+    private static func withACL<T>(on url: URL, _ body: (acl_t?) throws -> T) throws -> T {
+        let acl = acl_get_link_np(PathFormat.posixPath(url), ACL_TYPE_EXTENDED)
+        if let acl {
+            defer { acl_free(UnsafeMutableRawPointer(acl)) }
+            return try body(acl)
+        }
+        guard errno == ENOENT else { throw ACLError.posix("Couldn’t read the ACL") }
+        return try body(nil)
+    }
+
+    private static func readEntries(_ acl: acl_t) -> [ACLEntry] {
         var entries: [ACLEntry] = []
         var entry: acl_entry_t?
         var which = ACL_FIRST_ENTRY.rawValue
@@ -148,9 +192,11 @@ public enum ACL {
 
     /// The ACL as `acl_to_text` writes it, for undo; nil when there’s none.
     public static func text(_ url: URL) -> String? {
-        guard let acl = acl_get_link_np(PathFormat.posixPath(url), ACL_TYPE_EXTENDED) else { return nil }
-        defer { acl_free(UnsafeMutableRawPointer(acl)) }
-        guard let text = acl_to_text(acl, nil) else { return nil }
+        try? withACL(on: url) { try $0.map(encode) }
+    }
+
+    private static func encode(_ acl: acl_t) throws -> String {
+        guard let text = acl_to_text(acl, nil) else { throw ACLError.posix("Couldn’t save the ACL") }
         defer { acl_free(text) }
         return String(cString: text)
     }
@@ -159,12 +205,31 @@ public enum ACL {
 
     /// Replaces the item’s ACL with `entries` (in order) and returns how to undo it.
     @discardableResult
-    public static func write(_ entries: [ACLEntry], to url: URL) throws -> JournalEntry {
-        let path = PathFormat.posixPath(url)
-        let previous = text(url)
-        guard let acl = acl_init(Int32(entries.count)) else { throw ACLError.posix("Couldn’t create an ACL") }
+    public static func write(_ entries: [ACLEntry], to url: URL, expecting expected: Snapshot? = nil) throws -> JournalEntry {
+        let acl = try makeACL(entries)
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        let previous = try snapshot(url)
+        if let expected, expected != previous { throw ACLError.conflict }
+        let path = PathFormat.posixPath(url)
+        guard acl_set_link_np(path, ACL_TYPE_EXTENDED, acl) == 0 else {
+            throw ACLError.posix("Couldn’t change the ACL of \(url.lastPathComponent)", writing: true)
+        }
+        return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [.acl(path: path, text: previous.text)])
+    }
+
+    static func replacementText(_ entries: [ACLEntry]) throws -> String? {
+        guard !entries.isEmpty else { return nil }
+        let acl = try makeACL(entries)
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        return try encode(acl)
+    }
+
+    private static func makeACL(_ entries: [ACLEntry]) throws -> acl_t {
+        guard entries.count <= ACL_MAX_ENTRIES else { throw ACLError("The ACL has too many entries.") }
+        guard let acl = acl_init(Int32(entries.count)) else { throw ACLError.posix("Couldn’t create an ACL") }
         var working: acl_t? = acl
+        var complete = false
+        defer { if !complete, let working { acl_free(UnsafeMutableRawPointer(working)) } }
         for item in entries {
             var entry: acl_entry_t?
             guard acl_create_entry(&working, &entry) == 0, let entry else { throw ACLError.posix("Couldn’t add an entry") }
@@ -183,17 +248,57 @@ public enum ACL {
             if item.inherited { acl_add_flag_np(flagset, ACL_ENTRY_INHERITED) }
             acl_set_flagset_np(UnsafeMutableRawPointer(entry), flagset)
         }
-        guard acl_set_link_np(path, ACL_TYPE_EXTENDED, working) == 0 else {
-            throw ACLError.posix("Couldn’t change the ACL of \(url.lastPathComponent)")
+        guard let working else { throw ACLError("Couldn’t create an ACL") }
+        complete = true
+        return working
+    }
+
+    /// Used behind authorization. Pin the item (including a symlink itself), check its ACL,
+    /// then replace it with one filesystem write.
+    static func replace(on url: URL, expecting expected: Snapshot, with replacement: String?) throws {
+        let acl = try decode(replacement)
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        let fd = open(PathFormat.posixPath(url), O_EVTONLY | O_SYMLINK | O_CLOEXEC)
+        guard fd >= 0 else { throw ACLError.posix("Couldn’t open the item") }
+        defer { close(fd) }
+        var item = stat()
+        guard fstat(fd, &item) == 0 else { throw ACLError.posix("Couldn’t identify the item") }
+        guard item.st_dev == expected.device, item.st_ino == expected.inode else { throw ACLError.conflict }
+
+        let current = acl_get_fd_np(fd, ACL_TYPE_EXTENDED)
+        if let current {
+            defer { acl_free(UnsafeMutableRawPointer(current)) }
+            guard let text = expected.text else { throw ACLError.conflict }
+            let saved = try decode(text)
+            defer { acl_free(UnsafeMutableRawPointer(saved)) }
+            // Native comparison ignores names and numeric IDs resolved from the stored UUIDs.
+            guard try binary(current) == binary(saved) else { throw ACLError.conflict }
+        } else {
+            guard errno == ENOENT else { throw ACLError.posix("Couldn’t read the ACL") }
+            guard expected.text == nil else { throw ACLError.conflict }
         }
-        return JournalEntry(title: "Change ACL of \(url.lastPathComponent)", steps: [.acl(path: path, text: previous)])
+        guard acl_set_fd_np(fd, acl, ACL_TYPE_EXTENDED) == 0 else { throw ACLError.posix("Couldn’t change the ACL") }
+    }
+
+    private static func binary(_ acl: acl_t) throws -> Data {
+        let size = acl_size(acl)
+        guard size > 0 else { throw ACLError.posix("Couldn’t compare the ACL") }
+        var data = Data(count: size)
+        let copied = data.withUnsafeMutableBytes { acl_copy_ext($0.baseAddress, acl, size) }
+        guard copied == size else { throw ACLError.posix("Couldn’t compare the ACL") }
+        return data
+    }
+
+    private static func decode(_ text: String?) throws -> acl_t {
+        let acl = text.map { acl_from_text($0) } ?? acl_init(0)
+        guard let acl else { throw ACLError.posix("Couldn’t parse the saved ACL") }
+        return acl
     }
 
     /// Puts back an ACL saved by `text(_:)`; nil removes every entry.
     public static func restore(text: String?, on url: URL) throws {
         let path = PathFormat.posixPath(url)
-        let acl: acl_t? = text.flatMap { acl_from_text($0) } ?? acl_init(0)
-        guard let acl else { throw ACLError.posix("Couldn’t parse the saved ACL") }
+        let acl = try decode(text)
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         guard acl_set_link_np(path, ACL_TYPE_EXTENDED, acl) == 0 else { throw ACLError.posix("Couldn’t restore the ACL") }
     }
@@ -249,12 +354,15 @@ public enum ACL {
     private static let principalCache = Mutex<[Bool: (at: Date, list: [ACLPrincipal])]>([:])
 
     public static func principals(includeSystem: Bool = false) -> [ACLPrincipal] {
-        if let cached = principalCache.withLock({ $0[includeSystem] }), Date().timeIntervalSince(cached.at) < 300 {
-            return cached.list
+        principalCache.withLock { cache in
+            if let cached = cache[includeSystem], Date().timeIntervalSince(cached.at) < 300 {
+                return cached.list
+            }
+            // Startup and multiple windows can request a cold listing at the same time.
+            let list = listPrincipals(includeSystem: includeSystem)
+            cache[includeSystem] = (Date(), list)
+            return list
         }
-        let list = listPrincipals(includeSystem: includeSystem)
-        principalCache.withLock { $0[includeSystem] = (Date(), list) }
-        return list
     }
 
     private static func listPrincipals(includeSystem: Bool) -> [ACLPrincipal] {

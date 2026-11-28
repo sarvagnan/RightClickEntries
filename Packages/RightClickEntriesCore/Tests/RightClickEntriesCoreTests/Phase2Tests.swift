@@ -214,6 +214,20 @@ struct RenamePlanTests {
         #expect(empty.items[0].issue == .empty)
     }
 
+    @Test func cancellationStopsCheckingDestinations() {
+        var checked: [String] = []
+        #expect(throws: CancellationError.self) {
+            try Renamer.plan(inputs(["a.txt", "b.txt", "c.txt"]), rules: [.insert(text: "new-", at: .start)],
+                             checkCancellation: {
+                if !checked.isEmpty { throw CancellationError() }
+            }, exists: {
+                checked.append($0.lastPathComponent)
+                return false
+            })
+        }
+        #expect(checked == ["new-a.txt"])
+    }
+
     @Test func swapsAndCaseOnlyChangesAreAllowed() {
         let swap = Renamer.plan(inputs(["a.txt", "b.txt"]),
                                 rules: [.regex(pattern: "^a$|^b$", template: "", caseSensitive: true, target: .name)],
@@ -266,6 +280,29 @@ struct RenamePlanTests {
 // MARK: Dates and permissions
 
 struct AttributeTests {
+    @Test func permissionAccessChecksChangedItemsAndCurrentFlags() throws {
+        let f = try Fixture()
+        let editable = try f.file("editable.txt")
+        let locked = try f.file("locked.txt")
+        try f.fm.setAttributes([.posixPermissions: 0o400], ofItemAtPath: editable.path)
+        try f.fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: locked.path)
+        try #require(chflags(locked.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(locked.path, 0) }
+
+        #expect(FileAttributes.securityAccess(on: editable) == .ordinary)
+        let mode = FileAttributes.PermissionChange(mode: 0o600)
+        #expect(throws: CancellationError.self) {
+            try FileAttributes.permissionAccess(mode, owner: nil, group: nil, on: [editable, locked], isCancelled: { true })
+        }
+        #expect(try FileAttributes.permissionAccess(mode, owner: nil, group: nil, on: [editable, locked]) == .ordinary)
+        let different = FileAttributes.PermissionChange(mode: 0o640)
+        let access = try FileAttributes.permissionAccess(different, owner: nil, group: nil, on: [editable, locked])
+        #expect(access.blockingReason?.contains("locked.txt") == true)
+
+        try #require(chflags(locked.path, 0) == 0)
+        #expect(try FileAttributes.permissionAccess(different, owner: nil, group: nil, on: [editable, locked]) == .ordinary)
+    }
+
     @Test func setsDatesIncludingDateAddedAndUndoes() throws {
         let f = try Fixture()
         let file = try f.file("a.txt")
@@ -287,6 +324,19 @@ struct AttributeTests {
         try FileAttributes.setDates(.touch(now), on: [file])
         let modified = try #require(try FileAttributes.read(file).modified)
         #expect(abs(modified.timeIntervalSince(now)) < 1)
+    }
+
+    @Test func datesRejectAnItemRemovedBeforeApplyWithoutChangingTheRest() throws {
+        let f = try Fixture()
+        let first = try f.file("first.txt")
+        let removed = try f.file("removed.txt")
+        let before = try FileAttributes.read(first).modified
+        try f.fm.removeItem(at: removed)
+
+        #expect(throws: (any Error).self) {
+            try FileAttributes.setDates(.touch(Date(timeIntervalSince1970: 946_684_800)), on: [first, removed])
+        }
+        #expect(try FileAttributes.read(first).modified == before)
     }
 
     @Test func permissionsRecursiveKeepsDocumentsNonExecutable() throws {
@@ -320,6 +370,24 @@ struct AttributeTests {
 // MARK: Archives
 
 struct ArchiveTests {
+    @Test(arguments: [true, false])
+    func preservesLateArchiveDestination(sourceExists: Bool) throws {
+        let f = try Fixture()
+        let source = sourceExists ? try f.file("source.txt", "source content") : f.root.appending(path: "source.txt")
+        let output = Archiver.outputURL(for: [source], format: .tar)
+        let competitor = Data("another operation’s archive".utf8)
+        let fm = LateArchiveDestination(output: output, contents: competitor)
+
+        if sourceExists {
+            #expect(throws: POSIXError(.EEXIST)) { try Archiver.compress([source], format: .tar, fileManager: fm) }
+        } else {
+            #expect(throws: ArchiveError.self) { try Archiver.compress([source], format: .tar, fileManager: fm) }
+        }
+        #expect(try Data(contentsOf: output) == competitor)
+        let names = try f.fm.contentsOfDirectory(atPath: f.root.path(percentEncoded: false)).sorted()
+        #expect(names == (sourceExists ? ["source.txt", "source.txt.tar"] : ["source.txt.tar"]))
+    }
+
     @Test func namesAndExtensions() throws {
         #expect(Archiver.baseName(of: URL(filePath: "/a/photos.tar.gz")) == "photos")
         #expect(Archiver.baseName(of: URL(filePath: "/a/x.zip")) == "x")
@@ -404,6 +472,33 @@ struct ArchiveTests {
 // MARK: Copy and move
 
 struct TransferTests {
+    @Test func duplicateTransferNamesPreserveFirstCopy() throws {
+        let f = try Fixture()
+        let first = try f.file("One/a.txt", "first")
+        let second = try f.file("Two/a.txt", "second")
+        let dest = try f.folder("Dest")
+        let plan = try Transfer.plan([first, second], into: dest, mode: .copy)
+        #expect(plan.conflicts.isEmpty)
+
+        do {
+            _ = try Transfer.apply(plan)
+            Issue.record("Expected the second copy to collide")
+        } catch let error as PartialFailure {
+            #expect(error.underlying as? POSIXError == POSIXError(.EEXIST))
+            #expect(error.entry.steps.count == 1)
+        }
+        #expect(f.read("Dest/a.txt") == "first")
+        #expect(try f.fm.contentsOfDirectory(atPath: dest.path(percentEncoded: false)) == ["a.txt"])
+    }
+
+    @Test func removesPrivateTransferOutputOnFailure() throws {
+        let f = try Fixture()
+        let dest = try f.folder("Dest")
+        let plan = try Transfer.plan([f.root.appending(path: "missing.txt")], into: dest, mode: .copy)
+        #expect(throws: PartialFailure.self) { try Transfer.apply(plan) }
+        #expect(try f.fm.contentsOfDirectory(atPath: dest.path(percentEncoded: false)).isEmpty)
+    }
+
     @Test func copiesWithoutConflictsAndUndoTrashesCopies() throws {
         let f = try Fixture()
         let a = try f.file("Src/a.txt", "a")
@@ -510,4 +605,24 @@ struct TransferTests {
 
 final class Seen: @unchecked Sendable {
     var last: Int64 = 0
+}
+
+/// Installs the competing file as the name probe reports its earlier, empty state.
+private final class LateArchiveDestination: FileManager, @unchecked Sendable {
+    private let output: URL
+    private let contents: Data
+
+    init(output: URL, contents: Data) {
+        self.output = output
+        self.contents = contents
+    }
+
+    override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
+        do {
+            return try super.attributesOfItem(atPath: path)
+        } catch where path == output.path(percentEncoded: false) {
+            try contents.write(to: output, options: .withoutOverwriting)
+            throw error
+        }
+    }
 }

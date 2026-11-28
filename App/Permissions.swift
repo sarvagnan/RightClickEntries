@@ -30,7 +30,7 @@ final class Permissions {
         case openFullDiskAccess, allowFinderAutomation, openAutomationSettings
     }
 
-    struct Item: Identifiable {
+    struct Item: Identifiable, Equatable {
         let id: String
         let symbol: String
         let color: NSColor
@@ -41,9 +41,10 @@ final class Permissions {
         var action: Action?
     }
 
-    static let welcomeDoneKey = "welcomeDone"
+    nonisolated static let welcomeDoneKey = "welcomeDone"
 
     private(set) var items: [Item] = []
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private let fileAccess: FileAccess
 
     init(fileAccess: FileAccess) {
@@ -55,14 +56,46 @@ final class Permissions {
         !items.isEmpty && items.allSatisfy { $0.need != .required || $0.state == .allowed }
     }
 
-    func refresh() async {
-        let notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-        if Edition.isAppStore {
-            items = [finderExtension(), homeFolder(), notificationsItem(notifications), otherDisks()]
+    var allGranted: Bool {
+        !items.isEmpty && items.allSatisfy { $0.state == .allowed || $0.state == .informational }
+    }
+
+    /// Activation and completed permission requests need a snapshot taken after the change.
+    func refresh(afterCurrent: Bool = false) async {
+        if afterCurrent { await refreshTask?.value }
+        guard !Task.isCancelled else { return }
+        if let refreshTask {
+            await refreshTask.value
             return
         }
-        let automation = await Task.detached { Self.finderAutomation(ask: false) }.value
-        items = [finderExtension(), notificationsItem(notifications), fullDiskAccess(), finderAutomation(automation), administrator()]
+        let task = Task {
+            await updateItems()
+            refreshTask = nil
+        }
+        refreshTask = task
+        await task.value
+    }
+
+    private func updateItems() async {
+        let authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        let isAppStore = Edition.isAppStore
+        let homeGranted = isAppStore ? await fileAccess.homeGranted : false
+        let (automation, extensionEnabled, hasFullDiskAccess) = await Task.detached {
+            let automation = isAppStore ? nil : Self.finderAutomation(ask: false)
+            let extensionEnabled = FIFinderSyncController.isExtensionEnabled
+            let hasFullDiskAccess = !isAppStore
+                && FileManager.default.isReadableFile(atPath: "/Library/Application Support/com.apple.TCC/TCC.db")
+            return (automation, extensionEnabled, hasFullDiskAccess)
+        }.value
+        let extensionItem = finderExtension(enabled: extensionEnabled)
+        let notifications = notificationsItem(authorization)
+        let updatedItems: [Item]
+        if let automation {
+            updatedItems = [extensionItem, notifications, fullDiskAccess(granted: hasFullDiskAccess), finderAutomation(automation), administrator()]
+        } else {
+            updatedItems = [extensionItem, homeFolder(granted: homeGranted), notifications, otherDisks()]
+        }
+        if items != updatedItems { items = updatedItems }
     }
 
     func perform(_ action: Action) {
@@ -70,11 +103,15 @@ final class Permissions {
         case .turnOnExtension:
             FIFinderSyncController.showExtensionManagementInterface()
         case .allowHome:
-            fileAccess.requestHome()
+            Task {
+                await fileAccess.requestHome()
+                await refresh(afterCurrent: true)
+            }
+            return
         case .allowNotifications:
             Task {
                 _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
-                await refresh()
+                await refresh(afterCurrent: true)
             }
             return
         case .openNotificationSettings:
@@ -85,7 +122,7 @@ final class Permissions {
             // macOS shows its own question; it blocks until answered, so not on the main thread.
             Task {
                 _ = await Task.detached { Self.finderAutomation(ask: true) }.value
-                await refresh()
+                await refresh(afterCurrent: true)
             }
             return
         case .openAutomationSettings:
@@ -100,16 +137,14 @@ final class Permissions {
 
     // MARK: Items
 
-    private func finderExtension() -> Item {
-        let on = FIFinderSyncController.isExtensionEnabled
+    private func finderExtension(enabled: Bool) -> Item {
         return Item(id: "extension", symbol: "puzzlepiece.extension.fill", color: .systemBlue,
                     title: "Finder extension", need: .required,
                     detail: "Puts RightClickEntries’ commands in Finder’s right-click menu. Turn it on in System Settings → General → Login Items & Extensions.",
-                    state: on ? .allowed : .notAllowed, action: on ? nil : .turnOnExtension)
+                    state: enabled ? .allowed : .notAllowed, action: enabled ? nil : .turnOnExtension)
     }
 
-    private func homeFolder() -> Item {
-        let granted = fileAccess.homeGranted
+    private func homeFolder(granted: Bool) -> Item {
         return Item(id: "home", symbol: "house.fill", color: .systemGreen,
                     title: "Your home folder", need: .required,
                     detail: "Lets commands work on the files you right-click. macOS only lets an App Store app open folders you choose, so you choose your home folder once.",
@@ -130,8 +165,7 @@ final class Permissions {
                     state: state, action: action)
     }
 
-    private func fullDiskAccess() -> Item {
-        let granted = FileManager.default.isReadableFile(atPath: "/Library/Application Support/com.apple.TCC/TCC.db")
+    private func fullDiskAccess(granted: Bool) -> Item {
         return Item(id: "fda", symbol: "externaldrive.fill", color: .systemGray,
                     title: "Full Disk Access", need: .optional,
                     detail: "Without it, macOS asks the first time a command works in Desktop, Documents, Downloads, iCloud Drive or another disk, and Show Sizes can’t count other apps’ private data.",

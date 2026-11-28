@@ -15,6 +15,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
     /// For windows whose change is being applied: true while closing would leave it running
     /// with nowhere to report. The close button and ⌘W beep until it ends.
     var busy: [String: @MainActor () -> Bool] = [:]
+    private var closeActions: [String: @MainActor () -> Void] = [:]
     private var alerts = 0
 
     /// Runs a modal alert as a regular, frontmost app, without blocking other commands.
@@ -73,6 +74,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
     /// toolbar instead); the title still names the window in the Window menu.
     /// `takesFocus` false shows the window without bringing the app forward (progress).
     func show<Content: View>(id: String, title: String, size: CGSize, hidesTitle: Bool = false, takesFocus: Bool = true,
+                             onClose: (@MainActor () -> Void)? = nil,
                              @ViewBuilder content: () -> Content) {
         defer { updateActivationPolicy() }
         if takesFocus { NSApp.activate() }
@@ -104,6 +106,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.center()
         restoreFrame(of: window, kind: String(id.prefix { $0 != "-" }))
         windows[id] = window
+        closeActions[id] = onClose
         if takesFocus { window.makeKeyAndOrderFront(nil) }
         window.orderFrontRegardless()
         if Measure.enabled {
@@ -115,18 +118,18 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     /// The Settings window: toolbar tabs, a fixed size per tab, no zoom, and the tab’s name as
     /// its title, like other Mac apps' settings.
-    func showSettings(selecting requested: Int?, tabs: [(title: String, symbol: String, view: AnyView, size: CGSize)]) {
+    func showSettings(selecting requested: Int?, tabs: () -> [(title: String, symbol: String, view: AnyView, size: CGSize)]) {
         defer { updateActivationPolicy() }
         NSApp.activate()
         if let window = windows["settings"], let tabs = window.contentViewController as? NSTabViewController {
-            if let requested { tabs.selectedTabViewItemIndex = requested }
+            if let requested, requested != tabs.selectedTabViewItemIndex { tabs.selectedTabViewItemIndex = requested }
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
             return
         }
         let controller = NSTabViewController()
         controller.tabStyle = .toolbar
-        for tab in tabs {
+        for tab in tabs() {
             let host = NSHostingController(rootView: tab.view)
             // The tab view controller shows the selected tab's title as the window's.
             host.title = tab.title
@@ -275,7 +278,9 @@ final class WindowManager: NSObject, NSWindowDelegate {
     }
 
     /// Whether a window with this id is open.
-    func isOpen(_ id: String) -> Bool { windows[id] != nil }
+    func isOpen(_ id: String) -> Bool { window(id) != nil }
+
+    func window(_ id: String) -> NSWindow? { windows[id] }
 
     /// Brings an open window forward without rebuilding it.
     func bringForward(_ id: String) {
@@ -337,8 +342,14 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, let id = window.identifier?.rawValue else { return }
+        if id == "main", let app = AppModel.current {
+            app.scrollOffsets.flush()
+            app.menuEditor.flushPendingSave()
+            app.scriptOptions.flushPending()
+        }
         unappliedChanges[id] = nil
         busy[id] = nil
+        closeActions.removeValue(forKey: id)?()
         if let tabs = window.contentViewController as? NSTabViewController {
             UserDefaults.standard.set(tabs.selectedTabViewItemIndex, forKey: "settingsTab")
         }

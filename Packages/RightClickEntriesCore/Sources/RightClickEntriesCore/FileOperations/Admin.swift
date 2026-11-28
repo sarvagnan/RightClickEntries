@@ -22,19 +22,76 @@ public enum Admin {
         ["/bin/chmod", String(format: "%04o", mode & 0o7777), path]
     }
 
-    /// Replaces an item's ACL: clear it, then add each entry at its position.
-    public static func replaceACL(_ entries: [ACLEntry], path: String) -> [Command] {
-        [["/bin/chmod", "-N", path]] + entries.enumerated().map { index, entry in
-            ["/bin/chmod", "+a#", String(index), aclText(entry), path]
+    // MARK: ACL
+
+    private static let aclCommand = "--rightclickentries-replace-acl"
+
+    public struct ACLRecovery: Error, Sendable {
+        public let entry: JournalEntry
+        public let underlying: any Error
+    }
+
+    /// Authorizes a single native ACL replacement. Undo and Redo check their starting ACL too.
+    public static func applyACL(_ entries: [ACLEntry], to url: URL, expecting expected: ACL.Snapshot) async throws -> JournalEntry {
+        try await SubprocessWork.run {
+            try applyACL(entries, to: url, expecting: expected, run: runAuthorized)
         }
     }
 
-    /// An entry in `chmod +a` syntax, e.g. "group:staff deny delete,file_inherit".
-    static func aclText(_ entry: ACLEntry) -> String {
-        let principal = (entry.principal.isGroup ? "group:" : "user:") + entry.principal.name
-        let permissions = ACLPermission.allCases.filter(entry.permissions.contains).map(\.chmodName)
-        let flags = ACLInheritance.allCases.filter(entry.inheritance.contains).map(\.chmodName)
-        return "\(principal) \(entry.allow ? "allow" : "deny") \((permissions + flags).joined(separator: ","))"
+    static func applyACL(_ entries: [ACLEntry], to url: URL, expecting expected: ACL.Snapshot,
+                         run: ([Command], String) throws -> Void) throws -> JournalEntry {
+        let replacement = try ACL.replacementText(entries)
+        let before = try ACL.snapshot(url)
+        guard before == expected else { throw ACLError.conflict }
+        let title = "Change ACL of \(url.lastPathComponent)"
+        guard before.text != replacement else { return JournalEntry(title: title, steps: []) }
+        guard let executable = Bundle.main.executableURL else { throw ACLError("Couldn’t find the ACL helper.") }
+        let path = PathFormat.posixPath(url)
+        let after = ACL.Snapshot(device: before.device, inode: before.inode, text: replacement)
+        let prefix = [PathFormat.posixPath(executable), aclCommand, path, String(before.device), String(before.inode)]
+        let apply = [prefix + [before.text ?? "", after.text ?? ""]]
+        let undo = [prefix + [after.text ?? "", before.text ?? ""]]
+        let recovery = JournalEntry(title: title, steps: [], adminUndo: undo)
+        do {
+            try run(apply, "RightClickEntries needs to change the access control list of \(url.lastPathComponent).")
+        } catch {
+            let failure = error as? Failure
+            // The prompt was dismissed, or the helper explicitly rejected the stale ACL.
+            if failure?.cancelled == true || failure?.description == ACLError.conflict.description
+                || (error as? ACLError)?.description == ACLError.conflict.description {
+                throw error
+            }
+            // The helper can finish its one write before its caller receives the result.
+            // A guarded recovery is safe even if the resulting ACL can no longer be read here.
+            if let current = try? ACL.snapshot(url), current != after { throw error }
+            throw ACLRecovery(entry: recovery, underlying: error)
+        }
+        var journal = recovery
+        journal.adminRedo = apply
+        return journal
+    }
+
+    /// Handles the app's headless ACL invocation before SwiftUI starts.
+    public static func handleACLCommand(_ arguments: [String]) -> Int32? {
+        guard arguments.first == aclCommand else { return nil }
+        do {
+            try performACLCommand(arguments)
+            return 0
+        } catch {
+            let message = (error as? ACLError)?.description ?? error.localizedDescription
+            FileHandle.standardError.write(Data((message + "\n").utf8))
+            return 1
+        }
+    }
+
+    static func performACLCommand(_ arguments: [String]) throws {
+        guard arguments.count == 6, arguments[0] == aclCommand, arguments[1].hasPrefix("/"),
+              let device = dev_t(arguments[2]), let inode = ino_t(arguments[3]) else {
+            throw ACLError("Invalid ACL helper arguments.")
+        }
+        let expected = ACL.Snapshot(device: device, inode: inode, text: arguments[4].isEmpty ? nil : arguments[4])
+        try ACL.replace(on: URL(filePath: arguments[1]), expecting: expected,
+                        with: arguments[5].isEmpty ? nil : arguments[5])
     }
 
     // MARK: Script
@@ -49,7 +106,7 @@ public enum Admin {
         "set -e\n" + commands.map { $0.map(quote).joined(separator: " ") }.joined(separator: "\n") + "\n"
     }
 
-    public static let appStoreRefusal = "This needs an administrator, which the App Store edition of RightClickEntries can’t ask for. Change it in Finder’s Get Info window, or use the edition from GitHub."
+    public static let appStoreRefusal = "This change needs administrator access, which the App Store edition can’t request."
 
     public struct Failure: Error, CustomStringConvertible, Sendable {
         public var description: String
@@ -58,8 +115,12 @@ public enum Admin {
 
     /// Asks for an administrator's password (or Touch ID) and runs the commands as root.
     /// `reason` appears in the prompt. Throws `Failure` with `cancelled` set if the prompt
-    /// is dismissed.
-    public static func run(_ commands: [Command], reason: String) throws {
+    /// is dismissed. After launch, waits for the authorization result even if the task is cancelled.
+    public static func run(_ commands: [Command], reason: String) async throws {
+        try await SubprocessWork.run { try runAuthorized(commands, reason: reason) }
+    }
+
+    private static func runAuthorized(_ commands: [Command], reason: String) throws {
         guard !commands.isEmpty else { return }
         // App Store apps may not ask for root (App Review Guideline 2.4.5(v)).
         if Edition.isAppStore { throw Failure(description: appStoreRefusal, cancelled: false) }
@@ -87,43 +148,12 @@ public enum Admin {
         let output = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            let cancelled = output.contains("(-128)")
+            let cancelled = output.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("(-128)")
             // "osascript: …: execution error: <message> (<number>)"
             let message = output.components(separatedBy: "execution error: ").last?
                 .replacingOccurrences(of: #"\s*\(-?\d+\)\s*$"#, with: "", options: .regularExpression) ?? output
             throw Failure(description: cancelled ? "Cancelled." : message.trimmingCharacters(in: .whitespacesAndNewlines),
                           cancelled: cancelled)
-        }
-    }
-}
-
-extension ACLPermission {
-    var chmodName: String {
-        switch self {
-        case .readData: "read"
-        case .writeData: "write"
-        case .execute: "execute"
-        case .appendData: "append"
-        case .delete: "delete"
-        case .deleteChild: "delete_child"
-        case .readAttributes: "readattr"
-        case .writeAttributes: "writeattr"
-        case .readExtAttributes: "readextattr"
-        case .writeExtAttributes: "writeextattr"
-        case .readSecurity: "readsecurity"
-        case .writeSecurity: "writesecurity"
-        case .changeOwner: "chown"
-        }
-    }
-}
-
-extension ACLInheritance {
-    var chmodName: String {
-        switch self {
-        case .fileInherit: "file_inherit"
-        case .directoryInherit: "directory_inherit"
-        case .limitInherit: "limit_inherit"
-        case .onlyInherit: "only_inherit"
         }
     }
 }
@@ -137,11 +167,11 @@ extension FileAttributes {
         var apply: [Admin.Command] = []
         var undo: [Admin.Command] = []
         let recursive = change?.recursive ?? false
-        let targets = permissionTargets(PermissionChange(mode: change?.mode ?? 0, recursive: recursive), on: urls, fileManager: fileManager)
+        let targets = try permissionTargets(PermissionChange(mode: change?.mode ?? 0, recursive: recursive), on: urls, fileManager: fileManager)
         for (url, isTopLevel) in targets {
             let before = try read(url, fileManager: fileManager)
             let path = before.url.path(percentEncoded: false)
-            if owner != nil || group != nil, owner != before.owner || group != before.group {
+            if owner.map({ $0 != before.owner }) == true || group.map({ $0 != before.group }) == true {
                 if let command = Admin.chown(owner: owner, group: group, recursive: false, paths: [path]) { apply.append(command) }
                 if let command = Admin.chown(owner: before.owner, group: before.group, recursive: false, paths: [path]) { undo.append(command) }
             }

@@ -1,8 +1,136 @@
 import AppKit
+import Observation
 import RightClickEntriesCore
 import SwiftUI
 
 // Small pieces shared by the main window and the command windows.
+
+@MainActor
+final class ScrollOffsets {
+    enum Location: Hashable {
+        case rules, rule(UUID), scripts, templates, guide
+
+        fileprivate var key: String {
+            switch self {
+            case .rules: "rulesListScrollOffset"
+            case .rule: "ruleScrollOffsets"
+            case .scripts: "scriptsListScrollOffset"
+            case .templates: "templatesScrollOffset"
+            case .guide: "guideScrollOffset"
+            }
+        }
+    }
+
+    private let defaults: UserDefaults
+    private var listOffsets: [Location: Double] = [:]
+    private var ruleOffsets: [String: Double]
+    private var dirtyKeys: Set<Location> = []
+    private var saveDeadline: ContinuousClock.Instant?
+    private var pendingSave: Task<Void, Never>?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        ruleOffsets = defaults.dictionary(forKey: "ruleScrollOffsets") as? [String: Double] ?? [:]
+    }
+
+    func offset(for location: Location) -> Double? {
+        if case let .rule(id) = location { return ruleOffsets[id.uuidString] }
+        return listOffsets[location] ?? (defaults.object(forKey: location.key) as? Double)
+    }
+
+    func record(_ offset: Double, for location: Location) {
+        guard offset.isFinite, self.offset(for: location) != offset else { return }
+        if case let .rule(id) = location {
+            ruleOffsets[id.uuidString] = offset
+        } else {
+            listOffsets[location] = offset
+        }
+        dirtyKeys.insert(location)
+        saveDeadline = .now + .milliseconds(250)
+        guard pendingSave == nil else { return }
+        pendingSave = Task { [weak self] in
+            while !Task.isCancelled, let deadline = self?.saveDeadline, deadline > .now {
+                do { try await Task.sleep(until: deadline) }
+                catch { return }
+            }
+            if !Task.isCancelled { self?.flush() }
+        }
+    }
+
+    func flush() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        saveDeadline = nil
+        var rulesChanged = false
+        for location in dirtyKeys {
+            if case .rule = location {
+                rulesChanged = true
+            } else if let offset = listOffsets[location] {
+                defaults.set(offset, forKey: location.key)
+            }
+        }
+        if rulesChanged { defaults.set(ruleOffsets, forKey: "ruleScrollOffsets") }
+        dirtyKeys.removeAll()
+    }
+}
+
+/// Scroll restoration waits for the pane's first active layout and an available catalog.
+private struct ScrollRestoration: ViewModifier {
+    let offsets: ScrollOffsets
+    let location: ScrollOffsets.Location
+    let ready: Bool
+    let reveal: Bool
+    let revealSelection: () -> Void
+    @Environment(\.isActivePane) private var isActive
+    @State private var position = ScrollPosition()
+    @State private var restoredLocation: ScrollOffsets.Location?
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, offset in
+                if isActive, ready, restoredLocation == location { offsets.record(offset, for: location) }
+            }
+            .onAppear { restoreIfNeeded() }
+            .onChange(of: isActive) { _, active in
+                if active { restoreIfNeeded() } else { offsets.flush() }
+            }
+            .onChange(of: location) {
+                offsets.flush()
+                restoreIfNeeded()
+            }
+            .onChange(of: ready) { restoreIfNeeded() }
+            .onChange(of: reveal) { restoreIfNeeded() }
+            .onDisappear {
+                offsets.flush()
+                restoredLocation = nil
+            }
+    }
+
+    private func restoreIfNeeded() {
+        guard isActive, ready, restoredLocation != location || reveal else { return }
+        restoredLocation = location
+        if !reveal, let offset = savedOffset {
+            position.scrollTo(y: offset)
+        } else {
+            revealSelection()
+        }
+    }
+
+    private var savedOffset: Double? {
+        guard let offset = offsets.offset(for: location), offset.isFinite else { return nil }
+        if case .rule = location { return offset }
+        return offset >= 0 ? offset : nil
+    }
+}
+
+extension View {
+    func restoringScroll(using offsets: ScrollOffsets, for location: ScrollOffsets.Location,
+                         ready: Bool = true, reveal: Bool = false, revealSelection: @escaping () -> Void = {}) -> some View {
+        modifier(ScrollRestoration(offsets: offsets, location: location, ready: ready,
+                                   reveal: reveal, revealSelection: revealSelection))
+    }
+}
 
 /// A white SF Symbol on a coloured rounded square, like System Settings' sidebar.
 struct SymbolTile: View {
@@ -91,12 +219,91 @@ extension View {
 struct FileIcon: View {
     let url: URL
     var size: CGFloat = 16
+    @State private var loaded: (path: String, image: NSImage)?
+
+    private static let icons = FileIconLoader()
 
     var body: some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false)))
-            .resizable()
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        let path = url.path(percentEncoded: false)
+        let image = (loaded?.path == path ? loaded?.image : nil) ?? Self.icons.cachedIcon(for: path)
+
+        Group {
+            if let image {
+                Image(nsImage: image).resizable()
+            } else {
+                Image(systemName: "doc").resizable().scaledToFit().foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+        .task(id: path) {
+            guard loaded?.path != path,
+                  let image = await Self.icons.icon(for: path),
+                  !Task.isCancelled else { return }
+            loaded = (path, image)
+        }
+    }
+}
+
+@MainActor
+private final class FileIconLoader {
+    private let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 5000
+        return cache
+    }()
+    private let queue = DispatchQueue(label: "FileIconLoader", qos: .userInitiated,
+                                      attributes: .concurrent, autoreleaseFrequency: .workItem)
+    private var activePaths: Set<String> = []
+    private var waiters: [UUID: (path: String, updates: AsyncStream<NSImage?>.Continuation)] = [:]
+
+    func cachedIcon(for path: String) -> NSImage? {
+        cache.object(forKey: path as NSString)
+    }
+
+    func icon(for path: String) async -> NSImage? {
+        if let icon = cachedIcon(for: path) { return icon }
+
+        // Each visible row waits for its icon or a free worker. Cancellation ends the
+        // stream's wait, so scrolled-away rows leave no deferred lookups behind.
+        let id = UUID()
+        let (updates, continuation) = AsyncStream<NSImage?>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        waiters[id] = (path, continuation)
+        defer { waiters.removeValue(forKey: id) }
+
+        var iterator = updates.makeAsyncIterator()
+        while !Task.isCancelled {
+            if let icon = cachedIcon(for: path) { return icon }
+            if activePaths.count < 2, activePaths.insert(path).inserted {
+                startLookup(path)
+            }
+            guard let update = await iterator.next() else { return nil }
+            if let icon = update { return icon }
+        }
+        return nil
+    }
+
+    private func startLookup(_ path: String) {
+        queue.async {
+            // AppKit permits this lookup on any thread. Hand the image off for main-thread drawing.
+            let icon = NSWorkspace.shared.icon(forFile: path)
+            DispatchQueue.main.async {
+                self.completeLookup(path, icon: icon)
+            }
+        }
+    }
+
+    private func completeLookup(_ path: String, icon: NSImage) {
+        cache.setObject(icon, forKey: path as NSString)
+        activePaths.remove(path)
+        for waiter in waiters.values {
+            if waiter.path == path {
+                waiter.updates.yield(icon)
+                waiter.updates.finish()
+            } else if !activePaths.contains(waiter.path) {
+                waiter.updates.yield(nil)
+            }
+        }
     }
 }
 
@@ -323,6 +530,7 @@ struct WindowMenu: Equatable {
         var modifiers: EventModifiers = .command
         var enabled = true
         var children: [Item]?
+        var deferredChildren: (@MainActor () -> [Item])?
         var isDivider = false
         /// Shown with a checkmark when true; nil for an ordinary command.
         var checked: Bool?
@@ -330,6 +538,7 @@ struct WindowMenu: Equatable {
 
         static func == (a: Item, b: Item) -> Bool {
             a.id == b.id && a.title == b.title && a.enabled == b.enabled && a.children == b.children && a.checked == b.checked
+                && (a.deferredChildren == nil) == (b.deferredChildren == nil)
         }
 
         static func toggle(_ title: String, isOn: Bool, enabled: Bool = true, _ action: @escaping @MainActor () -> Void) -> Item {
@@ -343,6 +552,12 @@ struct WindowMenu: Equatable {
 
         static func menu(_ title: String, enabled: Bool = true, _ children: [Item]) -> Item {
             Item(id: title, title: title, enabled: enabled, children: children)
+        }
+
+        /// Builds large submenus in the menu's own view. Read live state in `children` so a
+        /// registered menu can keep using the same closure while its window changes.
+        static func deferredMenu(_ title: String, enabled: Bool = true, children: @escaping @MainActor () -> [Item]) -> Item {
+            Item(id: title, title: title, enabled: enabled, deferredChildren: children)
         }
 
         static func divider(_ id: String) -> Item {
@@ -400,6 +615,12 @@ struct WindowMenuItems: View {
         ForEach(items) { item in
             if item.isDivider {
                 Divider()
+            } else if let children = item.deferredChildren {
+                if item.enabled {
+                    Menu(item.title) { DeferredWindowMenuItems(children: children) }
+                } else {
+                    Button(item.title) {}.disabled(true)
+                }
             } else if let children = item.children {
                 // A dimmed item stands in for a submenu that doesn't apply: `.disabled` on a
                 // menu-bar Menu dims its items but leaves the submenu looking available.
@@ -419,6 +640,12 @@ struct WindowMenuItems: View {
             }
         }
     }
+}
+
+private struct DeferredWindowMenuItems: View {
+    let children: @MainActor () -> [WindowMenu.Item]
+
+    var body: some View { WindowMenuItems(items: children()) }
 }
 
 // MARK: Empty states
@@ -482,27 +709,68 @@ final class TypeSelect {
     }
 }
 
-// MARK: Undo for files changed in a window
+// MARK: Files changed in a window
+
+/// Orders catalog reads, mutations and their UI updates across the two panes.
+@MainActor @Observable
+final class PaneFileActions {
+    private(set) var changesInProgress = 0
+    @ObservationIgnored private var tail: Task<Void, Never>?
+    @ObservationIgnored private var queued = 0
+
+    func enqueue(changingFiles: Bool = false, _ action: @escaping @MainActor () async -> Void) {
+        let previous = tail
+        queued += 1
+        if changingFiles { changesInProgress += 1 }
+        tail = Task {
+            await previous?.value
+            await action()
+            if changingFiles { changesInProgress -= 1 }
+            queued -= 1
+            if queued == 0 { tail = nil }
+        }
+    }
+
+    func finish() async {
+        while let tail { await tail.value }
+    }
+}
 
 /// Edit ▸ Undo and Redo for files a window changes itself (templates, scripts), using the same
 /// reversible steps as file operations: undo puts created items in the Trash and brings
 /// trashed ones back.
 @MainActor
 enum FileUndo {
-    private final class Target: NSObject, Sendable {
-        static let shared = Target()
+    typealias Reversal = @MainActor (JournalEntry?) async -> JournalEntry?
+
+    @MainActor private final class Target {
+        var entry: JournalEntry?
+        init(_ entry: JournalEntry? = nil) { self.entry = entry }
     }
 
-    static func register(_ entry: JournalEntry, with undoManager: UndoManager?, reload: @escaping @MainActor () -> Void) {
+    static func register(_ entry: JournalEntry, with undoManager: UndoManager?, on queue: PaneFileActions,
+                         prepare: @escaping @MainActor () -> Reversal) {
         guard let undoManager, !entry.steps.isEmpty else { return }
-        undoManager.registerUndo(withTarget: Target.shared) { _ in
+        register(Target(entry), title: entry.title, with: undoManager, on: queue, prepare: prepare)
+    }
+
+    private static func register(_ target: Target, title: String, with undoManager: UndoManager, on queue: PaneFileActions,
+                                 prepare: @escaping @MainActor () -> Reversal) {
+        // Keep the target alive for as long as the undo handler is on a stack.
+        undoManager.registerUndo(withTarget: target) { [weak undoManager] _ in
             MainActor.assumeIsolated {
-                let (redo, _) = Undo.reverse(entry)
-                reload()
-                if let redo { register(redo, with: undoManager, reload: reload) }
+                guard let undoManager else { return }
+                // UndoManager assigns the inverse to the right stack only within this callback.
+                let inverse = Target()
+                register(inverse, title: title, with: undoManager, on: queue, prepare: prepare)
+                let reverse = prepare()
+                queue.enqueue(changingFiles: true) {
+                    inverse.entry = await reverse(target.entry)
+                    if inverse.entry == nil { undoManager.removeAllActions(withTarget: inverse) }
+                }
             }
         }
-        undoManager.setActionName(entry.title)
+        undoManager.setActionName(title)
     }
 }
 

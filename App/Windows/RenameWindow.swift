@@ -94,11 +94,15 @@ struct EditableRule: Identifiable, Equatable {
 final class RenameModel {
     static let presetsKey = "renamePresets"
 
-    let inputs: [RenameInput]
-    let caseSensitive: Bool
+    private let planner: RenamePreviewPlanner
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var folderNamesRevision = 0
+    private var preview: RenamePreview?
+    private(set) var isPreviewPending = true
+
     var rules: [EditableRule] = [EditableRule(kind: .replace)] {
         didSet {
-            updatePlan()
+            updatePlan(after: .milliseconds(120))
             // Adding, removing, moving or changing a step's kind is undoable; typing in a
             // step's fields has the fields' own Undo. Undoing registers the Redo the same way.
             let shape: ([EditableRule]) -> [String] = { $0.map { "\($0.id) \($0.kind)" } }
@@ -147,17 +151,16 @@ final class RenameModel {
         rules.remove(at: index)
         if selectedStep == id { selectedStep = nil }
     }
-    private(set) var plan = RenamePlan(items: [])
     /// Every Batch Rename window shares one list, so saving in one never drops another's preset.
     var presets: [RenamePreset] {
         get { RenamePresetStore.shared.presets }
         set { RenamePresetStore.shared.presets = newValue }
     }
-    var isRenaming = false
+    /// The job ID for this attempt, cleared when the rename finishes.
+    var renameJobID: UUID?
+    var isRenaming: Bool { renameJobID != nil }
     /// This window's key for its unfinished Save Steps as Preset name.
     var presetDraftKey: String { "preset-\(ObjectIdentifier(self).hashValue)" }
-    /// The running rename's job title, so the window's Stop can find it.
-    var renameJobTitle: String?
     /// Rename ▸ Step Options… asks this step's row to open its options popover.
     var optionsRequest: UUID?
 
@@ -169,19 +172,43 @@ final class RenameModel {
     var failure: String?
 
     init(files: [URL]) {
-        inputs = files.map(RenameInput.read)
-        caseSensitive = (try? files.first?.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))??
-            .volumeSupportsCaseSensitiveNames ?? false
+        planner = RenamePreviewPlanner(files: files)
         updatePlan()
     }
 
-    func updatePlan() {
-        let start = Measure.now()
-        defer { Measure.recordAfterDisplay("rename preview update (\(inputs.count) items)", since: start) }
-        let fileManager = FileManager.default
-        plan = Renamer.plan(inputs, rules: rules.map(\.rule), caseSensitive: caseSensitive) {
-            (try? fileManager.attributesOfItem(atPath: $0.path(percentEncoded: false))) != nil
+    deinit { previewTask?.cancel() }
+
+    func refreshPlanAfterRename() {
+        // A rule edit can supersede this replan, so later requests also carry the new revision.
+        folderNamesRevision += 1
+        updatePlan()
+    }
+
+    private func updatePlan(after delay: Duration = .zero) {
+        previewTask?.cancel()
+        isPreviewPending = true
+        let rules = rules.map(\.rule)
+        previewTask = Task { [weak self, planner, folderNamesRevision] in
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            let start = Measure.now()
+            // A task canceled by a newer edit can never publish its result.
+            guard let result = try? await planner.makePreview(rules: rules, folderNamesRevision: folderNamesRevision),
+                  !Task.isCancelled, let self else { return }
+            preview = result
+            isPreviewPending = false
+            Measure.recordAfterDisplay("rename preview update (\(result.rows.count) items)", since: start)
         }
+    }
+
+    var previewRows: [RenamePreviewRow] { preview?.rows ?? [] }
+    var previewChangeCount: Int { isPreviewPending ? 0 : preview?.changeCount ?? 0 }
+
+    var planForRename: RenamePlan? {
+        guard !isPreviewPending, !isRenaming, let preview,
+              preview.changeCount > 0, preview.problemCount == 0 else { return nil }
+        return preview.plan
     }
 
     func apply(preset: RenamePreset) { rules = preset.rules.map(EditableRule.init) }
@@ -198,10 +225,75 @@ final class RenameModel {
 
 
     var summary: String {
-        let changes = plan.changes.count
-        let problems = plan.items.filter { $0.issue != nil }.count
+        let problems = preview?.problemCount ?? 0
         if problems > 0 { return "\(problems) name\(problems == 1 ? " has a" : "s have") problem\(problems == 1 ? "" : "s")" }
-        return "\(changes) of \(plan.items.count) will be renamed"
+        return "\(previewChangeCount) of \(previewRows.count) will be renamed"
+    }
+}
+
+/// Serializes disk reads and planning for one window off the main actor.
+private actor RenamePreviewPlanner {
+    private let files: [URL]
+    // Read the selection once, even if an edit arrives while the initial read is in flight.
+    private lazy var inputs = files.map(RenameInput.read)
+    private lazy var caseSensitive = files.first.flatMap {
+        try? $0.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+    }?.volumeSupportsCaseSensitiveNames ?? false
+    private var folderNames: [String: Set<String>] = [:]
+    private var folderNamesRevision = 0
+
+    init(files: [URL]) { self.files = files }
+
+    func makePreview(rules: [RenameRule], folderNamesRevision: Int) throws -> RenamePreview {
+        try Task.checkCancellation()
+        if folderNamesRevision > self.folderNamesRevision {
+            folderNames.removeAll()
+            self.folderNamesRevision = folderNamesRevision
+        }
+        let plan = try Renamer.plan(inputs, rules: rules, caseSensitive: caseSensitive,
+                                    checkCancellation: Task.checkCancellation) { destination in
+            let folder = destination.deletingLastPathComponent().path(percentEncoded: false)
+            return names(in: folder).contains(nameKey(destination.lastPathComponent))
+        }
+        return try RenamePreview(plan: plan)
+    }
+
+    /// List each destination folder on its first collision check and reuse the names on edits.
+    private func names(in folder: String) -> Set<String> {
+        if let names = folderNames[folder] { return names }
+        let listed = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+        let names = Set(listed.map(nameKey))
+        folderNames[folder] = names
+        return names
+    }
+
+    private func nameKey(_ name: String) -> String {
+        let normalized = name.decomposedStringWithCanonicalMapping
+        return caseSensitive ? normalized : normalized.lowercased()
+    }
+}
+
+private struct RenamePreview: Sendable {
+    let plan: RenamePlan
+    let rows: [RenamePreviewRow]
+    let changeCount: Int
+    let problemCount: Int
+
+    init(plan: RenamePlan) throws {
+        self.plan = plan
+        var rows: [RenamePreviewRow] = []
+        rows.reserveCapacity(plan.items.count)
+        var changes = 0
+        var problems = 0
+        for item in plan.items {
+            try Task.checkCancellation()
+            rows.append(RenamePreviewRow(item))
+            if item.isChange { changes += 1 }
+            if item.issue != nil { problems += 1 }
+        }
+        self.rows = rows
+        changeCount = changes
+        problemCount = problems
     }
 }
 
@@ -223,6 +315,7 @@ final class RenamePresetStore {
 struct RenameView: View {
     @State var model: RenameModel
     let onRename: (RenamePlan) -> Void
+    let onStop: (UUID) -> Void
     let onCancel: () -> Void
     @State private var showingSavePreset = false
     @Environment(\.undoManager) private var undoManager
@@ -284,6 +377,10 @@ struct RenameView: View {
     }
 
     var body: some View {
+        let jobID = model.renameJobID
+        let stopRenaming: @MainActor () -> Void = {
+            if let jobID { onStop(jobID) }
+        }
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 8) {
@@ -311,22 +408,22 @@ struct RenameView: View {
             .frame(height: min(CGFloat(max(model.rules.count, 1)) * 74 + 20, 316))
 
             Divider()
-            Table(model.plan.items) {
-                TableColumn("Original") { item in
-                    Text(Self.diff(item).old).font(.content()).lineLimit(1).truncationMode(.middle)
+            Table(model.previewRows) {
+                TableColumn("Original") { row in
+                    Text(row.names.old).font(.content()).lineLimit(1).truncationMode(.middle)
                 }
-                TableColumn("New Name") { item in
+                TableColumn("New Name") { row in
                     HStack(spacing: 4) {
-                        if let issue = item.issue {
+                        if let issue = row.item.issue {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.dangerText)
                                 .help(issue.description)
                                 .accessibilityLabel(issue.description)
                         }
-                        Text(Self.diff(item).new).font(.content())
+                        Text(row.names.new).font(.content())
                             .lineLimit(1).truncationMode(.middle)
-                            .foregroundStyle(item.issue != nil ? Color.dangerText : (item.isChange ? Color.primary : Color.secondaryText))
+                            .foregroundStyle(row.item.issue != nil ? Color.dangerText : (row.item.isChange ? Color.primary : Color.secondaryText))
                     }
-                    .help(item.issue?.description ?? "")
+                    .help(row.item.issue?.description ?? "")
                 }
             }
             .alternatingRowBackgrounds(.disabled)
@@ -341,21 +438,29 @@ struct RenameView: View {
                         Text("Renaming…")
                         Button("Stop", action: stopRenaming)
                     }
-                } else if let failure = model.failure {
-                    FailureNote(failure)
                 } else {
-                    // Red only for a real problem: before any step is filled in, "0 of 2" is just
-                    // the starting state.
-                    Text(model.summary).foregroundStyle(model.plan.canApply || !model.stepsEdited ? Color.secondaryText : Color.dangerText)
+                    if let failure = model.failure {
+                        FailureNote(failure)
+                    }
+                    if model.isPreviewPending {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Updating preview…")
+                        }
+                    } else if model.failure == nil {
+                        // Red only for a real problem: before any step is filled in, "0 of 2" is just
+                        // the starting state.
+                        Text(model.summary).foregroundStyle(model.planForRename != nil || !model.stepsEdited ? Color.secondaryText : Color.dangerText)
+                    }
                 }
             } buttons: {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(model.isRenaming)
-                Button("Rename") { onRename(model.plan) }
+                Button("Rename", action: rename)
                     .keyboardShortcut(.defaultAction).tint(.accentFill)
                     .accessibilityIdentifier("rename-apply")
-                    .disabled(!model.plan.canApply || model.isRenaming)
+                    .disabled(model.planForRename == nil)
             }
         }
         .frame(minWidth: 680, minHeight: 520)
@@ -365,7 +470,9 @@ struct RenameView: View {
         // Stop Renaming is always there, dimmed unless a rename runs; the rest dims while one does.
         .windowMenu("Rename", (model.isRenaming ? WindowMenu.dimmed(renameMenu) : renameMenu) + [
             .divider("stop"),
-            .button("Stop Renaming", key: ".", enabled: model.isRenaming) { stopRenaming() },
+            // A retry must replace the previous menu action even if the enabled state never redraws.
+            WindowMenu.Item(id: "stop-\(jobID?.uuidString ?? "idle")", title: "Stop Renaming",
+                            key: ".", enabled: jobID != nil, action: stopRenaming),
         ])
         .toolbar {
             ToolbarItemGroup {
@@ -378,16 +485,25 @@ struct RenameView: View {
     /// One of the current step's pickers as a submenu of checked choices.
     private func stepOption<Value: Hashable>(_ name: String, kinds: [EditableRule.Kind], _ values: [Value],
                                              _ key: WritableKeyPath<EditableRule, Value>, title: KeyPath<Value, String>) -> WindowMenu.Item {
-        let index = model.currentStepIndex.flatMap { kinds.contains(model.rules[$0].kind) ? $0 : nil }
+        func applicableStepIndex() -> Int? {
+            model.currentStepIndex.flatMap { kinds.contains(model.rules[$0].kind) ? $0 : nil }
+        }
+
+        let index = applicableStepIndex()
         return .menu(name, enabled: index != nil, values.map { value in
             WindowMenu.Item(id: "\(name)-\(value)", title: value[keyPath: title],
                             checked: index.map { model.rules[$0][keyPath: key] == value } ?? false,
-                            action: { if let index { model.rules[index][keyPath: key] = value } })
+                            action: {
+                                // The registrar can retain this action when a focus change leaves the menu equal.
+                                guard !model.isRenaming, let index = applicableStepIndex() else { return }
+                                model.rules[index][keyPath: key] = value
+                            })
         })
     }
 
-    private func stopRenaming() {
-        AppModel.current?.jobs.jobs.first { $0.title == model.renameJobTitle }?.cancel.cancel()
+    private func rename() {
+        guard let plan = model.planForRename else { return }
+        onRename(plan)
     }
 
     private var renameMenu: [WindowMenu.Item] {
@@ -422,7 +538,7 @@ struct RenameView: View {
                 .button(preset.name) { deletePreset(preset) }
             }),
             .divider("go"),
-            .button("Rename", key: .return, enabled: model.plan.canApply && !model.isRenaming) { onRename(model.plan) },
+            .button("Rename", key: .return, enabled: model.planForRename != nil) { rename() },
         ]
     }
 
@@ -485,13 +601,23 @@ struct RenameView: View {
               model.rules.indices.contains(index + offset) else { return }
         model.rules.swapAt(index, index + offset)
     }
+}
+
+/// Both table columns share the same lazily formatted names for each preview row.
+@MainActor
+final class RenamePreviewRow: Identifiable {
+    let item: RenamePlan.Item
+    nonisolated var id: Int { item.id }
+    private(set) lazy var names = Self.diff(item)
+
+    nonisolated init(_ item: RenamePlan.Item) { self.item = item }
 
     /// The old and new names with the part that changes marked: struck through in red in the
     /// old name, green in the new one. Only the middle differs; the shared start and end don’t.
-    static func diff(_ item: RenamePlan.Item) -> (old: AttributedString, new: AttributedString) {
+    private static func diff(_ item: RenamePlan.Item) -> (old: AttributedString, new: AttributedString) {
         let old = item.source.lastPathComponent
         let new = item.newName
-        guard item.isChange, item.issue == nil else { return (AttributedString(old), AttributedString(new)) }
+        guard old != new, item.issue == nil else { return (AttributedString(old), AttributedString(new)) }
         let oldChars = Array(old), newChars = Array(new)
         var prefix = 0
         while prefix < min(oldChars.count, newChars.count), oldChars[prefix] == newChars[prefix] { prefix += 1 }

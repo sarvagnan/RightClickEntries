@@ -15,9 +15,14 @@ mkdir -p "$run" "$shared/run/diagnostics"
 ditto "$shared/run/products" "$run/products"
 config="$(cat "$shared/run/configuration" 2>/dev/null || echo Debug)"
 edition="$(cat "$shared/run/edition" 2>/dev/null || echo developerid)"
+finder_automation_pid=""
 
 finish() {
     local diag="$shared/run/diagnostics"
+    if [ -n "$finder_automation_pid" ] && jobs -pr | grep -Fxq "$finder_automation_pid"; then
+        kill "$finder_automation_pid" 2>/dev/null || true
+        wait "$finder_automation_pid" 2>/dev/null || true
+    fi
     pluginkit -mAvvv -p com.apple.FinderSync > "$diag/pluginkit.txt" 2>&1 || true
     pgrep -lf RightClickEntries > "$diag/processes.txt" 2>&1 || true
     ls -la /Users/Shared/RightClickEntriesFixtures > "$diag/fixtures.txt" 2>&1 || true
@@ -180,6 +185,7 @@ if [ "$edition" = appstore ]; then xctestruns=("RightClickEntries AppStore_"*.xc
 rm -rf "$run/products/$config/RightClickEntries.app"
 only=()
 grading=(TEST_RUNNER_FT_EDITION="$edition")
+[ ! -f "$shared/run/no-system-prompts" ] || grading+=(TEST_RUNNER_FT_NO_SYSTEM_PROMPTS=1)
 allowance=180
 if [ -f "$shared/run/grading" ]; then
     grading+=(TEST_RUNNER_FT_GRADING=1)
@@ -204,6 +210,18 @@ elif [ -f "$shared/run/only" ]; then
         case "$name" in [A-Z]*) only+=("-only-testing:RightClickEntriesUITests/$name") ;;
             *) only+=("-only-testing:RightClickEntriesUITests/FinderMenuTests/$name") ;; esac
     done
+fi
+
+# The test signals after clicking Finder Selection. Tart's guest process can read the
+# system dialog's accessibility tree even when the XCTest runner can't see it.
+if [ "$edition" = developerid ] && [ ! -f "$shared/run/no-system-prompts" ] &&
+   [ ! -f "$shared/run/grading" ] && [ ! -f "$shared/run/perf" ] &&
+   { [ ! -f "$shared/run/only" ] || grep -Eq '(^|,)WorkerSmokeTests(/[^,]+)?(,|$)' "$shared/run/only"; }; then
+    automation="RightClickEntriesFinderAutomationTest-$(uuidgen)"
+    grading+=(TEST_RUNNER_FT_FINDER_AUTOMATION_PASTEBOARD="$automation")
+    /usr/bin/osascript -l JavaScript "$shared/repo/scripts/vm-finder-automation.js" "$automation" \
+        > "$shared/run/diagnostics/finder-automation.txt" 2>&1 &
+    finder_automation_pid=$!
 fi
 env "${grading[@]+"${grading[@]}"}" xcodebuild test-without-building -xctestrun "${xctestruns[0]}" "${only[@]+"${only[@]}"}" \
     -destination 'platform=macOS' -parallel-testing-enabled NO \

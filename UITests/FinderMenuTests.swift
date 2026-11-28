@@ -182,6 +182,64 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCTAssertTrue(item(named: "ren-b.txt", in: window).exists)
     }
 
+    func test12b_batchRenameRecoversFromNewDestination() throws {
+        let fm = FileManager.default
+        // Xcode's sandboxed test runner can read the shared fixtures but cannot write there.
+        let folder = fm.temporaryDirectory.appending(path: "Rename-\(UUID())", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+
+        let source = folder.appending(path: "before.txt")
+        let destination = folder.appending(path: "taken.txt")
+        let recovery = folder.appending(path: "recovered.txt")
+        let sourceContents = Data("original".utf8)
+        let destinationContents = Data("external".utf8)
+        try sourceContents.write(to: source)
+
+        let finderWindow = openFolder(folder.path)
+        let file = item(named: "before.txt", in: finderWindow)
+        file.click()
+        file.rightClick()
+        choose("Batch Rename…")
+
+        let rename = hostWindow("Batch Rename: before.txt")
+        let replacement = rename.textFields["rule-replacement"]
+        let apply = rename.buttons["rename-apply"]
+        let preview = rename.descendants(matching: .any)["rename-preview"].firstMatch
+        func previewElement(containing text: String) -> XCUIElement {
+            preview.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
+        }
+        let collision = previewElement(containing: "An item with this name already exists.")
+        rename.textFields["rule-find"].click()
+        rename.textFields["rule-find"].typeText("before")
+        replacement.click()
+        replacement.typeText("taken")
+        XCTAssertTrue(previewElement(containing: "taken.txt").waitForExistence(timeout: 5))
+        XCTAssertTrue(apply.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertFalse(collision.exists)
+
+        try destinationContents.write(to: destination)
+        apply.click()
+        XCTAssertTrue(rename.descendants(matching: .any)["failure-note"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(collision.waitForExistence(timeout: 5), "The refreshed preview should flag the new destination")
+        XCTAssertFalse(apply.isEnabled)
+        XCTAssertEqual(try Data(contentsOf: source), sourceContents)
+        XCTAssertEqual(try Data(contentsOf: destination), destinationContents)
+
+        replacement.click()
+        replacement.typeKey("a", modifierFlags: .command)
+        replacement.typeText("recovered")
+        XCTAssertTrue(previewElement(containing: "recovered.txt").waitForExistence(timeout: 5))
+        XCTAssertTrue(apply.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertFalse(collision.exists)
+        apply.click()
+        XCTAssertTrue(rename.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(fm.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: recovery), sourceContents)
+        XCTAssertEqual(try Data(contentsOf: destination), destinationContents)
+    }
+
     func test13_changeDates() throws {
         let window = openFolder(Self.fixtures)
         let file = item(named: "dates.txt", in: window)
@@ -189,7 +247,9 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         file.rightClick()
         choose("Change Dates…")
         var dates = hostWindow("Change Dates: dates.txt")
-        dates.checkBoxes["Modified"].click()
+        let modified = dates.checkBoxes["Modified"]
+        XCTAssertTrue(modified.waitForExistence(timeout: 10))
+        modified.click()
         let unix = dates.textFields["unix-modified"]
         unix.doubleClick()
         unix.typeKey("a", modifierFlags: .command)
@@ -216,6 +276,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         choose("Permissions…")
         var perms = hostWindow("Permissions: perms.txt")
         let octal = perms.textFields["octal"]
+        XCTAssertTrue(octal.waitForExistence(timeout: 10))
         octal.doubleClick()
         octal.typeKey("a", modifierFlags: .command)
         octal.typeText("600")
@@ -335,6 +396,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         // Rows combine their children for VoiceOver, so the name can be in the label or the value.
         let row = sizes.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'big.bin' OR value CONTAINS 'big.bin'"))
         XCTAssertTrue(row.firstMatch.waitForExistence(timeout: 5), "No big.bin row")
+        sizes.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(sizes.buttons["sizes-show"].isEnabled, "The arrow key should select a row without clicking the list first")
         screenshot(sizes, "Sizes")
         sizes.typeKey("w", modifierFlags: .command)
     }
@@ -346,7 +409,10 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         file.rightClick()
         choose("Access Control…")
         let acl = hostWindow("Access Control: acl.txt")
-        acl.buttons["Add entry"].click()
+        let add = acl.buttons["Add entry"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: add)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, "Access entries didn’t load")
+        add.click()
         acl.buttons["acl-apply"].click()
         let undo = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: acl.buttons["acl-apply"])
         XCTAssertEqual(XCTWaiter.wait(for: [undo], timeout: 10), .completed, "Apply didn’t save")
@@ -378,6 +444,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
 
     /// A root-owned file: Apply goes through the administrator prompt (the VM’s admin/admin).
     func test85_permissionsAsAdministrator() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["FT_NO_SYSTEM_PROMPTS"] == "1",
+                      "This test answers the system administrator prompt")
         let window = openFolder(Self.fixtures)
         let file = item(named: "root-owned.txt", in: window)
         file.click()
@@ -385,6 +453,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         choose("Permissions…")
         var perms = hostWindow("Permissions: root-owned.txt")
         let octal = perms.textFields["octal"]
+        XCTAssertTrue(octal.waitForExistence(timeout: 10))
         octal.doubleClick()
         octal.typeKey("a", modifierFlags: .command)
         octal.typeText("640")
@@ -468,7 +537,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     func test92_menuBarCommands() throws {
         let main = openMain("setup")
         let bar = host.menuBars.firstMatch
-        for title in ["File", "Edit", "View", "Finder Selection", "Setup", "Window", "Help"] {
+        for title in ["File", "Edit", "View", "Finder Selection", "Rule", "Window", "Help"] {
             XCTAssertTrue(bar.menuBarItems[title].exists, "No \(title) menu")
         }
         bar.menuBarItems["File"].click()

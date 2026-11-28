@@ -61,6 +61,8 @@ mkdir "$run/products"
 # FinderMenuTests); a name starting with a capital, such as ScriptTests or
 # ScriptTests/testS04_zsh, is a class or a test in another class.
 [ -z "${RIGHTCLICKENTRIES_ONLY:-}" ] || echo "$RIGHTCLICKENTRIES_ONLY" > "$run/only"
+# Leave system prompts unanswered in unattended runs that request it.
+[ "${RIGHTCLICKENTRIES_NO_SYSTEM_PROMPTS:-0}" != 1 ] || touch "$run/no-system-prompts"
 # RIGHTCLICKENTRIES_GRADING=1 runs only the grading captures (UITests/GradingTests.swift);
 # RIGHTCLICKENTRIES_APPEARANCE=dark runs in Dark Mode.
 [ -z "${RIGHTCLICKENTRIES_GRADING:-}" ] || touch "$run/grading"
@@ -76,7 +78,7 @@ echo "$edition" > "$run/edition"
 # accessibility queries time out; macOS also caps how many VMs can run. Wait for a turn.
 running_vms() {
     local listed
-    listed="$(tart list --format json | python3 -I -c 'import json, sys; print(" ".join(v["Name"] for v in json.load(sys.stdin) if v["Running"]))')"
+    listed="$(tart list --source local --format json | python3 -I -c 'import json, sys; print(" ".join(v["Name"] for v in json.load(sys.stdin) if v["Running"]))')"
     if [ -n "$listed" ]; then echo "$listed"
     elif pgrep -f 'tart.app/Contents/MacOS/tart run' >/dev/null; then echo "(a tart run process)"
     fi

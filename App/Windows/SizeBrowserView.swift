@@ -8,7 +8,13 @@ final class SizeBrowserModel {
     let root: URL
     private(set) var tree: SizeNode?
     /// The folders opened so far, root first.
-    var path: [SizeNode] = []
+    var path: [SizeNode] = [] {
+        didSet {
+            if oldValue.last !== path.last { indexCurrentChildren() }
+        }
+    }
+    var selection: Set<SizeNode.ID> = []
+    private var childrenByID: [SizeNode.ID: [(position: Int, node: SizeNode)]] = [:]
     private(set) var scanning = false
     private(set) var scanned = SizeScanner.Progress(items: 0, bytes: 0)
     private(set) var problem: Problem?
@@ -19,31 +25,68 @@ final class SizeBrowserModel {
     /// Bumped after a removal so the list redraws (nodes are reference types).
     private(set) var revision = 0
     /// Replaced by each scan, so Scan Again works after Stop.
-    private(set) var cancel = CancelFlag()
+    private var cancel = CancelFlag()
+    private var dismissed = false
 
     init(root: URL) { self.root = root }
 
     var current: SizeNode? { path.last ?? tree }
+    var selectedNodes: [SizeNode] { nodes(for: selection) }
+
+    func child(withID id: SizeNode.ID) -> SizeNode? { childrenByID[id]?.first?.node }
+
+    func nodes(for ids: Set<SizeNode.ID>) -> [SizeNode] {
+        ids.flatMap { childrenByID[$0, default: []] }.sorted { $0.position < $1.position }.map(\.node)
+    }
+
+    private func indexCurrentChildren() {
+        // Swift strings can compare equal for distinct on-disk spellings. Keep every match
+        // in table order, as the selection did when it filtered the children directly.
+        var index: [SizeNode.ID: [(position: Int, node: SizeNode)]] = [:]
+        for (position, node) in (current?.children ?? []).enumerated() {
+            index[node.id, default: []].append((position, node))
+        }
+        childrenByID = index
+    }
 
     func scan() async {
+        guard !dismissed, !scanning, !trashing else { return }
         scanning = true
+        scanned = SizeScanner.Progress(items: 0, bytes: 0)
         problem = nil
+        failure = nil
+        selection.removeAll()
         defer { scanning = false }
         let root = root
         cancel = CancelFlag()
         let cancel = cancel
         let progress: @Sendable (SizeScanner.Progress) -> Void = { [weak self] value in
-            Task { @MainActor in self?.scanned = value }
+            Task { @MainActor [weak self] in
+                guard let self, self.scanning, self.cancel === cancel, !cancel.isCancelled else { return }
+                self.scanned = value
+            }
         }
         do {
-            let tree = try await Task.detached(priority: .userInitiated) {
-                try SizeScanner.scan(root, progress: progress, isCancelled: { cancel.isCancelled })
-            }.value
+            let tree = try await withTaskCancellationHandler {
+                try await Task.detached(priority: .userInitiated) {
+                    try SizeScanner.scan(root, progress: progress, isCancelled: { cancel.isCancelled })
+                }.value
+            } onCancel: {
+                cancel.cancel()
+            }
+            if cancel.isCancelled { throw CancellationError() }
             self.tree = tree
             path = [tree]
         } catch {
-            problem = Problem(error)
+            if !dismissed { problem = Problem(error) }
         }
+    }
+
+    func stopScanning() { cancel.cancel() }
+
+    func dismiss() {
+        dismissed = true
+        stopScanning()
     }
 
     func open(_ node: SizeNode) {
@@ -52,7 +95,12 @@ final class SizeBrowserModel {
     }
 
     func removed(_ nodes: [SizeNode]) {
-        for node in nodes { node.parent?.remove(node) }
+        guard !nodes.isEmpty else { return }
+        for node in nodes {
+            node.parent?.remove(node)
+            childrenByID[node.id]?.removeAll { $0.node === node }
+        }
+        selection.subtract(nodes.map(\.id))
         revision += 1
     }
 }
@@ -60,11 +108,11 @@ final class SizeBrowserModel {
 struct SizeBrowserView: View {
     @State var model: SizeBrowserModel
     let onTrash: ([SizeNode]) -> Void
-    @State private var selection: Set<SizeNode.ID> = []
 
     @FocusState private var listFocused: Bool
 
     var body: some View {
+        let selectedNodes = model.selectedNodes
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -95,7 +143,7 @@ struct SizeBrowserView: View {
                     ProgressView()
                     Text("Scanned \(model.scanned.items.formatted()) items, \(ByteCountFormatter.string(fromByteCount: model.scanned.bytes, countStyle: .file))")
                         .foregroundStyle(Color.secondaryText)
-                    Button("Stop") { model.cancel.cancel() }
+                    Button("Stop") { model.stopScanning() }
                         .keyboardShortcut(".", modifiers: .command)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -105,7 +153,7 @@ struct SizeBrowserView: View {
             } else if let current = model.current {
                 let _ = model.revision
                 // A table: name, a bar for its share, size and percentage, largest first.
-                Table(current.children, selection: $selection) {
+                Table(current.children, selection: $model.selection) {
                     TableColumn("Name") { node in
                         HStack(spacing: 8) {
                             FileIcon(url: node.url, size: 16)
@@ -142,21 +190,25 @@ struct SizeBrowserView: View {
                 .dragContainer(for: URL.self, itemID: \.absoluteString) { ids in ids.compactMap(URL.init(string:)) }
                 .dragContainerSelection(selectedNodes.map(\.url.absoluteString))
                 .contextMenu(forSelectionType: SizeNode.ID.self) { ids in
-                    let nodes = current.children.filter { ids.contains($0.id) }
+                    let nodes = model.nodes(for: ids)
                     if !nodes.isEmpty { menu(for: nodes) }
                 } primaryAction: { ids in
-                    if ids.count == 1, let node = current.children.first(where: { ids.contains($0.id) }) { model.open(node) }
+                    if ids.count == 1, let id = ids.first, let node = model.child(withID: id) { model.open(node) }
                 }
                 .accessibilityLabel("Items in \(current.name), largest first")
                 .alternatingRowBackgrounds(.disabled)
                 .focused($listFocused)
                 // Edit ▸ Copy copies the selected item (and its path as text); Delete moves it to the Trash.
-                .onCopyCommand { selectedNodes.map { .file($0.url) } }
-                .onDeleteCommand { if !selectedNodes.isEmpty, !model.trashing { onTrash(selectedNodes) } }
+                .onCopyCommand { model.selectedNodes.map { .file($0.url) } }
+                .onDeleteCommand {
+                    let nodes = model.selectedNodes
+                    if !nodes.isEmpty, !model.trashing { onTrash(nodes) }
+                }
                 .defaultFocus($listFocused, true)
-                // The table, not the footer's ? button, has focus when the window opens.
+                // The table appears after the scan, once the window has already picked a focus.
                 .task {
                     try? await Task.sleep(for: .milliseconds(300))
+                    guard !Task.isCancelled else { return }
                     listFocused = true
                 }
                 // Return opens the selected folder, like double-click; ⌘↑ goes back up.
@@ -186,17 +238,21 @@ struct SizeBrowserView: View {
                 WindowMenu.Item(id: "goto-\(index)", title: model.path[index].name,
                                 action: { model.path = Array(model.path.prefix(index + 1)) })
             }),
-            .button("Open Folder", key: .downArrow, enabled: selected?.isDirectory == true) { selected.map(model.open) },
+            .button("Open Folder", key: .downArrow, enabled: selectedNodes.count == 1 && selectedNodes[0].isDirectory) {
+                selected.map(model.open)
+            },
             .divider("open"),
             .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: !selectedNodes.isEmpty) {
-                showInFinder(selectedNodes)
+                showInFinder(model.selectedNodes)
             },
             .button(selectedNodes.count > 1 ? "Copy Paths" : "Copy Path", key: "c", modifiers: [.command, .option],
-                    enabled: !selectedNodes.isEmpty) { copyPaths(selectedNodes) },
-            .button("Move to Trash", key: .delete, enabled: !selectedNodes.isEmpty && !model.trashing) { onTrash(selectedNodes) },
+                    enabled: !selectedNodes.isEmpty) { copyPaths(model.selectedNodes) },
+            .button("Move to Trash", key: .delete, enabled: !selectedNodes.isEmpty && !model.scanning && !model.trashing) {
+                onTrash(model.selectedNodes)
+            },
             .divider("scan"),
             .button("Scan Again", key: "r", enabled: !model.scanning && !model.trashing) { Task { await model.scan() } },
-            .button("Stop Scanning", key: ".", enabled: model.scanning) { model.cancel.cancel() },
+            .button("Stop Scanning", key: ".", enabled: model.scanning) { model.stopScanning() },
             .button("Open Privacy Settings", enabled: model.problem?.recovery == .permission) { Problem.openPrivacySettings() },
         ])
         .toolbar {
@@ -213,14 +269,14 @@ struct SizeBrowserView: View {
             }
             ToolbarSpacer(.fixed)
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { showInFinder(selectedNodes) } label: {
+                Button { showInFinder(model.selectedNodes) } label: {
                     Label("Show in Finder", systemImage: "folder")
                 }
                 .disabled(selectedNodes.isEmpty)
                 .help("Show the selected items in Finder")
                 .accessibilityIdentifier("sizes-show")
-                Button { onTrash(selectedNodes) } label: { Label("Move to Trash", systemImage: "trash") }
-                    .disabled(selectedNodes.isEmpty || model.trashing)
+                Button { onTrash(model.selectedNodes) } label: { Label("Move to Trash", systemImage: "trash") }
+                    .disabled(selectedNodes.isEmpty || model.scanning || model.trashing)
                     .help("Move the selected items to the Trash")
                     .accessibilityIdentifier("sizes-trash")
             }
@@ -228,9 +284,11 @@ struct SizeBrowserView: View {
         .task { if model.tree == nil { await model.scan() } }
     }
 
-    private var selectedNodes: [SizeNode] { model.current?.children.filter { selection.contains($0.id) } ?? [] }
     /// The one selected item, for commands that act on a single folder.
-    private var selected: SizeNode? { selectedNodes.count == 1 ? selectedNodes[0] : nil }
+    private var selected: SizeNode? {
+        let nodes = model.selectedNodes
+        return nodes.count == 1 ? nodes[0] : nil
+    }
 
     private func showInFinder(_ nodes: [SizeNode]) {
         NSWorkspace.shared.activateFileViewerSelecting(nodes.map(\.url))

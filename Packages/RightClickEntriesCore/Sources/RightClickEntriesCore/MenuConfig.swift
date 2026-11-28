@@ -30,8 +30,10 @@ public struct MenuConfig: Codable, Hashable, Sendable {
 
     /// Names of the rule groups whose conditions match, for the rule test area.
     public func matchingGroups(for kind: MenuKind, selection: [URL]) -> [String] {
-        nodes.compactMap { node in
-            if case let .group(name, visibility, _) = node, visibility.matches(kind: kind, selection: selection) { return name }
+        var fileTypes = SelectionFileTypes()
+        return nodes.compactMap { node in
+            if case let .group(name, visibility, _) = node,
+               visibility.matches(kind: kind, selection: selection, fileTypes: &fileTypes) { return name }
             return nil
         }
     }
@@ -40,6 +42,7 @@ public struct MenuConfig: Codable, Hashable, Sendable {
     /// themselves (a trailing slash marks a folder), never at the disk, because Finder
     /// waits while the extension builds the menu.
     public func visibleTree(for kind: MenuKind, selection: [URL]) -> [VisibleNode] {
+        var fileTypes = SelectionFileTypes()
         var index = 0
         func count(_ nodes: [MenuNode]) -> Int {
             nodes.reduce(0) { total, node in
@@ -57,7 +60,7 @@ public struct MenuConfig: Codable, Hashable, Sendable {
                 case let .group(_, visibility, children):
                     // A rule’s items appear inline when it matches, set apart from the other rules’;
                     // indices still advance when it doesn’t.
-                    if visibility.matches(kind: kind, selection: selection) {
+                    if visibility.matches(kind: kind, selection: selection, fileTypes: &fileTypes) {
                         result.append(.gap(placed: false))
                         result.append(contentsOf: pieces(children))
                         result.append(.gap(placed: false))

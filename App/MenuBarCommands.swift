@@ -5,18 +5,26 @@ import SwiftUI
 /// action in the windows is here too, dimmed where it doesn’t apply, so each has a fixed
 /// place, a shortcut where it’s common, and a name that Help’s search can find.
 struct MenuBarCommands: Commands {
-    let app: AppModel
+    let app: AppModel?
 
     var body: some Commands {
+        // SwiftUI creates File only if this group is present when the scene is installed.
+        CommandGroup(replacing: .newItem) {
+            if let app {
+                FileMenuItems(app: app)
+            } else {
+                Button("New Rule") {}.disabled(true)
+            }
+        }
+
+        if let app { menus(for: app) }
+    }
+
+    @CommandsBuilder
+    private func menus(for app: AppModel) -> some Commands {
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { app.showSettings() }
                 .keyboardShortcut(",")
-        }
-
-        // MARK: File
-
-        CommandGroup(replacing: .newItem) {
-            FileMenuItems(app: app)
         }
 
         // MARK: Edit
@@ -72,19 +80,22 @@ private struct UndoCommands: View {
         let busy = app.keyWindowID.flatMap { app.windows.busy[$0] }?() ?? false
         let window = busy ? TextEditingState.WindowUndo() : editing.windowUndo
         let typing = editing.settings != nil
+        let changingPaneFiles = app.keyWindowID == "main" && app.paneFiles.changesInProgress > 0
         let file = window.undo == nil && !typing ? app.jobs.undoable.last : nil
         Button(window.undo ?? file?.undoTitle() ?? "Undo") {
+            guard app.keyWindowID != "main" || app.paneFiles.changesInProgress == 0 else { return }
             if window.undo != nil { TextEditingState.send(Selector(("undo:"))) } else { Task { await app.jobs.undoLast() } }
         }
         .keyboardShortcut("z")
         // An undo already running finishes first.
-        .disabled(window.undo == nil && (file == nil || app.jobs.undoing))
+        .disabled(changingPaneFiles || (window.undo == nil && (file == nil || app.jobs.undoing)))
         let fileRedo = window.redo == nil && window.undo == nil && !typing ? app.jobs.redoable : nil
         Button(window.redo ?? fileRedo?.redoTitle() ?? "Redo") {
+            guard app.keyWindowID != "main" || app.paneFiles.changesInProgress == 0 else { return }
             if window.redo != nil { TextEditingState.send(Selector(("redo:"))) } else { Task { await app.jobs.redoLast() } }
         }
         .keyboardShortcut("z", modifiers: [.command, .shift])
-        .disabled(window.redo == nil && (fileRedo == nil || app.jobs.undoing))
+        .disabled(changingPaneFiles || (window.redo == nil && (fileRedo == nil || app.jobs.undoing)))
     }
 }
 
@@ -207,9 +218,9 @@ private struct ScriptOptionCommands: View {
     let app: AppModel
 
     var body: some View {
-        let selected = app.section == .scripts && app.scriptSelection != nil
-        // The options as the editor shows them: unsaved ones if a save failed, else as saved.
-        let manifest = app.scriptSelection.flatMap { app.unsavedScriptManifests[$0] }
+        let selected = app.section == .scripts
+            && app.scriptSelection.map { !app.scriptOptions.isChangingFile($0) } == true
+        let manifest = app.scriptSelection.flatMap { app.scriptOptions.draft(for: $0) }
             ?? app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest
         let always = manifest?.showOutput == true
         Button("Choose Script Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
@@ -235,7 +246,7 @@ private struct ScriptOptionCommands: View {
             Toggle("Always", isOn: Binding(get: { always }, set: { _ in app.request(.outputWindow(always: true), in: .scripts) }))
         }
         Button("Try Saving Script Options Again") { app.request(.saveScriptOptions, in: .scripts) }
-            .disabled(!selected || app.scriptSelection.map { app.unsavedScriptManifests[$0] == nil } ?? true)
+            .disabled(!selected || app.scriptSelection.flatMap { app.scriptOptions.error(for: $0) } == nil)
     }
 }
 

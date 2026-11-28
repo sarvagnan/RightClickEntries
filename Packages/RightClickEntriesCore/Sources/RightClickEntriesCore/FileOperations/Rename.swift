@@ -161,9 +161,19 @@ public enum Renamer {
     /// Computes every new name and flags problems. Reads nothing from disk except through `exists`.
     public static func plan(_ inputs: [RenameInput], rules: [RenameRule], now: Date = Date(),
                             caseSensitive: Bool = false, exists: (URL) -> Bool) -> RenamePlan {
-        var items = inputs.enumerated().map { index, input -> RenamePlan.Item in
+        plan(inputs, rules: rules, now: now, caseSensitive: caseSensitive, checkCancellation: {}, exists: exists)
+    }
+
+    /// Allows a superseded preview to stop between items in each planning pass.
+    public static func plan(_ inputs: [RenameInput], rules: [RenameRule], now: Date = Date(),
+                            caseSensitive: Bool = false, checkCancellation: () throws -> Void,
+                            exists: (URL) -> Bool) rethrows -> RenamePlan {
+        try checkCancellation()
+        let prepared = Result { try rules.map { try prepare($0, now: now) } }
+        var items = try inputs.enumerated().map { index, input -> RenamePlan.Item in
+            try checkCancellation()
             do {
-                let name = try newName(for: input, index: index, rules: rules, now: now)
+                let name = newName(for: input, index: index, prepared: try prepared.get())
                 return RenamePlan.Item(id: index, source: input.url, newName: name, issue: validate(name))
             } catch let issue as RenameIssue {
                 return RenamePlan.Item(id: index, source: input.url, newName: input.name, issue: issue)
@@ -176,16 +186,22 @@ public enum Renamer {
             let path = url.path(percentEncoded: false).precomposedStringWithCanonicalMapping
             return caseSensitive ? path : path.lowercased()
         }
-        // Two items ending up at the same place.
+        // Count destinations and collect the places that will free up.
         var counts: [String: Int] = [:]
-        for item in items { counts[key(item.destination), default: 0] += 1 }
-        // Places that free up because their current occupant is being renamed away.
-        let leaving = Set(items.filter(\.isChange).map { key($0.source) })
-        for index in items.indices where items[index].issue == nil && items[index].isChange {
+        var leaving: Set<String> = []
+        for item in items {
+            try checkCancellation()
+            counts[key(item.destination), default: 0] += 1
+            if item.isChange { leaving.insert(key(item.source)) }
+        }
+        for index in items.indices {
+            try checkCancellation()
+            guard items[index].issue == nil && items[index].isChange else { continue }
             let destination = items[index].destination
-            if counts[key(destination), default: 0] > 1 {
+            let destinationKey = key(destination)
+            if counts[destinationKey, default: 0] > 1 {
                 items[index].issue = .duplicate
-            } else if key(destination) != key(items[index].source), !leaving.contains(key(destination)), exists(destination) {
+            } else if destinationKey != key(items[index].source), !leaving.contains(destinationKey), exists(destination) {
                 items[index].issue = .exists
             }
         }
@@ -200,10 +216,14 @@ public enum Renamer {
     }
 
     public static func newName(for input: RenameInput, index: Int, rules: [RenameRule], now: Date) throws -> String {
+        newName(for: input, index: index, prepared: try rules.map { try prepare($0, now: now) })
+    }
+
+    private typealias PreparedRule = (inout NameParts, RenameInput, Int) -> Void
+
+    private static func newName(for input: RenameInput, index: Int, prepared: [PreparedRule]) -> String {
         var parts = NameParts(input.name, isDirectory: input.isDirectory)
-        for rule in rules {
-            try apply(rule, to: &parts, input: input, index: index, now: now)
-        }
+        for apply in prepared { apply(&parts, input, index) }
         return parts.full
     }
 
@@ -235,60 +255,78 @@ public enum Renamer {
         }
     }
 
-    static func apply(_ rule: RenameRule, to parts: inout NameParts, input: RenameInput, index: Int, now: Date) throws {
+    /// Builds the regexes and date formatters once per plan, outside the per-file loop.
+    private static func prepare(_ rule: RenameRule, now: Date) throws -> PreparedRule {
         switch rule {
         case let .replace(find, replacement, caseSensitive, occurrence, target):
-            guard !find.isEmpty else { return }
-            parts.edit(target) { replace(find, with: replacement, in: $0, caseSensitive: caseSensitive, occurrence: occurrence) }
+            guard !find.isEmpty else { return { _, _, _ in } }
+            return { parts, _, _ in
+                parts.edit(target) { replace(find, with: replacement, in: $0, caseSensitive: caseSensitive, occurrence: occurrence) }
+            }
 
         case let .regex(pattern, template, caseSensitive, target):
-            guard !pattern.isEmpty else { return }
+            guard !pattern.isEmpty else { return { _, _, _ in } }
             let regex: NSRegularExpression
             do {
                 regex = try NSRegularExpression(pattern: pattern, options: caseSensitive ? [] : [.caseInsensitive])
             } catch {
                 throw RenameIssue.badPattern((error as NSError).localizedDescription)
             }
-            parts.edit(target) { text in
-                regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+            return { parts, _, _ in
+                parts.edit(target) { text in
+                    regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+                }
             }
 
         case let .insert(text, position):
-            parts.base = position == .start ? text + parts.base : parts.base + text
+            return { parts, _, _ in
+                parts.base = position == .start ? text + parts.base : parts.base + text
+            }
 
         case let .remove(count, position):
-            let count = max(0, min(count, parts.base.count))
-            parts.base = position == .start ? String(parts.base.dropFirst(count)) : String(parts.base.dropLast(count))
+            return { parts, _, _ in
+                let count = max(0, min(count, parts.base.count))
+                parts.base = position == .start ? String(parts.base.dropFirst(count)) : String(parts.base.dropLast(count))
+            }
 
         case let .changeCase(textCase, target):
-            parts.edit(target) { change($0, to: textCase) }
+            return { parts, _, _ in parts.edit(target) { change($0, to: textCase) } }
 
         case .trimWhitespace:
-            parts.base = parts.base.trimmingCharacters(in: .whitespaces)
-                .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            let repeated = try NSRegularExpression(pattern: #"\s{2,}"#)
+            return { parts, _, _ in
+                let trimmed = parts.base.trimmingCharacters(in: .whitespaces)
+                parts.base = repeated.stringByReplacingMatches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed),
+                                                               withTemplate: " ")
+            }
 
         case let .sequence(start, step, padding, separator, position):
-            let number = start + index * step
-            var digits = String(abs(number))
-            if digits.count < padding { digits = String(repeating: "0", count: padding - digits.count) + digits }
-            let text = number < 0 ? "-" + digits : digits
-            parts.base = position == .start ? text + separator + parts.base : parts.base + separator + text
+            return { parts, _, index in
+                let number = start + index * step
+                var digits = String(abs(number))
+                if digits.count < padding { digits = String(repeating: "0", count: padding - digits.count) + digits }
+                let text = number < 0 ? "-" + digits : digits
+                parts.base = position == .start ? text + separator + parts.base : parts.base + separator + text
+            }
 
         case let .date(format, source, separator, position):
-            let date: Date? = switch source {
-            case .created: input.created
-            case .modified: input.modified
-            case .now: now
-            }
-            guard let date else { return }
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.dateFormat = format
-            let text = formatter.string(from: date)
-            parts.base = position == .start ? text + separator + parts.base : parts.base + separator + text
+            return { parts, input, _ in
+                let date: Date? = switch source {
+                case .created: input.created
+                case .modified: input.modified
+                case .now: now
+                }
+                guard let date else { return }
+                let text = formatter.string(from: date)
+                parts.base = position == .start ? text + separator + parts.base : parts.base + separator + text
+            }
 
         case let .setExtension(newExtension):
-            parts.ext = newExtension.hasPrefix(".") ? String(newExtension.dropFirst()) : newExtension
+            let suffix = newExtension.hasPrefix(".") ? String(newExtension.dropFirst()) : newExtension
+            return { parts, _, _ in parts.ext = suffix }
         }
     }
 

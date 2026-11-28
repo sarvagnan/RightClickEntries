@@ -4,34 +4,19 @@ import RightClickEntriesCore
 import os
 
 /// Builds Finder’s menus from the host’s config and forwards clicks to the host app.
-/// Reads nothing from disk except the cached config.
+/// Menu requests use the config snapshot maintained by the background watcher.
 ///
 /// Finder may run an item’s action on a different instance from the one that built the
-/// menu, so everything the action needs is packed into the item’s tag.
+/// menu, so the item’s tag resolves through a process-wide registry.
 final class FinderSync: FIFinderSync {
     private static let log = Logger(subsystem: "com.sarvagnan.RightClickEntries.Extension", category: "FinderSync")
     private var log: Logger { Self.log }
-    private var observers: [NSObjectProtocol] = []
 
     override init() {
         super.init()
-        Self.updateMonitoredDirectories()
+        _ = ConfigCache.shared
+        VolumeMonitor.start()
         UndoCache.shared.start()
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                Self.updateMonitoredDirectories()
-            })
-        }
-    }
-
-    /// The menu only appears inside monitored directories, and "/" doesn’t cover other volumes.
-    private static func updateMonitoredDirectories() {
-        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil,
-                                                            options: [.skipHiddenVolumes]) ?? []
-        let directories = Set([URL(filePath: "/")] + volumes)
-        FIFinderSyncController.default().directoryURLs = directories
-        log.info("Monitoring \(directories.count) directories")
     }
 
     // MARK: Toolbar button
@@ -59,25 +44,25 @@ final class FinderSync: FIFinderSync {
     }
 
     @objc func runCommand(_ sender: AnyObject?) {
-        if let tag = (sender as? NSMenuItem)?.tag, let kind = MenuBuilder.undoKind(tag: tag) {
-            guard let undo = UndoCache.shared.current else { return }
-            Forwarder.send(CommandEnvelope(action: .undo(id: undo.id), menuKind: kind, selection: [], folder: nil))
+        guard let tag = (sender as? NSMenuItem)?.tag,
+              let click = MenuBuilder.resolve(tag: tag, currentUndo: UndoCache.shared.current) else {
+            log.error("Menu action with an unknown or expired tag")
             return
         }
-        guard let tag = (sender as? NSMenuItem)?.tag,
-              let (entry, kind) = MenuBuilder.decode(tag: tag, config: ConfigCache.shared.config) else {
-            log.error("Menu action with an unknown tag")
+        let kind = click.kind
+        if case .undo = click.action {
+            Forwarder.send(CommandEnvelope(action: click.action, menuKind: kind, selection: [], folder: nil))
             return
         }
         let folder = FIFinderSyncController.default().targetedURL()
         let envelope = CommandEnvelope(
-            action: entry.action,
+            action: click.action,
             menuKind: kind,
             selection: selection(for: kind).map { $0.path(percentEncoded: false) },
             folder: folder?.path(percentEncoded: false)
         )
         guard !envelope.items.isEmpty else {
-            log.error("Nothing to act on for \(entry.title, privacy: .public)")
+            log.error("Nothing to act on for \(click.title, privacy: .public)")
             return
         }
         Forwarder.send(envelope)
@@ -91,5 +76,67 @@ final class FinderSync: FIFinderSync {
         case .items, .toolbar, .sidebar: FIFinderSyncController.default().selectedItemURLs() ?? []
         case .container: []
         }
+    }
+}
+
+/// Keeps the process-wide Finder controller registered for "/" and the other visible volumes.
+@MainActor
+private final class VolumeMonitor {
+    private static let shared = VolumeMonitor()
+    private static let root = URL(filePath: "/", directoryHint: .isDirectory)
+    private static let log = Logger(subsystem: "com.sarvagnan.RightClickEntries.Extension", category: "VolumeMonitor")
+
+    private var scanInProgress = false
+    private var needsRescan = false
+
+    nonisolated static func start() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { _ = shared }
+        } else {
+            DispatchQueue.main.async { _ = shared }
+        }
+    }
+
+    private init() {
+        register([Self.root])
+        let center = NSWorkspace.shared.notificationCenter
+        // The monitor and these observers live for the extension process.
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            _ = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
+        }
+        refresh()
+    }
+
+    private func refresh() {
+        if scanInProgress {
+            needsRescan = true
+            return
+        }
+        scanInProgress = true
+        let root = Self.root
+        DispatchQueue.global(qos: .utility).async {
+            let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil,
+                                                                options: [.skipHiddenVolumes]) ?? []
+            let directories = Set([root] + volumes)
+            DispatchQueue.main.async { self.finishScan(directories) }
+        }
+    }
+
+    private func finishScan(_ directories: Set<URL>) {
+        scanInProgress = false
+        // A notification delivered during the scan supersedes its snapshot.
+        if needsRescan {
+            needsRescan = false
+            refresh()
+            return
+        }
+        register(directories)
+    }
+
+    private func register(_ directories: Set<URL>) {
+        FIFinderSyncController.default().directoryURLs = directories
+        Self.log.info("Monitoring \(directories.count) directories")
     }
 }

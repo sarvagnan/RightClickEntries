@@ -5,10 +5,11 @@ import RightClickEntriesCore
 /// NSServices in Info.plist. Shortcuts can be assigned in System Settings ▸ Keyboard.
 @MainActor
 final class ServiceProvider: NSObject {
-    private unowned let app: AppModel
+    private let perform: (CommandEnvelope) -> Void
+    private let selectionQueue = DispatchQueue(label: "com.sarvagnan.RightClickEntries.services-selection", qos: .userInitiated)
 
-    init(app: AppModel) {
-        self.app = app
+    init(perform: @escaping (CommandEnvelope) -> Void) {
+        self.perform = perform
     }
 
     @objc func copyPOSIXPath(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
@@ -37,7 +38,12 @@ final class ServiceProvider: NSObject {
             error.pointee = "No files were passed to RightClickEntries." as NSString
             return
         }
-        app.router.perform(CommandEnvelope(action: action, menuKind: .items, selection: Self.paths(urls), folder: nil))
+        // Consume the Services pasteboard and report input errors within the callback.
+        // The serial queue preserves request order while the main thread handles input.
+        selectionQueue.async { [weak self] in
+            let envelope = CommandEnvelope(action: action, menuKind: .items, selection: Self.paths(urls), folder: nil)
+            DispatchQueue.main.async { [weak self] in self?.perform(envelope) }
+        }
     }
 
     /// POSIX paths with a trailing slash on folders, as Finder passes them to the extension.

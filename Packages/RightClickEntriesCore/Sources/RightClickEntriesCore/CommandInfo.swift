@@ -143,10 +143,12 @@ extension BuiltIn {
                 undo: "Yes, until RightClickEntries quits.", needs: "A selection.")
         case .permissions:
             CommandInfo(
-                summary: "Changes who can read, write and run the items, and their owner and group.",
-                details: "Sets the Unix permission bits (what chmod does) and the owner and group (chown). Your own files are changed directly. When you change items inside a folder too, files only get execute permission if they already had it.",
+                summary: "Changes who can read, write and run the items.",
+                details: "Sets the Unix permission bits (what chmod does). When you change items inside a folder too, files only get execute permission if they already had it.",
                 undo: "Yes, until RightClickEntries quits.", needs: "A selection.",
-                administrator: "For items you don’t own, or to change the owner: macOS asks for an administrator’s password and RightClickEntries runs /bin/chmod or /usr/sbin/chown as root for that one change.")
+                administrator: Edition.isAppStore
+                    ? "The App Store edition changes permissions within your current access. Changing the owner or group in Permissions requires the Developer ID edition."
+                    : "macOS asks for administrator access when it’s needed to change permissions or when you change the owner or group.")
         case .flags:
             CommandInfo(
                 summary: "Turns Hidden, Extension Hidden, Locked or Excluded from Time Machine on or off.",
@@ -162,7 +164,9 @@ extension BuiltIn {
                 summary: "Edits the access control list of an item and shows who can do what.",
                 details: "Access control entries are extra allow and deny rules that macOS checks before the Unix permission bits. “Who Can Do What” combines them with the permission bits and the enclosing folder to explain each permission.",
                 undo: "Yes, until RightClickEntries quits.", needs: "A selection.",
-                administrator: "For items you don’t own: macOS asks for an administrator’s password and RightClickEntries runs chmod +a as root.")
+                administrator: Edition.isAppStore
+                    ? "The App Store edition saves ACL changes within your current access."
+                    : "If macOS refuses a change because you lack permission, RightClickEntries can ask for administrator access to apply it.")
         case .compareFiles:
             CommandInfo(
                 summary: "Shows the two selected files side by side in your compare app.",

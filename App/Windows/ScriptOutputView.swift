@@ -1,22 +1,52 @@
 import AppKit
 import Observation
+import RightClickEntriesCore
 import SwiftUI
 
 @MainActor @Observable
 final class ScriptOutputModel {
     let title: String
-    private(set) var text = ""
+    private(set) var output = ScriptOutputBuffer.Snapshot()
+    var text: String { output.text }
     /// nil while running.
     private(set) var status: Int32?
     private(set) var cancelled = false
-    let cancel = CancelFlag()
+    let cancel: CancelFlag?
 
-    init(title: String) { self.title = title }
+    init(title: String, canStop: Bool) {
+        self.title = title
+        cancel = canStop ? CancelFlag() : nil
+    }
 
-    func append(_ chunk: String) {
-        text += chunk
-        // Keep the window responsive for very chatty scripts.
-        if text.count > 1_000_000 { text = "…\n" + String(text.suffix(800_000)) }
+    func collectOutput(_ run: (@escaping @Sendable (String) -> Void) async throws -> Int32) async -> Result<Int32, any Error> {
+        let buffer = ScriptOutputBuffer()
+        let updates = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                publish(buffer.snapshot)
+            }
+        }
+
+        let result: Result<Int32, any Error>
+        do {
+            result = .success(try await run(buffer.append))
+        } catch {
+            if !(error is CancellationError) { buffer.append(error.localizedDescription) }
+            result = .failure(error)
+        }
+
+        // Both runners join their pipe reader before returning. Publish the remaining tail
+        // inside the tracked job, before the router reports completion or cancellation.
+        updates.cancel()
+        await updates.value
+        publish(buffer.snapshot)
+        return result
+    }
+
+    private func publish(_ snapshot: ScriptOutputBuffer.Snapshot) {
+        guard snapshot.generation != output.generation || snapshot.text.utf8.count != text.utf8.count else { return }
+        output = snapshot
     }
 
     func finish(_ status: Int32?, cancelled: Bool = false) {
@@ -33,6 +63,7 @@ struct ScriptOutputView: View {
             // A read-only text view: it scrolls with the keyboard, follows new output, and has
             // the standard find bar (Edit ▸ Find ▸ Find… ⌘F).
             OutputTextView(text: model.text.isEmpty ? (model.status == nil ? "Running…" : "(no output)") : model.text,
+                           generation: model.text.isEmpty ? (model.status == nil ? -1 : -2) : model.output.generation,
                            scale: AppModel.current?.textScale ?? 1)
                 .accessibilityIdentifier("script-output")
             WindowFooter(command: .scripts) {
@@ -48,14 +79,16 @@ struct ScriptOutputView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(model.text, forType: .string)
             },
-            .button("Stop Script", key: ".", enabled: model.status == nil) { model.cancel.cancel() },
+            .button("Stop Script", key: ".", enabled: model.cancel != nil && model.status == nil) { model.cancel?.cancel() },
         ])
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { model.cancel.cancel() } label: { Label("Stop Script", systemImage: "stop.circle") }
-                    .disabled(model.status != nil)
-                    .help("Stop the script")
-                    .accessibilityIdentifier("script-stop")
+                if let cancel = model.cancel {
+                    Button { cancel.cancel() } label: { Label("Stop Script", systemImage: "stop.circle") }
+                        .disabled(model.status != nil)
+                        .help("Stop the script")
+                        .accessibilityIdentifier("script-stop")
+                }
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(model.text, forType: .string)
@@ -90,7 +123,19 @@ struct ScriptOutputView: View {
 /// The output as selectable, searchable text.
 private struct OutputTextView: NSViewRepresentable {
     let text: String
+    /// Changes when `text` was replaced rather than added to.
+    let generation: Int
     let scale: CGFloat
+
+    /// What the text view shows: which generation, and how many UTF-8 bytes of it. New output
+    /// is added to the end, so a chatty script doesn't make every chunk compare and redo the
+    /// whole text.
+    final class Coordinator {
+        var generation: Int?
+        var shown = 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -112,11 +157,22 @@ private struct OutputTextView: NSViewRepresentable {
         guard let view = scroll.documentView as? NSTextView else { return }
         let font = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize * scale, weight: .regular)
         if view.font != font { view.font = font }
-        guard view.string != text else { return }
+        let shown = context.coordinator
+        let length = text.utf8.count
+        guard shown.generation != generation || shown.shown != length else { return }
         // Follow new output only when already at the end, so reading earlier lines isn't interrupted.
         let atEnd = scroll.documentVisibleRect.maxY >= view.bounds.maxY - 4
-        view.string = text
-        view.font = font
+        if shown.generation == generation, length > shown.shown, let storage = view.textStorage {
+            let bytes = text.utf8
+            let start = bytes.index(bytes.startIndex, offsetBy: shown.shown)
+            let added = String(decoding: bytes[start...], as: UTF8.self)
+            storage.append(NSAttributedString(string: added, attributes: [.font: font, .foregroundColor: NSColor.textColor]))
+        } else {
+            view.string = text
+            view.font = font
+        }
+        shown.generation = generation
+        shown.shown = length
         if atEnd { view.scrollToEndOfDocument(nil) }
     }
 }

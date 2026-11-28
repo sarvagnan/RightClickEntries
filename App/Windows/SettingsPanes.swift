@@ -9,8 +9,19 @@ import UniformTypeIdentifiers
 /// The New File templates, as a grid of file icons: each file is one item in Finder’s
 /// New File menu, named after the file.
 struct TemplatesPane: View {
+    private struct PendingTemplate: Identifiable {
+        struct ID: Hashable {
+            let batch: UUID
+            let index: Int
+        }
+
+        let id: ID
+        let name: String
+    }
+
     let app: AppModel
     @State private var names: [String] = []
+    @State private var lastDiskReloadRevision: Int?
     @State private var renaming: String? {
         didSet { app.templateRenaming = renaming != nil }
     }
@@ -24,29 +35,35 @@ struct TemplatesPane: View {
     @State private var typeSelect = TypeSelect()
     @FocusState private var gridFocused: Bool
     @State private var newName = ""
+    @State private var renameInFlight = false
+    @State private var keepFailedRenameDraft = false
     @State private var importing = false
     @State private var dropTargeted = false
     @State private var error: String?
     /// How many dropped or chosen files are still being copied in.
     @State private var adding = 0
-    /// Their names, shown as placeholder tiles where they'll appear.
-    @State private var pending: [String] = []
+    /// Placeholder tiles shown while their import batch is pending.
+    @State private var pending: [PendingTemplate] = []
+    @State private var pendingTrash: Set<String> = []
     /// Why the name being typed can't be used, shown under the field.
     @State private var renameProblem: String?
-    /// How far the grid was scrolled, kept between launches.
-    @AppStorage("templatesScrollOffset") private var savedOffset = 0.0
-    @State private var position = ScrollPosition()
 
     private var folder: URL { MenuConfigStore.templatesURL }
 
+    /// An explicit selection takes precedence over a queued file action's result.
+    @State private var selectionRevision = 0
     /// Kept in the app model so the File menu can act on it. With ⌘- or ⇧-click more
     /// templates join it (`added`); dragging, copying and Move to Trash take them all.
     private var selection: String? {
         get { app.templateSelection }
         nonmutating set {
-            app.templateSelection = newValue
-            added = []
+            selectionRevision += 1
+            selectAutomatically(newValue)
         }
+    }
+    private func selectAutomatically(_ name: String?) {
+        app.templateSelection = name
+        added = []
     }
     /// Kept between launches with the anchor, so a multiple selection comes back whole.
     @State private var added: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "templateExtraSelection") ?? []) {
@@ -62,6 +79,7 @@ struct TemplatesPane: View {
     private func click(_ name: String) {
         let flags = NSEvent.modifierFlags
         if flags.contains(.command), let current = selection {
+            selectionRevision += 1
             if name == current {
                 let rest = selectedNames.filter { $0 != name }
                 app.templateSelection = rest.first
@@ -73,6 +91,7 @@ struct TemplatesPane: View {
             }
         } else if flags.contains(.shift), let current = selection,
                   let from = names.firstIndex(of: current), let to = names.firstIndex(of: name) {
+            selectionRevision += 1
             added = Set(names[min(from, to)...max(from, to)]).subtracting([current])
         } else {
             selection = name
@@ -85,8 +104,8 @@ struct TemplatesPane: View {
                 ForEach(names, id: \.self) { name in
                     tile(name)
                 }
-                ForEach(pending, id: \.self) { name in
-                    pendingTile(name)
+                ForEach(pending) { item in
+                    pendingTile(item.name)
                 }
                 addTile
             }
@@ -113,9 +132,7 @@ struct TemplatesPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
         }
-        .scrollPosition($position)
-        .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, y in savedOffset = y }
-        .onAppear { if savedOffset > 0 { position.scrollTo(y: savedOffset) } }
+        .restoringScroll(using: app.scrollOffsets, for: .templates, ready: !names.isEmpty)
         .contentShape(Rectangle())
         .onTapGesture { if commitRename() { selection = nil } }
         // Keyboard: arrows move the selection, Return renames, Delete moves to the Trash, and
@@ -126,6 +143,7 @@ struct TemplatesPane: View {
         // Edit ▸ Select All selects every template.
         .onCommand(Selector(("selectAll:"))) {
             guard renaming == nil, let first = names.first else { return }
+            selectionRevision += 1
             if selection == nil { app.templateSelection = first }
             added = Set(names).subtracting([selection ?? first])
         }
@@ -153,33 +171,30 @@ struct TemplatesPane: View {
             add(urls)
             return true
         } isTargeted: { dropTargeted = $0 }
-        .onAppear { handle(app.paneRequest) }
         .onChange(of: app.paneRequest) { handle(app.paneRequest) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { add(urls) }
         }
-        .onAppear {
-            reload()
-            if isActive { resumeRename() }
-        }
-        .onChange(of: isActive) { _, active in
+        .onAppear { reloadPublishedNames() }
+        .onChange(of: isActive, initial: true) { wasActive, active in
             if active {
                 reload()
-                resumeRename()
                 handle(app.paneRequest)
-            } else {
+            } else if wasActive {
                 finishRename()
             }
         }
         // Closing the window ends the pane.
         .onDisappear { finishRename() }
-        .onChange(of: app.publisher.revision) { reload() }
+        .onChange(of: app.publisher.revision) { reloadPublishedNames() }
+        .onChange(of: app.paneFiles.changesInProgress) { reloadPublishedNames() }
     }
 
     /// Resumes a rename that was still being typed when the window closed, or that couldn't
     /// be applied when the section was left.
     private func resumeRename() {
-        if let draft = app.templateRenameDraft, names.contains(draft.template) {
+        if let draft = app.templateRenameDraft, names.contains(draft.template),
+           renaming == nil || renaming == draft.template {
             startRename(draft.template)
             newName = draft.name
             commitRename(keepingDraft: true)
@@ -190,6 +205,7 @@ struct TemplatesPane: View {
     /// Leaving the section finishes a rename like clicking elsewhere does; a name that can't
     /// be used is kept and comes back with the section.
     private func finishRename() {
+        keepFailedRenameDraft = true
         if let old = renaming, !commitRename() { app.templateRenameDraft = (old, newName) }
     }
 
@@ -226,6 +242,7 @@ struct TemplatesPane: View {
         let next = current + step
         guard names.indices.contains(next) else { return }
         if extending {
+            selectionRevision += 1
             cursor = names[next]
             added = Set(names[min(anchor, next)...max(anchor, next)]).subtracting([names[anchor]])
         } else {
@@ -244,6 +261,7 @@ struct TemplatesPane: View {
                 Text("Template name").font(.caption).foregroundStyle(Color.secondaryText)
                 TextField("Name", text: $newName, prompt: .hint("Name"))
                     .multilineTextAlignment(.center)
+                    .disabled(renameInFlight)
                     .accessibilityLabel("Name of the \((name as NSString).deletingPathExtension) template")
                     .onSubmit { commitRename() }
                     .onExitCommand { cancelRename() }
@@ -286,6 +304,7 @@ struct TemplatesPane: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { selection = name }
         .accessibilityAction(named: selected ? "Remove from Selection" : "Add to Selection") {
+            selectionRevision += 1
             if selection == nil { selection = name } else if added.contains(name) { added.remove(name) } else if selection != name { added.insert(name) }
         }
         .accessibilityAction(named: "Open in \(Editing.editorName)") { Editing.open(url) }
@@ -341,9 +360,43 @@ struct TemplatesPane: View {
         .accessibilityLabel("Add template")
     }
 
+    private func reloadPublishedNames() {
+        let publishedNames = app.publisher.currentContext().templates
+        guard app.paneFiles.changesInProgress == 0, lastDiskReloadRevision != app.publisher.revision,
+              publishedNames != names else { return }
+        applyNames(publishedNames)
+    }
+
     private func reload() {
-        names = Templates.list(in: folder)
-        if let selection, !names.contains(selection) { self.selection = nil }
+        keepFailedRenameDraft = false
+        app.paneFiles.enqueue {
+            await reloadFromDisk()
+            if isActive, !keepFailedRenameDraft { resumeRename() }
+        }
+    }
+
+    private func readNames() async -> [String] {
+        let folder = folder
+        return await Task.detached(priority: .userInitiated) { Templates.list(in: folder) }.value
+    }
+
+    private func reloadFromDisk() async {
+        let revision = app.publisher.revision
+        applyDiskNames(await readNames(), at: revision)
+    }
+
+    private func applyDiskNames(_ names: [String], at revision: Int) {
+        lastDiskReloadRevision = revision
+        if app.paneFiles.changesInProgress == 0, app.publisher.revision != revision {
+            applyNames(app.publisher.currentContext().templates)
+        } else {
+            applyNames(names)
+        }
+    }
+
+    private func applyNames(_ names: [String]) {
+        self.names = names
+        if let selection, !names.contains(selection) { selectAutomatically(nil) }
         added.formIntersection(names)
     }
 
@@ -353,10 +406,14 @@ struct TemplatesPane: View {
         let folder = folder
         let sources = urls.filter { $0.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL }
         guard !sources.isEmpty else { return }
+        let batch = UUID()
         adding += sources.count
-        pending += sources.map(\.lastPathComponent)
-        let selectionAtStart = selection
-        Task {
+        pending += sources.enumerated().map { index, source in
+            PendingTemplate(id: .init(batch: batch, index: index), name: source.lastPathComponent)
+        }
+        let selectionAtStart = selectionRevision
+        let undoManager = undoManager
+        app.paneFiles.enqueue(changingFiles: true) {
             let copying = { await Task.detached { () -> ([UndoStep], [String], Error?) in
                 var created: [UndoStep] = []
                 var names: [String] = []
@@ -376,20 +433,16 @@ struct TemplatesPane: View {
             }.value }
             // Shows in progress, and Quit asks, while big files copy in.
             let title = sources.count == 1 ? "Add Template" : "Add \(sources.count) Templates"
-            let (created, addedNames, failure) = if let jobs = AppModel.current?.jobs {
-                await jobs.track(title) { await copying() }
-            } else {
-                await copying()
-            }
+            let (created, addedNames, failure) = await app.jobs.track(title) { await copying() }
             adding -= sources.count
-            pending.removeAll { name in sources.contains { $0.lastPathComponent == name } }
-            recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created)
+            pending.removeAll { $0.id.batch == batch }
+            recordUndo(created.count == 1 ? "Add Template" : "Add Templates", created, with: undoManager)
             if let failure { show(failure, doing: "add the template") } else { error = nil }
-            reload()
+            await refreshAfterChange()
             // Everything just added is selected, so it can be moved on together, unless a
             // different template was chosen while they were copying.
-            if let first = addedNames.first, selection == selectionAtStart {
-                selection = first
+            if let first = addedNames.first, selectionRevision == selectionAtStart {
+                selectAutomatically(first)
                 added = Set(addedNames.dropFirst())
             }
         }
@@ -398,11 +451,32 @@ struct TemplatesPane: View {
     /// Edit ▸ Undo for a change to the Templates folder.
     /// After Undo or Redo, the first of `select` that exists is selected, so the restored
     /// template is the one in view.
-    private func recordUndo(_ title: String, _ steps: [UndoStep], select: [String] = []) {
-        FileUndo.register(JournalEntry(title: title, steps: steps), with: undoManager) {
-            reload()
-            if let name = select.first(where: names.contains) { selection = name }
+    private func recordUndo(_ title: String, _ steps: [UndoStep], with undoManager: UndoManager?, select: [String] = []) {
+        FileUndo.register(JournalEntry(title: title, steps: steps), with: undoManager, on: app.paneFiles) {
+            let selectionAtStart = selectionRevision
+            return { entry in
+                guard let entry else { return nil }
+                let (inverse, failures) = await Task.detached(priority: .userInitiated) { Undo.reverse(entry) }.value
+                app.publisher.catalogChanged()
+                let revision = app.publisher.revision
+                let names = await readNames()
+                applyDiskNames(names, at: revision)
+                if selectionRevision == selectionAtStart, let name = select.first(where: names.contains) {
+                    selectAutomatically(name)
+                }
+                if let failure = failures.first {
+                    error = "Couldn’t finish \(entry.title): \(failure.message)"
+                } else {
+                    error = nil
+                }
+                return inverse
+            }
         }
+    }
+
+    private func refreshAfterChange() async {
+        app.publisher.catalogChanged()
+        await reloadFromDisk()
     }
 
     private func show(_ error: Error, doing action: String) {
@@ -411,6 +485,7 @@ struct TemplatesPane: View {
     }
 
     private func startRename(_ name: String) {
+        guard !renameInFlight, !pendingTrash.contains(name) else { return }
         selection = name
         newName = (name as NSString).deletingPathExtension
         renameProblem = nil
@@ -418,6 +493,7 @@ struct TemplatesPane: View {
     }
 
     private func cancelRename() {
+        guard !renameInFlight else { return }
         renaming = nil
         renameProblem = nil
     }
@@ -427,6 +503,7 @@ struct TemplatesPane: View {
     @discardableResult
     private func commitRename(keepingDraft: Bool = false) -> Bool {
         guard let old = renaming else { return true }
+        guard !renameInFlight else { return true }
         let trimmed = newName.trimmingCharacters(in: .whitespaces)
         let ext = (old as NSString).pathExtension
         guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains(":") else {
@@ -439,64 +516,107 @@ struct TemplatesPane: View {
             cancelRename()
             return true
         }
-        guard !FileManager.default.fileExists(atPath: folder.appending(path: target).path(percentEncoded: false)) else {
-            renameProblem = "There’s already a template called \(target). Type a different name, or press Escape."
+        if keepingDraft {
+            if names.contains(target) {
+                renameProblem = "There’s already a template called \(target). Type a different name, or press Escape."
+            }
             return false
         }
-        if keepingDraft { return false }
-        do {
-            try FileManager.default.moveItem(at: folder.appending(path: old), to: folder.appending(path: target))
-            recordUndo("Rename Template", [.renamed(from: folder.appending(path: old).path(percentEncoded: false),
-                                                     to: folder.appending(path: target).path(percentEncoded: false))],
-                       select: [old, target])
-            cancelRename()
-            selection = target
-            error = nil
-            reload()
-            return true
-        } catch {
-            // The typed name stays in the field, with the reason under it, ready to try again.
-            let problem = Problem(error)
-            renameProblem = "Couldn’t rename it: \(problem.message) \(problem.advice)"
-            return false
+        let from = folder.appending(path: old)
+        let to = folder.appending(path: target)
+        let undoManager = undoManager
+        renameInFlight = true
+        app.templateRenaming = false
+        app.paneFiles.enqueue(changingFiles: true) {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try FileManager.default.moveItem(at: from, to: to) }
+            }.value
+            renameInFlight = false
+            switch result {
+            case .success:
+                recordUndo("Rename Template", [.renamed(from: from.path(percentEncoded: false), to: to.path(percentEncoded: false))],
+                           with: undoManager, select: [old, target])
+                cancelRename()
+                if selection == old { selectAutomatically(target) }
+                error = nil
+                await refreshAfterChange()
+            case let .failure(failure):
+                if keepFailedRenameDraft {
+                    app.templateRenameDraft = (old, newName)
+                    cancelRename()
+                } else {
+                    app.templateRenaming = true
+                    if (failure as NSError).code == NSFileWriteFileExistsError {
+                        renameProblem = "There’s already a template called \(target). Type a different name, or press Escape."
+                    } else {
+                        let problem = Problem(failure)
+                        renameProblem = "Couldn’t rename it: \(problem.message) \(problem.advice)"
+                    }
+                }
+            }
         }
+        return true
     }
 
     private func duplicate(_ name: String) {
-        do {
-            let copy = UniqueName.make(name, in: folder)
-            try FileManager.default.copyItem(at: folder.appending(path: name), to: folder.appending(path: copy))
-            recordUndo("Duplicate Template", [.created(path: folder.appending(path: copy).path(percentEncoded: false))],
-                       select: [copy, name])
-            selection = copy
-            error = nil
-            reload()
-        } catch {
-            show(error, doing: "duplicate \(name)")
+        guard !pendingTrash.contains(name), !renameInFlight || renaming != name else { return }
+        let folder = folder
+        let selectionAtStart = selectionRevision
+        let undoManager = undoManager
+        app.paneFiles.enqueue(changingFiles: true) {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result {
+                    let copy = UniqueName.make(name, in: folder)
+                    try FileManager.default.copyItem(at: folder.appending(path: name), to: folder.appending(path: copy))
+                    return copy
+                }
+            }.value
+            switch result {
+            case let .success(copy):
+                recordUndo("Duplicate Template", [.created(path: folder.appending(path: copy).path(percentEncoded: false))],
+                           with: undoManager, select: [copy, name])
+                if selectionRevision == selectionAtStart { selectAutomatically(copy) }
+                error = nil
+                await refreshAfterChange()
+            case let .failure(failure):
+                show(failure, doing: "duplicate \(name)")
+            }
         }
     }
 
     private func trash(_ group: [String]) {
-        var steps: [UndoStep] = []
-        defer {
-            if !steps.isEmpty {
-                recordUndo(steps.count == 1 ? "Move Template to Trash" : "Move \(steps.count) Templates to Trash", steps, select: group)
-            }
-            reload()
-        }
-        for name in group {
-            do {
-                var trashed: NSURL?
-                try FileManager.default.trashItem(at: folder.appending(path: name), resultingItemURL: &trashed)
-                if let trashed = trashed as URL? {
-                    steps.append(.trashed(original: folder.appending(path: name).path(percentEncoded: false),
-                                          trashedAt: trashed.path(percentEncoded: false)))
+        guard !renameInFlight || !group.contains(where: { $0 == renaming }) else { return }
+        let group = group.filter { !pendingTrash.contains($0) }
+        guard !group.isEmpty else { return }
+        pendingTrash.formUnion(group)
+        let folder = folder
+        let undoManager = undoManager
+        app.paneFiles.enqueue(changingFiles: true) {
+            let (steps, failed) = await Task.detached(priority: .userInitiated) { () -> ([UndoStep], (String, Error)?) in
+                var steps: [UndoStep] = []
+                for name in group {
+                    let url = folder.appending(path: name)
+                    do {
+                        var trashed: NSURL?
+                        try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+                        if let trashed = trashed as URL? {
+                            steps.append(.trashed(original: url.path(percentEncoded: false), trashedAt: trashed.path(percentEncoded: false)))
+                        }
+                    } catch {
+                        return (steps, (name, error))
+                    }
                 }
+                return (steps, nil)
+            }.value
+            recordUndo(steps.count == 1 ? "Move Template to Trash" : "Move \(steps.count) Templates to Trash",
+                       steps, with: undoManager, select: group)
+            if let (name, failure) = failed {
+                show(failure, doing: "move \(name) to the Trash")
+            } else {
                 error = nil
-            } catch {
-                show(error, doing: "move \(name) to the Trash")
-                return
             }
+            await refreshAfterChange()
+            pendingTrash.subtract(group)
         }
     }
 }
@@ -507,12 +627,13 @@ struct ShortcutsPane: View {
     let app: AppModel
 
     var body: some View {
+        let combos = app.hotKeys.combos
         Form {
             Section {
                 ForEach(HotKeyCommand.available, id: \.self) { command in
                     LabeledContent {
                         HStack(spacing: 4) {
-                            ShortcutRecorder(combo: Binding(get: { app.hotKeys.combos[command] },
+                            ShortcutRecorder(combo: Binding(get: { combos[command] },
                                                             set: { app.hotKeys.combos[command] = $0 }),
                                              name: "Shortcut for \(command.title)",
                                              startRequested: app.recordShortcutFor == command,
@@ -523,8 +644,8 @@ struct ShortcutsPane: View {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondaryText)
                             }
                             .buttonStyle(.borderless)
-                            .disabled(app.hotKeys.combos[command] == nil)
-                            .opacity(app.hotKeys.combos[command] == nil ? 0 : 1)
+                            .disabled(combos[command] == nil)
+                            .opacity(combos[command] == nil ? 0 : 1)
                             .help("Remove this shortcut")
                             .accessibilityLabel("Remove the shortcut for \(command.title)")
                         }
@@ -562,8 +683,8 @@ struct ShortcutsPane: View {
         .windowMenu("Settings", Self.tabItems(app, selected: .shortcuts) + [
             .divider("shortcuts"),
             // Each row's ⓧ button.
-            .menu("Remove Shortcut", enabled: !app.hotKeys.combos.isEmpty,
-                  HotKeyCommand.available.filter { app.hotKeys.combos[$0] != nil }.map { command in
+            .menu("Remove Shortcut", enabled: !combos.isEmpty,
+                  HotKeyCommand.available.filter { combos[$0] != nil }.map { command in
                       .button(command.title) { app.hotKeys.combos[command] = nil }
                   }),
         ])
@@ -613,6 +734,22 @@ struct GeneralSettings: View {
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginNote: String?
     @State private var copied = false
+    @State private var installed: Installed?
+    @State private var activationRevision = 0
+
+    /// The apps and tools this pane offers.
+    private struct Installed: Equatable, Sendable {
+        let terminals: [AppRef]
+        let editors: [AppRef]
+        let compareTools: [CompareTool]
+        let sevenZip: String?
+
+        nonisolated static func lookUp() -> Installed {
+            Installed(terminals: ConfigPublisher.installedApps(ConfigPublisher.knownTerminals),
+                      editors: ConfigPublisher.installedApps(ConfigPublisher.knownEditors),
+                      compareTools: CompareTool.installed, sevenZip: Archiver.sevenZipPath())
+        }
+    }
 
     var body: some View {
         Form {
@@ -633,37 +770,41 @@ struct GeneralSettings: View {
                 }
             }
             Section("Apps") {
-                Picker("Open in Terminal uses", selection: $terminalPath) {
-                    ForEach(ConfigPublisher.installedApps(ConfigPublisher.knownTerminals), id: \.path) { terminal in
-                        Text(terminal.name).tag(terminal.path)
+                if let installed {
+                    Picker("Open in Terminal uses", selection: $terminalPath) {
+                        ForEach(installed.terminals, id: \.path) { terminal in
+                            Text(terminal.name).tag(terminal.path)
+                        }
                     }
-                }
-                .onChange(of: terminalPath) { app.publisher.publish() }
-                if CompareTool.installed.isEmpty {
-                    LabeledContent("Compare files with") {
-                        Text("Install FileMerge (Xcode), Kaleidoscope, BBEdit, VS Code or Beyond Compare").foregroundStyle(Color.secondaryText)
+                    .onChange(of: terminalPath) { app.publisher.publish() }
+                    if installed.compareTools.isEmpty {
+                        LabeledContent("Compare files with") {
+                            Text("Install FileMerge (Xcode), Kaleidoscope, BBEdit, VS Code or Beyond Compare").foregroundStyle(Color.secondaryText)
+                        }
+                    } else {
+                        Picker("Compare files with", selection: $compareTool) {
+                            ForEach(installed.compareTools, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .onChange(of: compareTool) { app.publisher.publish() }
+                    }
+                    Picker(selection: $editorPath) {
+                        Text("TextEdit").tag("")
+                        ForEach(installed.editors.filter { $0.name != "TextEdit" }, id: \.path) {
+                            Text($0.name).tag($0.path)
+                        }
+                    } label: {
+                        Text("Edit scripts and templates with")
+                        Text("Text files always open here, never in their default app, which for a shell script could run it.").foregroundStyle(Color.secondaryText)
+                    }
+                    LabeledContent {
+                        Text(installed.editors.map(\.name).joined(separator: ", "))
+                            .foregroundStyle(Color.secondaryText)
+                    } label: {
+                        Text("Editors in Open in Editor")
+                        Text("Finder’s Open in Editor submenu lists the editors found on this Mac.").foregroundStyle(Color.secondaryText)
                     }
                 } else {
-                    Picker("Compare files with", selection: $compareTool) {
-                        ForEach(CompareTool.installed, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                    }
-                    .onChange(of: compareTool) { app.publisher.publish() }
-                }
-                Picker(selection: $editorPath) {
-                    Text("TextEdit").tag("")
-                    ForEach(ConfigPublisher.installedApps(ConfigPublisher.knownEditors).filter { $0.name != "TextEdit" }, id: \.path) {
-                        Text($0.name).tag($0.path)
-                    }
-                } label: {
-                    Text("Edit scripts and templates with")
-                    Text("Text files always open here, never in their default app, which for a shell script could run it.").foregroundStyle(Color.secondaryText)
-                }
-                LabeledContent {
-                    Text(ConfigPublisher.installedApps(ConfigPublisher.knownEditors).map(\.name).joined(separator: ", "))
-                        .foregroundStyle(Color.secondaryText)
-                } label: {
-                    Text("Editors in Open in Editor")
-                    Text("Finder’s Open in Editor submenu lists the editors found on this Mac.").foregroundStyle(Color.secondaryText)
+                    ProgressView("Looking for installed apps…")
                 }
             }
             Section("Copying") {
@@ -672,23 +813,25 @@ struct GeneralSettings: View {
                     Text("Compare SHA-256 checksums after Copy To and Move To. Slower for big files.").foregroundStyle(Color.secondaryText)
                 }
             }
-            Section("Optional tools") {
-                LabeledContent {
-                    if let path = Archiver.sevenZipPath() {
-                        Text(path).foregroundStyle(Color.secondaryText)
-                    } else {
-                        HStack {
-                            Text("Not installed").foregroundStyle(Color.secondaryText)
-                            Button(copied ? "Copied" : "Copy Install Command") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(HealthMonitor.sevenZipInstall, forType: .string)
-                                copied = true
+            if let installed {
+                Section("Optional tools") {
+                    LabeledContent {
+                        if let path = installed.sevenZip {
+                            Text(path).foregroundStyle(Color.secondaryText)
+                        } else {
+                            HStack {
+                                Text("Not installed").foregroundStyle(Color.secondaryText)
+                                Button(copied ? "Copied" : "Copy Install Command") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(HealthMonitor.sevenZipInstall, forType: .string)
+                                    copied = true
+                                }
                             }
                         }
+                    } label: {
+                        Text("7-Zip")
+                        Text("Adds 7z and password-protected archives to Compress.").foregroundStyle(Color.secondaryText)
                     }
-                } label: {
-                    Text("7-Zip")
-                    Text("Adds 7z and password-protected archives to Compress.").foregroundStyle(Color.secondaryText)
                 }
             }
         }
@@ -700,30 +843,40 @@ struct GeneralSettings: View {
             .toggle("Keep in Dock", isOn: keepsInDock) { keepsInDock.toggle() },
             .toggle("Show in Menu Bar", isOn: showsMenuBarItem) { showsMenuBarItem.toggle() },
             .divider("apps"),
-            .menu("Open in Terminal Uses", ConfigPublisher.installedApps(ConfigPublisher.knownTerminals).map { terminal in
+            .menu("Open in Terminal Uses", enabled: installed?.terminals.isEmpty == false, (installed?.terminals ?? []).map { terminal in
                 WindowMenu.Item(id: "terminal-\(terminal.path)", title: terminal.name, checked: terminalPath == terminal.path,
                                 action: { terminalPath = terminal.path })
             }),
-            .menu("Compare Files With", enabled: !CompareTool.installed.isEmpty, CompareTool.installed.map { tool in
+            .menu("Compare Files With", enabled: installed?.compareTools.isEmpty == false, (installed?.compareTools ?? []).map { tool in
                 .toggle(tool.title, isOn: compareTool == tool.rawValue) { compareTool = tool.rawValue }
             }),
             .menu("Edit Scripts and Templates With", [.toggle("TextEdit", isOn: editorPath.isEmpty) { editorPath = "" }]
-                  + ConfigPublisher.installedApps(ConfigPublisher.knownEditors).filter { $0.name != "TextEdit" }.map { editor in
+                  + (installed?.editors ?? []).filter { $0.name != "TextEdit" }.map { editor in
                       WindowMenu.Item(id: "editor-\(editor.path)", title: editor.name, checked: editorPath == editor.path,
                                       action: { editorPath = editor.path })
                   }),
             .toggle("Verify Copies", isOn: verifyCopies) { verifyCopies.toggle() },
             .divider("tools"),
-            .button("Copy 7-Zip Install Command", enabled: Archiver.sevenZipPath() == nil) {
+            .button("Copy 7-Zip Install Command", enabled: installed.map { $0.sevenZip == nil } ?? false) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(HealthMonitor.sevenZipInstall, forType: .string)
                 copied = true
             },
         ])
         .onAppear {
-            if terminalPath.isEmpty { terminalPath = app.publisher.terminal.path }
-            if compareTool.isEmpty { compareTool = app.publisher.compareTool?.rawValue ?? "" }
             opensAtLogin = SMAppService.mainApp.status == .enabled
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            activationRevision += 1
+        }
+        // Keep the last choices visible while Launch Services and the file system are queried.
+        .task(id: activationRevision) { [activationRevision] in
+            guard !Task.isCancelled else { return }
+            let now = await Task.detached(priority: .userInitiated) { Installed.lookUp() }.value
+            guard !Task.isCancelled, activationRevision == self.activationRevision else { return }
+            if now != installed { installed = now }
+            if terminalPath.isEmpty { terminalPath = (now.terminals.first ?? .terminal).path }
+            if compareTool.isEmpty, let tool = now.compareTools.first { compareTool = tool.rawValue }
         }
     }
 

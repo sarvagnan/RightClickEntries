@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 @testable import RightClickEntriesCore
 
 struct LayoutTests {
@@ -67,6 +68,24 @@ struct LayoutTests {
         #expect(any.matches(kind: .items, selection: [URL(filePath: "/F/", directoryHint: .isDirectory)]))
         let all = VisibilityRule(match: .all, conditions: [.fileExtension(["txt"]), .count(min: 2, max: nil)])
         #expect(!all.matches(kind: .items, selection: [URL(filePath: "/a.txt")]))
+    }
+
+    @Test func conformsToUsesTheOriginalSpellingOfUnicodeExtensions() throws {
+        let composed = try #require(URL(string: "file:///tmp/test.findertoolstype%C3%A9"))
+        let decomposed = try #require(URL(string: "file:///tmp/test.findertoolstypee%CC%81"))
+        let type = try #require(UTType(filenameExtension: composed.pathExtension))
+        let target = try #require(UTType(type.identifier))
+        let rule = MenuRule(name: "Custom Type", visibility: .init(conditions: [.conformsTo(target.identifier)]),
+                            entries: [LayoutEntry(.builtIn(.makeSymlink))])
+        let config = MenuLayout(rules: [rule]).compile(context)
+
+        // The registry can resolve these Swift-equal extensions to different dynamic types.
+        for selection in [[composed, decomposed], [decomposed, composed], [composed, composed]] {
+            let matches = selection.allSatisfy { UTType(filenameExtension: $0.pathExtension)?.conforms(to: target) == true }
+            let tree = config.visibleTree(for: .items, selection: selection)
+            #expect(titles(tree) == (matches ? ["Make Symlink"] : []))
+            #expect(config.matchingGroups(for: .items, selection: selection) == (matches ? ["Custom Type"] : []))
+        }
     }
 
     @Test func hideIconsSubmenusAndScripts() throws {

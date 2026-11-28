@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Optional settings for a script, from a `<script name>.json` file beside it.
@@ -198,11 +199,104 @@ public enum ScriptCatalog {
     }
 }
 
+/// Decodes a byte stream while retaining a partial UTF-8 scalar between reads.
+struct ScriptUTF8Decoder {
+    private var pending = Data()
+
+    mutating func decode(_ data: Data, endOfStream: Bool = false) -> String {
+        pending.append(data)
+        var end = pending.endIndex
+        if !endOfStream, let last = pending.indices.last {
+            var lead = last
+            while lead > pending.startIndex, last - lead < 3, pending[lead] & 0xC0 == 0x80 {
+                lead -= 1
+            }
+            let length = switch pending[lead] {
+            case 0xC2...0xDF: 2
+            case 0xE0...0xEF: 3
+            case 0xF0...0xF4: 4
+            default: 0
+            }
+            if end - lead < length { end = lead }
+        }
+        let text = String(decoding: pending[..<end], as: UTF8.self)
+        pending.removeSubrange(..<end)
+        return text
+    }
+}
+
+/// A single reader owns the pipe and delivers decoded output in read order.
+final class ScriptPipeReader: @unchecked Sendable {
+    // Darwin FIONREAD is _IOR('f', 127, int), a macro Swift cannot import.
+    private static let bytesAvailableRequest: UInt = 0x4004667f
+
+    private let queue = DispatchQueue(label: "RightClickEntries.ScriptPipeReader")
+    private let source: DispatchSourceRead
+    private let handle: FileHandle
+    private let output: @Sendable (String) -> Void
+    private var decoder = ScriptUTF8Decoder()
+
+    init(_ handle: FileHandle, output: @escaping @Sendable (String) -> Void) throws {
+        self.handle = handle
+        self.output = output
+        let descriptor = handle.fileDescriptor
+        let flags = fcntl(descriptor, F_GETFL)
+        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            if readBytes(limit: 16_384) == 0 { source.cancel() }
+        }
+        source.setCancelHandler { try? handle.close() }
+        source.activate()
+    }
+
+    /// Joins the reader and drains the bytes already in the pipe at completion. A descendant
+    /// may keep the write descriptor open or continue writing after its parent has exited.
+    func finish() {
+        queue.sync {
+            if !source.isCancelled {
+                var remaining: Int32 = 0
+                if ioctl(handle.fileDescriptor, Self.bytesAvailableRequest, &remaining) == 0 {
+                    while remaining > 0 {
+                        let count = readBytes(limit: min(Int(remaining), 16_384))
+                        guard count > 0 else { break }
+                        remaining -= Int32(count)
+                    }
+                }
+                source.cancel()
+            }
+            let tail = decoder.decode(Data(), endOfStream: true)
+            if !tail.isEmpty { output(tail) }
+        }
+    }
+
+    private func readBytes(limit: Int) -> Int {
+        var data = Data(count: limit)
+        let count = data.withUnsafeMutableBytes { bytes in
+            var count: Int
+            repeat {
+                count = Darwin.read(handle.fileDescriptor, bytes.baseAddress, bytes.count)
+            } while count < 0 && errno == EINTR
+            return count
+        }
+        if count > 0 {
+            data.count = count
+            let text = decoder.decode(data)
+            if !text.isEmpty { output(text) }
+        }
+        return count
+    }
+}
+
 /// Runs a command and streams its combined output.
 public enum ScriptRunner {
-    /// Returns the exit status. `output` gets chunks of stdout and stderr as they arrive.
+    /// Returns the exit status. `output` receives stdout and stderr in pipe order.
     public static func run(_ command: ArchiveCommand, output: @escaping @Sendable (String) -> Void,
                            isCancelled: @Sendable () -> Bool = { false }) throws -> Int32 {
+        if isCancelled() { throw CancellationError() }
         let process = Process()
         process.executableURL = URL(filePath: command.executable)
         process.arguments = command.arguments
@@ -212,24 +306,36 @@ public enum ScriptRunner {
         process.standardOutput = pipe
         process.standardError = pipe
         process.standardInput = FileHandle.nullDevice
-        pipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if !data.isEmpty { output(String(decoding: data, as: UTF8.self)) }
-        }
+        let reader = try ScriptPipeReader(pipe.fileHandleForReading, output: output)
+        defer { reader.finish() }
+
         try process.run()
+        try? pipe.fileHandleForWriting.close()
+        var stopRequested: TimeInterval?
         while process.isRunning {
-            if isCancelled() {
+            if let stopRequested {
+                if ProcessInfo.processInfo.systemUptime - stopRequested >= 1 {
+                    kill(process.processIdentifier, SIGKILL)
+                    break
+                }
+            } else if isCancelled() {
                 process.terminate()
-                break
+                stopRequested = ProcessInfo.processInfo.systemUptime
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
         process.waitUntilExit()
-        pipe.fileHandleForReading.readabilityHandler = nil
-        let rest = pipe.fileHandleForReading.readDataToEndOfFile()
-        if !rest.isEmpty { output(String(decoding: rest, as: UTF8.self)) }
-        if isCancelled() { throw CancellationError() }
+        if stopRequested != nil { throw CancellationError() }
         return process.terminationStatus
+    }
+
+    public static func runAsync(_ command: ArchiveCommand, output: @escaping @Sendable (String) -> Void,
+                                isCancelled: @escaping @Sendable () -> Bool = { false }) async throws -> Int32 {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try run(command, output: output, isCancelled: isCancelled) })
+            }
+        }
     }
 }
 
@@ -245,17 +351,12 @@ public enum UserScriptRunner {
             let pipe = Pipe()
             task.standardOutput = pipe.fileHandleForWriting
             task.standardError = pipe.fileHandleForWriting
-            pipe.fileHandleForReading.readabilityHandler = { handle in
-                let data = handle.availableData
-                if !data.isEmpty { output(String(decoding: data, as: UTF8.self)) }
-            }
+            let reader = try ScriptPipeReader(pipe.fileHandleForReading, output: output)
             let failure: Error? = await withCheckedContinuation { continuation in
                 task.execute(withArguments: paths) { continuation.resume(returning: $0) }
             }
             try? pipe.fileHandleForWriting.close()
-            pipe.fileHandleForReading.readabilityHandler = nil
-            let rest = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
-            if !rest.isEmpty { output(String(decoding: rest, as: UTF8.self)) }
+            reader.finish()
             guard let failure else { return 0 }
             output(describe(failure, script: script))
             return 1

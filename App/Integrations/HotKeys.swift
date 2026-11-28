@@ -102,7 +102,7 @@ enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
     static var available: [HotKeyCommand] { Edition.isAppStore ? [.openWindow] : allCases }
 
     /// What it does to Finder’s selection; nil for Open RightClickEntries.
-    func action(terminal: AppRef) -> MenuAction? {
+    func action(terminal: @autoclosure () -> AppRef) -> MenuAction? {
         switch self {
         case .openWindow: nil
         case .copyPath: .copyPath(.posix)
@@ -110,7 +110,7 @@ enum HotKeyCommand: String, CaseIterable, Codable, Sendable {
         case .checksums: .checksums
         case .showSizes: .showSizes
         case .compressZIP: .compress(.zip, withPassword: false)
-        case .openInTerminal: .openInTerminal(appPath: terminal.path)
+        case .openInTerminal: .openInTerminal(appPath: terminal().path)
         }
     }
 }
@@ -123,6 +123,7 @@ final class HotKeyCenter {
     @ObservationIgnored private unowned let app: AppModel
     @ObservationIgnored private var registered: [HotKeyCommand: EventHotKeyRef] = [:]
     @ObservationIgnored private var handler: EventHandlerRef?
+    @ObservationIgnored private var cachedCombos: (data: Data, combos: [HotKeyCommand: KeyCombo])?
     /// Shortcuts macOS refused, usually because another app already uses them.
     private(set) var unavailable: Set<HotKeyCommand> = []
     /// Bumped when the shortcuts change, so views showing `combos` refresh.
@@ -135,13 +136,18 @@ final class HotKeyCenter {
     var combos: [HotKeyCommand: KeyCombo] {
         get {
             _ = revision
-            guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
-                  let stored = try? JSONDecoder().decode([String: KeyCombo].self, from: data) else { return [:] }
-            return Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in HotKeyCommand(rawValue: key).map { ($0, value) } })
+            guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey) else { return [:] }
+            if let cachedCombos, cachedCombos.data == data { return cachedCombos.combos }
+            let stored = (try? JSONDecoder().decode([String: KeyCombo].self, from: data)) ?? [:]
+            let combos = Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in HotKeyCommand(rawValue: key).map { ($0, value) } })
+            cachedCombos = (data, combos)
+            return combos
         }
         set {
             let stored = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) })
-            UserDefaults.standard.set(try? JSONEncoder().encode(stored), forKey: Self.defaultsKey)
+            let data = try? JSONEncoder().encode(stored)
+            cachedCombos = data.map { ($0, newValue) }
+            UserDefaults.standard.set(data, forKey: Self.defaultsKey)
             revision += 1
             registerAll()
         }
@@ -181,44 +187,11 @@ final class HotKeyCenter {
     }
 
     private func trigger(_ command: HotKeyCommand) {
-        guard let action = command.action(terminal: app.publisher.terminal) else {
+        if command == .openWindow {
             app.showMain()
             return
         }
-        do {
-            let (selection, folder) = try Self.finderSelection()
-            app.router.perform(CommandEnvelope(action: action, menuKind: selection.isEmpty ? .container : .items,
-                                               selection: selection, folder: folder))
-        } catch {
-            Notifier.post("\(command.title): \(error.localizedDescription)")
-        }
-    }
-
-    struct FinderError: LocalizedError {
-        let errorDescription: String?
-    }
-
-    /// Finder’s selected items, and the folder of its front window. Asks Finder over Apple
-    /// Events, which macOS gates behind Automation permission (System Settings ▸ Privacy).
-    static func finderSelection() throws -> (selection: [String], folder: String?) {
-        let source = """
-        tell application "Finder"
-            set out to ""
-            repeat with anItem in (selection as alias list)
-                set out to out & POSIX path of anItem & linefeed
-            end repeat
-            set out to out & "@@" & POSIX path of (insertion location as alias)
-            return out
-        end tell
-        """
-        var error: NSDictionary?
-        guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue else {
-            let message = error?[NSAppleScript.errorMessage] as? String ?? "Finder didn’t answer."
-            throw FinderError(errorDescription: "Couldn’t get Finder’s selection: \(message) Allow RightClickEntries under System Settings ▸ Privacy & Security ▸ Automation.")
-        }
-        let parts = result.components(separatedBy: "@@")
-        let selection = parts[0].split(separator: "\n").map(String.init)
-        return (selection, parts.count > 1 ? parts[1] : nil)
+        app.runOnFinderSelection(command.action(terminal: ConfigPublisher.selectedTerminal()), title: command.title)
     }
 }
 

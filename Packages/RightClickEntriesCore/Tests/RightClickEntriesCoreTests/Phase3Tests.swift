@@ -168,6 +168,55 @@ struct ScriptTests {
         #expect(status == 3 && collected.text.contains("oops"))
     }
 
+    @Test func decoderPreservesSplitScalarsAndFlushesIncompleteTail() {
+        var decoder = ScriptUTF8Decoder()
+        #expect(decoder.decode(Data([0x41, 0xF0])) == "A")
+        #expect(decoder.decode(Data([0x9F, 0x98])) == "")
+        #expect(decoder.decode(Data([0x80, 0x42, 0xE2])) == "😀B")
+        #expect(decoder.decode(Data(), endOfStream: true) == "�")
+    }
+
+    @Test(arguments: [false, true])
+    func unixRunnersDrainInOrderWithInheritedDescriptors(useUserTask: Bool) async throws {
+        let f = try Fixture()
+        let url = try f.file("stream.sh", #"""
+        #!/bin/sh
+        printf 'A\360\237'
+        sleep .15
+        printf '\230\200B' >&2
+        (sleep 3; printf 'late') &
+        printf 'TAIL'
+        """#)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        let collected = Collected()
+        let output: @Sendable (String) -> Void = { collected.append($0) }
+        let start = ContinuousClock.now
+        let status: Int32
+        if useUserTask {
+            status = try await UserScriptRunner.run(Script(url: url, kind: .shell, manifest: .init()), paths: [], output: output)
+        } else {
+            status = try await ScriptRunner.runAsync(ArchiveCommand(executable: url.path, arguments: []), output: output)
+        }
+        #expect(status == 0)
+        #expect(collected.text == "A😀BTAIL")
+        #expect(start.duration(to: .now) < .seconds(3))
+    }
+
+    @Test func stoppingScriptDeliversTerminationOutputBeforeThrowing() async throws {
+        let command = ArchiveCommand(executable: "/bin/sh", arguments: ["-c", """
+            trap 'printf tail >&2; exit 0' TERM
+            printf ready
+            (sleep 3) &
+            wait
+            """])
+        let collected = Collected()
+        await #expect(throws: CancellationError.self) {
+            try await ScriptRunner.runAsync(command, output: { collected.append($0) },
+                                            isCancelled: { collected.text.hasPrefix("ready") })
+        }
+        #expect(collected.text == "readytail")
+    }
+
     @Test func scriptEntriesUseManifestRules() {
         let script = Script(url: URL(filePath: "/s/Resize.sh"), kind: .shell,
                             manifest: .init(title: "Resize Images", extensions: ["JPG", "png"], showOutput: false))
@@ -220,12 +269,152 @@ struct SizeScanTests {
         try f.file("T/a.txt")
         #expect(throws: CancellationError.self) { try SizeScanner.scan(f.root.appending(path: "T"), isCancelled: { true }) }
     }
+
+    @Test(arguments: [false, true], [false, true])
+    func preservesSameNameReplacement(scannedDirectory: Bool, replacementDirectory: Bool) throws {
+        let f = try Fixture()
+        let original = scannedDirectory ? try f.folder("item") : try f.file("item", "original")
+        if scannedDirectory { try f.file("item/contents", "original") }
+        let tree = try SizeScanner.scan(f.root)
+        let row = try #require(tree.children.first { $0.name == "item" })
+        #expect(row.isDirectory == scannedDirectory)
+        try f.fm.moveItem(at: original, to: f.root.appending(path: "original"))
+        let replacement = replacementDirectory ? "item/contents" : "item"
+        try f.file(replacement, "replacement")
+
+        let result = SizeNode.moveToTrash([row], title: "Move item to the Trash")
+
+        #expect(result.moved.isEmpty)
+        #expect(result.entry.steps.isEmpty)
+        #expect(result.failure?.contains("“item” changed") == true)
+        #expect(result.failure?.contains("Scan again") == true)
+        #expect(f.read(replacement) == "replacement")
+        #expect(f.read(scannedDirectory ? "original/contents" : "original") == "original")
+    }
+
+    @Test func preservesReplacementSymlinkToTheSameTarget() throws {
+        let f = try Fixture()
+        let link = f.root.appending(path: "link", directoryHint: .notDirectory)
+        let target = try f.folder("target")
+        try f.file("target/contents", "target")
+        try f.fm.createSymbolicLink(at: link, withDestinationURL: target)
+        let tree = try SizeScanner.scan(f.root)
+        let row = try #require(tree.children.first { $0.name == "link" })
+        #expect(!row.isDirectory)
+        let original = f.root.appending(path: "original-link")
+        try f.fm.moveItem(at: link, to: original)
+        try f.fm.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let result = SizeNode.moveToTrash([row], title: "Move link to the Trash")
+
+        #expect(result.moved.isEmpty)
+        #expect(result.entry.steps.isEmpty)
+        #expect(result.failure?.contains("Scan again") == true)
+        #expect(try f.fm.destinationOfSymbolicLink(atPath: link.path) == f.fm.destinationOfSymbolicLink(atPath: original.path))
+        #expect(f.read("target/contents") == "target")
+    }
+
+    @Test func partialTrashJournalsExactlyTheRowsItMoved() throws {
+        let f = try Fixture()
+        let unchanged = try f.file("unchanged", "keep through Undo")
+        let stale = try f.file("stale", "scanned original")
+        try f.file("later", "unattempted")
+        let tree = try SizeScanner.scan(f.root)
+        let movedRow = try #require(tree.children.first { $0.name == "unchanged" })
+        let staleRow = try #require(tree.children.first { $0.name == "stale" })
+        let laterRow = try #require(tree.children.first { $0.name == "later" })
+        try f.fm.moveItem(at: stale, to: f.root.appending(path: "original"))
+        try f.file("stale", "replacement")
+        // A missing row later in the selection is still unattempted.
+        try f.fm.moveItem(at: laterRow.url, to: f.root.appending(path: "later-away"))
+        let count = tree.itemCount
+        let size = tree.size
+
+        let result = SizeNode.moveToTrash([movedRow, staleRow, laterRow], title: "Move 3 items to the Trash")
+        defer { _ = Undo.undo(result.entry) }
+
+        #expect(result.moved.map(\.id) == [movedRow.id])
+        #expect(result.failure?.contains("“stale” changed") == true)
+        #expect(result.entry.steps.count == 1)
+        guard case let .trashed(original, trashPath, requireVacant)? = result.entry.steps.first else {
+            Issue.record("Expected a Trash undo step")
+            return
+        }
+        #expect(original == PathFormat.posixPath(unchanged))
+        #expect(requireVacant == true)
+        #expect(!f.exists("unchanged"))
+        #expect(try String(contentsOfFile: trashPath, encoding: .utf8) == "keep through Undo")
+        #expect(f.read("stale") == "replacement")
+        #expect(f.read("original") == "scanned original")
+        #expect(f.read("later-away") == "unattempted")
+
+        for row in result.moved { row.parent?.remove(row) }
+        #expect(Set(tree.children.map(\.name)) == ["stale", "later"])
+        #expect(tree.itemCount == count - 1)
+        #expect(tree.size == size - movedRow.size)
+
+        try f.file("unchanged", "new occupant")
+        let blockedUndo = Undo.reverse(result.entry)
+        #expect(blockedUndo.failures.count == 1)
+        #expect(f.read("unchanged") == "new occupant")
+        try f.fm.moveItem(at: unchanged, to: f.root.appending(path: "new-occupant"))
+        #expect(Undo.reverse(result.entry).failures.isEmpty)
+        #expect(f.read("unchanged") == "keep through Undo")
+        #expect(f.read("stale") == "replacement")
+    }
+
+    @Test func trashesAndRestoresFolderAndSymlinkWithMissingTarget() throws {
+        let f = try Fixture()
+        try f.file("folder/contents", "folder contents")
+        let target = try f.file("target", "link target")
+        let link = f.root.appending(path: "link", directoryHint: .notDirectory)
+        try f.fm.createSymbolicLink(atPath: link.path, withDestinationPath: "target")
+        let tree = try SizeScanner.scan(f.root)
+        let folderRow = try #require(tree.children.first { $0.name == "folder" })
+        let linkRow = try #require(tree.children.first { $0.name == "link" })
+        try f.fm.moveItem(at: target, to: f.root.appending(path: "target-away"))
+
+        let result = SizeNode.moveToTrash([folderRow, linkRow], title: "Move 2 items to the Trash")
+        defer { _ = Undo.undo(result.entry) }
+
+        #expect(result.failure == nil)
+        #expect(result.moved.map(\.id) == [folderRow.id, linkRow.id])
+        #expect(result.entry.steps.count == 2)
+        #expect(!f.exists("folder"))
+        #expect(!f.exists("link"))
+        guard case let .trashed(_, linkTrashPath, _)? = result.entry.steps.last else {
+            Issue.record("Expected a Trash undo step for the link")
+            return
+        }
+        #expect(try f.fm.destinationOfSymbolicLink(atPath: linkTrashPath) == "target")
+        #expect(f.read("target-away") == "link target")
+        #expect(Undo.reverse(result.entry).failures.isEmpty)
+        #expect(f.read("folder/contents") == "folder contents")
+        #expect(try f.fm.destinationOfSymbolicLink(atPath: link.path) == "target")
+        #expect(f.read("target-away") == "link target")
+    }
 }
 
 // MARK: ACLs
 
 struct ACLTests {
     var me: ACLPrincipal { ACL.user(named: NSUserName())! }
+
+    @Test func writeSecurityPreflightUsesTheLinkAndKernelAccess() throws {
+        let f = try Fixture()
+        let file = try f.file("item")
+        let link = f.root.appending(path: "link")
+        try f.fm.createSymbolicLink(at: link, withDestinationURL: file)
+        let deny = ACLEntry(allow: false, principal: me, permissions: [.writeSecurity])
+        try ACL.write([deny], to: file)
+        #expect(FileAttributes.securityAccess(on: file) == .ordinary)
+        try ACL.write([], to: file)
+
+        try #require(chflags(file.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(file.path, 0) }
+        #expect(FileAttributes.securityAccess(on: link) == .ordinary)
+        #expect(FileAttributes.securityAccess(on: link, followSymbolicLink: true).blockingReason != nil)
+    }
 
     @Test func writesReadsAndUndoes() throws {
         let f = try Fixture()

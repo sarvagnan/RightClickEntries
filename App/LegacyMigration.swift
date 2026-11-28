@@ -17,8 +17,12 @@ enum LegacyMigration {
     ]
     static let doneKey = "migratedFromEarlierNames"
 
-    /// Runs before anything reads the defaults or the support folder.
-    static func run() {
+    /// Finishes before the app loads its migrated settings and catalog.
+    static func run() async {
+        await Task.detached(priority: .userInitiated) { migrate() }.value
+    }
+
+    private static func migrate() {
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: doneKey) else { return }
         let fileManager = FileManager.default

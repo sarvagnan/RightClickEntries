@@ -133,28 +133,47 @@ extension FinderDriving {
         return item
     }
 
-    /// Clicks a context menu item, opening submenus along the way. Submenu items exist in
-    /// the accessibility tree before the submenu opens, so wait until they’re hittable.
+    /// Clicks a context menu item, opening submenus along the way.
     func choose(_ titles: String...) { choose(path: titles) }
 
     func choose(path titles: [String]) {
         var parent: XCUIElement?
         for title in titles {
             let item = menuItem(title)
-            if let parent, !waitUntilHittable(item) {
-                parent.click()
-                if !waitUntilHittable(item) {
+            if let parent, !waitForMenuItemFrame(item) {
+                parent.hover()
+                if !waitForMenuItemFrame(item) {
                     attach(finder.menus.firstMatch.debugDescription, named: "context menu")
                     XCTFail("The submenu with \(title) didn’t open")
+                    return
                 }
             }
             if title == titles.last {
-                item.click()
+                if let parent {
+                    clickSubmenuItem(item, openedFrom: parent)
+                } else {
+                    item.click()
+                }
             } else {
                 item.hover()
                 parent = item
             }
         }
+    }
+
+    func clickSubmenuItem(_ item: XCUIElement, openedFrom parent: XCUIElement) {
+        // Enter at the parent's height. A diagonal move can cross another item
+        // in the parent menu and close the submenu before the click.
+        let target = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        target.withOffset(CGVector(dx: 0, dy: parent.frame.midY - item.frame.midY)).hover()
+        target.click()
+    }
+
+    private func waitForMenuItemFrame(_ item: XCUIElement) -> Bool {
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            MainActor.assumeIsolated { item.exists && !item.frame.isEmpty }
+        }, object: nil)
+        return XCTWaiter.wait(for: [visible], timeout: 3) == .completed
     }
 
     func waitUntilHittable(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {

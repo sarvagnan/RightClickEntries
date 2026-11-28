@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum ArchiveFormat: String, Codable, CaseIterable, Sendable {
     case zip, tarGz, tarBz2, tarXz, tar, sevenZip
@@ -190,34 +191,64 @@ public enum Archiver {
         }
     }
 
+    public static func compressAsync(_ items: [URL], format: ArchiveFormat, password: String? = nil,
+                                     sevenZip: String? = sevenZipPath(),
+                                     isCancelled: @escaping @Sendable () -> Bool = { false }) async throws -> (URL, JournalEntry) {
+        try await runCancellable(isCancelled: isCancelled) { isCancelled in
+            try compress(items, format: format, password: password, sevenZip: sevenZip, isCancelled: isCancelled)
+        }
+    }
+
+    public static func expandAsync(_ archive: URL, password: String? = nil, sevenZip: String? = sevenZipPath(),
+                                   isCancelled: @escaping @Sendable () -> Bool = { false }) async throws -> (URL, JournalEntry) {
+        try await runCancellable(isCancelled: isCancelled) { isCancelled in
+            try expand(archive, password: password, sevenZip: sevenZip, isCancelled: isCancelled)
+        }
+    }
+
+    private static func runCancellable<Value: Sendable>(
+        isCancelled: @escaping @Sendable () -> Bool,
+        work: @escaping @Sendable (@Sendable () -> Bool) throws -> Value
+    ) async throws -> Value {
+        let taskCancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try await SubprocessWork.run {
+                try work { taskCancelled.withLock { $0 } || isCancelled() }
+            }
+        } onCancel: {
+            taskCancelled.withLock { $0 = true }
+        }
+    }
+
     /// Creates the archive and returns the journal entry. A failed or cancelled run leaves no
     /// partial archive behind.
     public static func compress(_ items: [URL], format: ArchiveFormat, password: String? = nil,
                                 sevenZip: String? = sevenZipPath(), fileManager: FileManager = .default,
                                 isCancelled: @Sendable () -> Bool = { false }) throws -> (URL, JournalEntry) {
         guard !items.isEmpty else { throw ArchiveError("Nothing to compress.") }
+        if isCancelled() { throw CancellationError() }
         let output = outputURL(for: items, format: format, fileManager: fileManager)
+        let staged = try StagedOutput(for: output)
+        defer { staged.cleanUp(fileManager: fileManager) }
+
         var staging: URL?
-        defer { if let staging { try? fileManager.removeItem(at: staging.deletingLastPathComponent()) } }
         if format == .zip, items.count > 1 {
-            // ditto zips one folder; clone the items into a temporary one (instant on APFS).
-            let holder = output.deletingLastPathComponent().appending(path: ".ft-zip-\(UUID().uuidString)", directoryHint: .isDirectory)
-            let folder = holder.appending(path: "Archive", directoryHint: .isDirectory)
-            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            // ditto zips one folder; stage the items together, checking Stop between copies.
+            let folder = staged.directory.appending(path: "Archive", directoryHint: .isDirectory)
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: false)
             staging = folder
             for item in items {
+                if isCancelled() { throw CancellationError() }
                 let source = URL(filePath: PathFormat.posixPath(item))
                 try fileManager.copyItem(at: source, to: folder.appending(path: source.lastPathComponent))
             }
         }
-        let command = try compressCommand(items, format: format, output: output, password: password,
+        let command = try compressCommand(items, format: format, output: staged.file, password: password,
                                           sevenZip: sevenZip, staging: staging)
-        do {
-            try run(command, isCancelled: isCancelled)
-        } catch {
-            try? fileManager.removeItem(at: output)
-            throw error
-        }
+        if isCancelled() { throw CancellationError() }
+        try run(command, isCancelled: isCancelled)
+        if isCancelled() { throw CancellationError() }
+        try staged.publish(to: output)
         let title = "Compress \(items.count == 1 ? items[0].lastPathComponent : "\(items.count) Items")"
         return (output, JournalEntry(title: title, steps: [.created(path: output.path(percentEncoded: false))]))
     }
@@ -227,6 +258,7 @@ public enum Archiver {
     public static func expand(_ archive: URL, password: String? = nil, sevenZip: String? = sevenZipPath(),
                               fileManager: FileManager = .default,
                               isCancelled: @Sendable () -> Bool = { false }) throws -> (URL, JournalEntry) {
+        if isCancelled() { throw CancellationError() }
         let archive = URL(filePath: PathFormat.posixPath(archive))
         let parent = archive.deletingLastPathComponent()
         let temp = parent.appending(path: ".ft-expand-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -234,6 +266,7 @@ public enum Archiver {
         defer { try? fileManager.removeItem(at: temp) }
 
         try run(expandCommand(archive, into: temp, password: password, sevenZip: sevenZip), isCancelled: isCancelled)
+        if isCancelled() { throw CancellationError() }
         try? fileManager.removeItem(at: temp.appending(path: "__MACOSX"))
         let contents = try fileManager.contentsOfDirectory(atPath: temp.path(percentEncoded: false))
             .filter { $0 != ".DS_Store" }

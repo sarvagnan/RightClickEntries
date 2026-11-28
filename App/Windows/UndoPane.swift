@@ -5,10 +5,12 @@ import SwiftUI
 /// are always reversed in the opposite order they were made. Kept until the app quits.
 struct UndoPane: View {
     let jobs: JobCenter
+    @State private var summaries = UndoSummaries()
 
     var body: some View {
+        let entries = jobs.undoable
         Group {
-            if jobs.undoable.isEmpty {
+            if entries.isEmpty {
                 // In a scroll view like the other sections, so the toolbar meets it the same way
                 // (without one, the window draws a hairline under the toolbar).
                 ScrollView {
@@ -19,13 +21,13 @@ struct UndoPane: View {
             } else {
                 Form {
                     Section {
-                        ForEach(Array(jobs.undoable.reversed().enumerated()), id: \.element.id) { index, entry in
+                        ForEach(Array(entries.reversed().enumerated()), id: \.element.id) { index, entry in
                             HStack(alignment: .center, spacing: 10) {
                                 Image(systemName: symbol(entry)).foregroundStyle(Color.secondaryText).frame(width: 18)
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.title).font(.content())
-                                    Text("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summary(entry))")
+                                    Text("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summaries.text(for: entry))")
                                         .font(.caption).foregroundStyle(Color.secondaryText)
                                 }
                                 Spacer()
@@ -53,6 +55,7 @@ struct UndoPane: View {
                 .readableWidth(700)
             }
         }
+        .onChange(of: Set(entries.map(\.id))) { _, ids in summaries.retain(ids) }
     }
 
     private func symbol(_ entry: JournalEntry) -> String {
@@ -60,13 +63,29 @@ struct UndoPane: View {
         switch entry.steps.first {
         case .renamed?: return "pencil"
         case .created?: return "doc.badge.plus"
-        case .moved?: return "folder"
+        case .moved?, .transferMove?: return "folder"
         case .trashed?: return "trash"
         case let .attributes(_, saved)?: return saved.permissions != nil ? "lock.shield" : "calendar"
         case .acl?: return "person.2.badge.key"
         case .flag?: return "flag"
         case .removedEmptyFolder?, nil: return "arrow.uturn.backward"
         }
+    }
+}
+
+/// A partial undo can change an entry's steps while keeping its ID.
+private final class UndoSummaries {
+    private var cached: [UUID: (steps: [UndoStep], text: String)] = [:]
+
+    func text(for entry: JournalEntry) -> String {
+        if let previous = cached[entry.id], previous.steps == entry.steps { return previous.text }
+        let text = summary(entry)
+        cached[entry.id] = (entry.steps, text)
+        return text
+    }
+
+    func retain(_ ids: Set<UUID>) {
+        cached = cached.filter { ids.contains($0.key) }
     }
 
     private func summary(_ entry: JournalEntry) -> String {
@@ -77,6 +96,7 @@ struct UndoPane: View {
             case .renamed: "renamed"
             case .created: "created"
             case .moved: "moved"
+            case let .transferMove(_, sourceRemoved, _): sourceRemoved ? "moved" : "recovery copy"
             case .trashed: "replaced"
             case .attributes: "changed"
             case .removedEmptyFolder: "folder removed"

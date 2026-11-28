@@ -5,74 +5,96 @@ import SwiftUI
 
 @MainActor @Observable
 final class ChecksumModel {
-    struct Row: Identifiable {
+    @MainActor @Observable
+    final class Row: Identifiable {
         let id = UUID()
         let url: URL
-        var size: Int64 = 0
-        var bytesRead: Int64 = 0
-        var digests: [ChecksumAlgorithm: String] = [:]
-        var error: String?
+        fileprivate(set) var size: Int64 = 0
+        fileprivate(set) var bytesRead: Int64 = 0
+        fileprivate(set) var digests: [ChecksumAlgorithm: String] = [:]
+        fileprivate(set) var error: String?
+
+        init(url: URL) { self.url = url }
     }
 
     static let shownKey = "checksumAlgorithms"
 
-    var rows: [Row]
-    var pasted = ""
+    let rows: [Row]
+    private(set) var completedRows: [Row] = []
+    private var remainingCount: Int
+    private var matches: [String: (algorithm: ChecksumAlgorithm, filename: String)] = [:]
+    private var parsed: Checksum.Pasted = .empty
+    var pasted = "" { didSet { parsed = Checksum.parse(pasted) } }
+    var expectedDigest: String? {
+        if case let .digest(value) = parsed { return value }
+        return nil
+    }
     var shown: Set<ChecksumAlgorithm> {
         didSet { UserDefaults.standard.set(shown.map(\.rawValue), forKey: Self.shownKey) }
     }
 
     @ObservationIgnored private var task: Task<Void, Never>?
-    /// The hashing of the current file, which runs detached and is cancelled with the window.
-    @ObservationIgnored private var hashing: Task<Result<[ChecksumAlgorithm: String], any Error>, Never>?
+    @ObservationIgnored private var activeRowIndex: Int?
     private(set) var stopped = false
 
     init(files: [URL]) {
         rows = files.map { Row(url: $0) }
+        remainingCount = files.count
         let saved = UserDefaults.standard.stringArray(forKey: Self.shownKey)?.compactMap(ChecksumAlgorithm.init(rawValue:))
         shown = Set(saved ?? [.md5, .sha1, .sha256])
     }
 
     /// Hashes every algorithm in one pass per file, so toggling which ones show is instant.
     func start() {
-        guard task == nil else { return }
+        guard task == nil, !stopped else { return }
         task = Task {
-            for index in rows.indices {
-                let url = rows[index].url
-                rows[index].size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            for (index, row) in rows.enumerated() {
+                guard !Task.isCancelled else { break }
+                activeRowIndex = index
+                let url = row.url
                 let progress = ProgressBox()
                 let poll = Task {
                     while !Task.isCancelled {
-                        rows[index].bytesRead = progress.value
+                        let snapshot = progress.snapshot
+                        if let size = snapshot.size, row.size != size { row.size = size }
+                        if row.bytesRead != snapshot.bytesRead { row.bytesRead = snapshot.bytesRead }
                         try? await Task.sleep(for: .milliseconds(100))
                     }
                 }
                 let hashing = Task.detached(priority: .userInitiated) {
-                    Result { try Checksum.compute(url, algorithms: ChecksumAlgorithm.allCases,
-                                                  progress: { progress.value = $0 },
-                                                  isCancelled: { Task.isCancelled }) }
+                    progress.setSize(Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
+                    return Result { try Checksum.compute(url, algorithms: ChecksumAlgorithm.allCases,
+                                                         progress: { progress.value = $0 },
+                                                         isCancelled: { Task.isCancelled }) }
                 }
-                self.hashing = hashing
                 let result = await withTaskCancellationHandler {
                     await hashing.value
                 } onCancel: {
                     hashing.cancel()
                 }
-                self.hashing = nil
                 poll.cancel()
+                if let size = progress.snapshot.size, row.size != size { row.size = size }
                 switch result {
                 case let .success(digests):
-                    rows[index].digests = digests
-                    rows[index].bytesRead = rows[index].size
+                    row.digests = digests
+                    row.bytesRead = row.size
+                    completedRows.append(row)
+                    let filename = url.lastPathComponent
+                    for algorithm in ChecksumAlgorithm.allCases {
+                        if let digest = digests[algorithm], matches[digest] == nil {
+                            matches[digest] = (algorithm, filename)
+                        }
+                    }
                 case let .failure(error):
                     if error is Checksum.Cancelled {
-                        rows[index].error = "Stopped before it finished."
+                        row.error = "Stopped before it finished."
                     } else {
                         let problem = Problem(error)
-                        rows[index].error = "\(problem.message) \(problem.advice)"
+                        row.error = "\(problem.message) \(problem.advice)"
                     }
                 }
-                if Task.isCancelled { break }
+                remainingCount -= 1
+                activeRowIndex = nil
             }
         }
     }
@@ -80,41 +102,36 @@ final class ChecksumModel {
     /// Stops hashing, including the file in progress (closing the window does this too).
     func cancel() {
         task?.cancel()
-        hashing?.cancel()
         guard isHashing else { return }
         stopped = true
-        // Files it never reached say so, rather than keeping a progress bar that won't move.
-        for index in rows.indices where rows[index].digests.isEmpty && rows[index].error == nil && rows[index].bytesRead == 0 {
-            rows[index].error = "Not checked: stopped before this file."
+        // The active row can still receive a completed result after Stop.
+        for row in rows.dropFirst(activeRowIndex.map { $0 + 1 } ?? 0) {
+            row.error = "Not checked: stopped before this file."
+            remainingCount -= 1
         }
     }
 
-    var isHashing: Bool {
-        !stopped && rows.contains { $0.digests.isEmpty && $0.error == nil }
-    }
+    var isHashing: Bool { !stopped && remainingCount > 0 }
 
     enum MatchState { case matched, mismatch, invalid, pending }
 
     /// Which file and algorithm the pasted value matches; or that it doesn't; or that it isn't
     /// a checksum at all (told apart, so a typo never reads as a failed integrity check).
     var matchDescription: (state: MatchState, text: String)? {
-        switch Checksum.parse(pasted) {
+        switch parsed {
         case .empty:
             return nil
         case .notHex:
             return (.invalid, "Not a checksum: checksums use only the digits 0–9 and the letters a–f")
         case let .wrongLength(count):
             return (.invalid, "\(count) characters so far; MD5 has 32, SHA-1 40, SHA-256 64")
-        case .digest:
-            for row in rows {
-                if let algorithm = Checksum.matches(pasted, in: row.digests).first {
-                    return (.matched, "Matches the \(algorithm.title) of \(row.url.lastPathComponent)")
-                }
+        case let .digest(value):
+            if let match = matches[value] {
+                return (.matched, "Matches the \(match.algorithm.title) of \(match.filename)")
             }
-            let done = rows.allSatisfy { !$0.digests.isEmpty || $0.error != nil }
-            guard done else { return (.pending, "No match yet…") }
+            guard remainingCount == 0 else { return (.pending, "No match yet…") }
             // Only a check of every file can say it matches none of them.
-            let unread = rows.filter { $0.digests.isEmpty }.count
+            let unread = rows.count - completedRows.count
             if unread > 0 {
                 return (.invalid, "No match in the checksums read; \(unread == 1 ? "1 file wasn’t" : "\(unread) files weren’t") checked")
             }
@@ -123,25 +140,29 @@ final class ChecksumModel {
     }
 }
 
-/// Bytes read so far, written by the hashing thread and read by the UI poll.
+/// File size and bytes read, written by the hashing thread and read by the UI poll.
 private final class ProgressBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var _value: Int64 = 0
+    private var current: (size: Int64?, bytesRead: Int64) = (nil, 0)
+    var snapshot: (size: Int64?, bytesRead: Int64) { lock.withLock { current } }
     var value: Int64 {
-        get { lock.withLock { _value } }
-        set { lock.withLock { _value = newValue } }
+        get { snapshot.bytesRead }
+        set { lock.withLock { current.bytesRead = newValue } }
     }
+    func setSize(_ size: Int64) { lock.withLock { current.size = size } }
 }
 
 struct ChecksumView: View {
     @State var model: ChecksumModel
 
     var body: some View {
+        let match = model.matchDescription
+        let color = matchColor(match?.state)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Expected checksum").font(.callout.weight(.medium))
                 HStack(spacing: 8) {
-                    Image(systemName: matchSymbol).foregroundStyle(matchColor)
+                    Image(systemName: matchSymbol(match?.state)).foregroundStyle(color)
                         .accessibilityHidden(true)  // the text beside the field says the same
                     TextField("Paste a checksum to check it", text: $model.pasted, prompt: .hint("Paste a checksum to check it"))
                         .labelsHidden()
@@ -152,38 +173,18 @@ struct ChecksumView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(matchColor.opacity(model.matchDescription == nil ? 0.3 : 0.8)))
+                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(match == nil ? 0.3 : 0.8)))
                 // The result has a line of its own, kept even when empty, so the field never
                 // changes size when a result arrives.
-                Text(model.matchDescription?.text ?? " ")
+                Text(match?.text ?? " ")
                     .font(.callout)
-                    .foregroundStyle(matchColor)
-                    .accessibilityHidden(model.matchDescription == nil)
+                    .foregroundStyle(color)
+                    .accessibilityHidden(match == nil)
             }
             .padding([.horizontal, .top], 16)
             Form {
                 ForEach(model.rows) { row in
-                    Section {
-                        if let error = row.error {
-                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dangerText)
-                        } else if row.digests.isEmpty {
-                            ProgressView(value: Double(row.bytesRead), total: Double(max(row.size, 1))) {
-                                Text("Reading \(ByteCountFormatter.string(fromByteCount: row.bytesRead, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))")
-                            }
-                        } else {
-                            let matched = Set(Checksum.matches(model.pasted, in: row.digests))
-                            ForEach(ChecksumAlgorithm.allCases.filter(model.shown.contains), id: \.self) { algorithm in
-                                DigestRow(algorithm: algorithm, digest: row.digests[algorithm] ?? "", file: row.url.lastPathComponent)
-                                    .listRowBackground(matched.contains(algorithm) ? Color.green.opacity(0.15) : nil)
-                            }
-                        }
-                    } header: {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(row.url.lastPathComponent)
-                            Text(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))
-                                .font(.callout).foregroundStyle(Color.secondaryText)
-                        }
-                    }
+                    ChecksumFileSection(row: row, model: model)
                 }
             }
             .formStyle(.grouped)
@@ -240,27 +241,35 @@ struct ChecksumView: View {
     /// checksums stay in the menu, dimmed, so the menu keeps its shape.
     private var copyItems: [WindowMenu.Item] {
         ChecksumAlgorithm.allCases.map { algorithm in
-            let ready = model.shown.contains(algorithm) ? model.rows.filter { $0.digests[algorithm] != nil } : []
-            func copy(_ text: String) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-            }
+            let enabled = model.shown.contains(algorithm) && !model.completedRows.isEmpty
             if model.rows.count == 1 {
-                return .button("Copy \(algorithm.title)", enabled: !ready.isEmpty) { ready.first?.digests[algorithm].map(copy) }
+                return .button("Copy \(algorithm.title)", enabled: enabled) {
+                    model.completedRows.first?.digests[algorithm].map(Self.copy)
+                }
             }
-            return .menu("Copy \(algorithm.title)", enabled: !ready.isEmpty, [
-                .button("All Files") {
-                    copy(ready.compactMap { row in row.digests[algorithm].map { "\($0)  \(row.url.lastPathComponent)" } }.joined(separator: "\n"))
-                },
-                .divider("files-\(algorithm.title)"),
-            ] + ready.map { row in
-                .button(row.url.lastPathComponent) { row.digests[algorithm].map(copy) }
-            })
+            return .deferredMenu("Copy \(algorithm.title)", enabled: enabled) {
+                [
+                    .button("All Files") {
+                        Self.copy(model.completedRows.compactMap { row in
+                            row.digests[algorithm].map { "\($0)  \(row.url.lastPathComponent)" }
+                        }.joined(separator: "\n"))
+                    },
+                    .divider("files-\(algorithm.title)"),
+                ] + model.completedRows.map { row in
+                    WindowMenu.Item(id: row.id.uuidString, title: row.url.lastPathComponent,
+                                    action: { row.digests[algorithm].map(Self.copy) })
+                }
+            }
         }
     }
 
-    private var matchColor: Color {
-        switch model.matchDescription?.state {
+    private static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func matchColor(_ state: ChecksumModel.MatchState?) -> Color {
+        switch state {
         case nil, .pending: .secondaryText
         case .matched: .successText
         case .mismatch: .dangerText
@@ -268,13 +277,43 @@ struct ChecksumView: View {
         }
     }
 
-    private var matchSymbol: String {
-        switch model.matchDescription?.state {
+    private func matchSymbol(_ state: ChecksumModel.MatchState?) -> String {
+        switch state {
         case nil: "doc.on.clipboard"
         case .pending: "hourglass"
         case .matched: "checkmark.circle.fill"
         case .mismatch: "xmark.circle.fill"
         case .invalid: "exclamationmark.triangle.fill"
+        }
+    }
+}
+
+private struct ChecksumFileSection: View {
+    let row: ChecksumModel.Row
+    let model: ChecksumModel
+
+    var body: some View {
+        Section {
+            if let error = row.error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dangerText)
+            } else if row.digests.isEmpty {
+                ProgressView(value: Double(row.bytesRead), total: Double(max(row.size, 1))) {
+                    Text("Reading \(ByteCountFormatter.string(fromByteCount: row.bytesRead, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))")
+                }
+            } else {
+                let expected = model.expectedDigest
+                ForEach(ChecksumAlgorithm.allCases.filter(model.shown.contains), id: \.self) { algorithm in
+                    let digest = row.digests[algorithm] ?? ""
+                    DigestRow(algorithm: algorithm, digest: digest, file: row.url.lastPathComponent)
+                        .listRowBackground(digest == expected ? Color.green.opacity(0.15) : nil)
+                }
+            }
+        } header: {
+            HStack(alignment: .firstTextBaseline) {
+                Text(row.url.lastPathComponent)
+                Text(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))
+                    .font(.callout).foregroundStyle(Color.secondaryText)
+            }
         }
     }
 }

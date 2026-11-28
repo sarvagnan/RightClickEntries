@@ -6,13 +6,13 @@ import Observation
 /// The checks on the System Setup page.
 @MainActor @Observable
 final class HealthMonitor {
-    enum Status: Comparable { case ok, info, warning, failure }
+    enum Status: Comparable, Sendable { case ok, info, warning, failure }
 
-    enum Fix {
+    enum Fix: Sendable {
         case manageExtension, openFullDiskAccess, republishConfig, registerExtension, revealApp, copySevenZipInstall, grantHome
     }
 
-    struct Check: Identifiable {
+    struct Check: Identifiable, Sendable {
         let id: String
         let title: String
         let status: Status
@@ -20,11 +20,27 @@ final class HealthMonitor {
         var fix: Fix?
     }
 
+    private struct ProbeResults: Sendable {
+        let enabled: Check
+        let versions: Check
+        let configURL: URL
+        let savedEntries: Int?
+        let volumes: Check
+        let developerID: (copy: Check, fullDiskAccess: Check, sevenZip: Check)?
+    }
+
+    // A slow mount can hold one check even after a newer refresh starts.
+    private nonisolated static let probeQueue = DispatchQueue(
+        label: "com.sarvagnan.RightClickEntries.health-probes", qos: .utility, attributes: .concurrent
+    )
+
     nonisolated static let extensionID = "com.sarvagnan.RightClickEntries.Extension"
 
     private(set) var checks: [Check] = []
     private(set) var lastRefresh: Date?
     private var protocolMismatch: String?
+    @ObservationIgnored private var refreshGeneration = 0
+    @ObservationIgnored private var activeRefresh: Task<Void, Never>?
     @ObservationIgnored private let publisher: ConfigPublisher
     @ObservationIgnored private let fileAccess: FileAccess
 
@@ -41,24 +57,36 @@ final class HealthMonitor {
     }
 
     func refresh() async {
-        // The App Store edition's sandbox can't run pluginkit, use Full Disk Access usefully,
-        // or run 7-Zip; it checks its file access instead.
-        if Edition.isAppStore {
-            checks = [extensionEnabled(), homeAccess(), versions(), menuConfig(), volumes()]
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        activeRefresh = Task {
+            let isAppStore = Edition.isAppStore
+            let probes = await Self.probe(isAppStore: isAppStore)
+            // The App Store edition's sandbox can't run pluginkit, use Full Disk Access usefully,
+            // or run 7-Zip; it checks its file access instead.
+            let homeGranted = isAppStore ? await fileAccess.homeGranted : false
+            guard generation == refreshGeneration else { return }
+
+            var versions = probes.versions
+            if let protocolMismatch {
+                versions = Check(id: versions.id, title: versions.title, status: .failure, detail: protocolMismatch)
+            }
+            let config = menuConfig(savedEntries: probes.savedEntries, at: probes.configURL)
+            if let developerID = probes.developerID {
+                checks = [
+                    probes.enabled, developerID.copy, versions, config,
+                    developerID.fullDiskAccess, developerID.sevenZip, probes.volumes,
+                ]
+            } else {
+                checks = [probes.enabled, homeAccess(granted: homeGranted), versions, config, probes.volumes]
+            }
             lastRefresh = Date()
-            return
+            activeRefresh = nil
         }
-        let registrations = await Task.detached { Self.pluginkitRegistrations() }.value
-        checks = [
-            extensionEnabled(),
-            registeredCopy(registrations),
-            versions(),
-            menuConfig(),
-            fullDiskAccess(),
-            sevenZip(),
-            volumes(),
-        ]
-        lastRefresh = Date()
+        // Startup reads these checks after awaiting refresh, even if another request superseded it.
+        while let activeRefresh {
+            await activeRefresh.value
+        }
     }
 
     func perform(_ fix: Fix) {
@@ -68,20 +96,34 @@ final class HealthMonitor {
         case .openFullDiskAccess:
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
         case .republishConfig:
-            publisher.publish()
+            let publication = publisher.publish(repairing: true)
+            Task {
+                await publication.value
+                await refresh()
+            }
+            return
         case .registerExtension:
-            let path = embeddedExtension.path(percentEncoded: false)
-            Task.detached {
+            let path = Self.embeddedExtension.path(percentEncoded: false)
+            let registration = Task.detached {
                 Self.pluginkit(["-a", path])
                 Self.pluginkit(["-e", "use", "-i", Self.extensionID])
             }
+            Task {
+                await registration.value
+                await refresh()
+            }
+            return
         case .revealApp:
             NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         case .copySevenZipInstall:
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(Self.sevenZipInstall, forType: .string)
         case .grantHome:
-            fileAccess.requestHome()
+            Task {
+                await fileAccess.requestHome()
+                await refresh()
+            }
+            return
         }
         Task {
             try? await Task.sleep(for: .seconds(1))
@@ -91,27 +133,42 @@ final class HealthMonitor {
 
     // MARK: Checks
 
-    private func extensionEnabled() -> Check {
+    private nonisolated static func probe(isAppStore: Bool) async -> ProbeResults {
+        await withCheckedContinuation { continuation in
+            probeQueue.async {
+                let volumes = volumes()
+                let developerID = isAppStore ? nil : (registeredCopy(pluginkitRegistrations()), fullDiskAccess(), sevenZip())
+                let configURL = MenuConfigStore.configURL
+                let savedEntries = (try? MenuConfigStore.load(from: configURL))?.entries.count
+                continuation.resume(returning: ProbeResults(
+                    enabled: extensionEnabled(), versions: versions(), configURL: configURL,
+                    savedEntries: savedEntries, volumes: volumes, developerID: developerID
+                ))
+            }
+        }
+    }
+
+    private nonisolated static func extensionEnabled() -> Check {
         FIFinderSyncController.isExtensionEnabled
             ? Check(id: "enabled", title: "Finder extension enabled", status: .ok, detail: "Finder shows the RightClickEntries menu items.")
             : Check(id: "enabled", title: "Finder extension enabled", status: .failure,
                     detail: "Turn on RightClickEntries in System Settings → General → Login Items & Extensions.", fix: .manageExtension)
     }
 
-    private func homeAccess() -> Check {
+    private func homeAccess(granted: Bool) -> Check {
         let title = "Access to your files"
-        return fileAccess.homeGranted
+        return granted
             ? Check(id: "access", title: title, status: .ok,
                     detail: "RightClickEntries can work in your home folder. Other disks are asked for the first time you use them.")
             : Check(id: "access", title: title, status: .failure,
                     detail: "Allow access to your home folder, so commands can work on the files you right-click.", fix: .grantHome)
     }
 
-    private var embeddedExtension: URL {
+    private nonisolated static var embeddedExtension: URL {
         Bundle.main.builtInPlugInsURL!.appending(path: "RightClickEntriesExtension.appex", directoryHint: .isDirectory)
     }
 
-    private func registeredCopy(_ registrations: [String]) -> Check {
+    private nonisolated static func registeredCopy(_ registrations: [String]) -> Check {
         let title = "Extension loaded from this copy"
         let expected = embeddedExtension.standardizedFileURL.path(percentEncoded: false).trimmingCharacters(in: ["/"])
         let normalized = registrations.map { $0.trimmingCharacters(in: ["/"]) }
@@ -138,11 +195,8 @@ final class HealthMonitor {
         return Check(id: "copy", title: title, status: .ok, detail: appPath)
     }
 
-    private func versions() -> Check {
+    private nonisolated static func versions() -> Check {
         let title = "App and extension from the same build"
-        if let protocolMismatch {
-            return Check(id: "versions", title: title, status: .failure, detail: protocolMismatch)
-        }
         let app = Self.version(Bundle.main.infoDictionary)
         let ext = Self.version(Bundle(url: embeddedExtension)?.infoDictionary)
         return app == ext
@@ -150,21 +204,21 @@ final class HealthMonitor {
             : Check(id: "versions", title: title, status: .failure, detail: "The app is \(app) but its extension is \(ext). Reinstall.")
     }
 
-    private func menuConfig() -> Check {
+    private func menuConfig(savedEntries: Int?, at url: URL) -> Check {
         let title = "Finder menu saved"
         if let error = publisher.lastError {
             return Check(id: "config", title: title, status: .failure, detail: "Couldn’t write it: \(error)", fix: .republishConfig)
         }
-        guard let saved = try? MenuConfigStore.load() else {
+        guard let savedEntries else {
             return Check(id: "config", title: title, status: .failure,
-                         detail: "\(MenuConfigStore.configURL.path(percentEncoded: false)) is missing or unreadable.", fix: .republishConfig)
+                         detail: "\(url.path(percentEncoded: false)) is missing or unreadable.", fix: .republishConfig)
         }
-        let templates = Templates.list(in: MenuConfigStore.templatesURL).count
+        let templates = publisher.currentContext().templates.count
         return Check(id: "config", title: title, status: .ok,
-                     detail: "\(saved.entries.count) menu items, \(templates) templates.")
+                     detail: "\(savedEntries) menu items, \(templates) templates.")
     }
 
-    private func fullDiskAccess() -> Check {
+    private nonisolated static func fullDiskAccess() -> Check {
         let granted = FileManager.default.isReadableFile(atPath: "/Library/Application Support/com.apple.TCC/TCC.db")
         return granted
             ? Check(id: "fda", title: "Full Disk Access", status: .ok, detail: "Granted, so macOS doesn’t ask before RightClickEntries works in protected folders.")
@@ -174,9 +228,9 @@ final class HealthMonitor {
     }
 
     /// The Terminal command that installs 7-Zip, which Compress uses for 7z archives.
-    static let sevenZipInstall = "brew install sevenzip"
+    nonisolated static let sevenZipInstall = "brew install sevenzip"
 
-    private func sevenZip() -> Check {
+    private nonisolated static func sevenZip() -> Check {
         if let path = Archiver.sevenZipPath() {
             return Check(id: "7zip", title: "7-Zip", status: .ok, detail: "Installed at \(path): Compress offers 7z and password-protected archives.")
         }
@@ -185,7 +239,7 @@ final class HealthMonitor {
                      fix: .copySevenZipInstall)
     }
 
-    private func volumes() -> Check {
+    private nonisolated static func volumes() -> Check {
         let names = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeNameKey],
                                                            options: [.skipHiddenVolumes]) ?? [])
             .compactMap { try? $0.resourceValues(forKeys: [.volumeNameKey]).volumeName }
@@ -195,7 +249,7 @@ final class HealthMonitor {
 
     // MARK: Helpers
 
-    private static func version(_ info: [String: Any]?) -> String {
+    private nonisolated static func version(_ info: [String: Any]?) -> String {
         let short = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "\(short) (\(build))"
@@ -219,7 +273,7 @@ final class HealthMonitor {
         process.arguments = ["-mAvvv", "-i", extensionID]
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return [] }
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
