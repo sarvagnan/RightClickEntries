@@ -124,7 +124,7 @@ extension BuiltIn {
         case .openInTerminal:
             CommandInfo(
                 summary: "Opens a terminal window at this folder.",
-                details: "Opens the selected folder, or the folder you’re in, with the terminal app chosen in General (Terminal, iTerm, Ghostty, Warp and others).",
+                details: "Opens the selected folder, or the folder you’re in, with the terminal app chosen in Settings ▸ General (Terminal, iTerm, Ghostty, Warp and others).",
                 undo: "Nothing to undo.", needs: "Anything.")
         case .openWith:
             CommandInfo(
@@ -170,7 +170,7 @@ extension BuiltIn {
         case .compareFiles:
             CommandInfo(
                 summary: "Shows the two selected files side by side in your compare app.",
-                details: "Starts the app’s command-line launcher with both files: opendiff (FileMerge), ksdiff (Kaleidoscope), bbdiff (BBEdit), VS Code’s diff or bcomp (Beyond Compare). Choose the app in General. Files are only read.",
+                details: "Starts the app’s command-line launcher with both files: opendiff (FileMerge), ksdiff (Kaleidoscope), bbdiff (BBEdit), VS Code’s diff or bcomp (Beyond Compare). Choose the app in Settings ▸ General. Files are only read.",
                 undo: "Nothing to undo.", needs: "Exactly two files.")
         case .compareFolders:
             CommandInfo(

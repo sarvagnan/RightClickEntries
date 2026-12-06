@@ -83,8 +83,7 @@ final class Permissions {
         let (automation, extensionEnabled, hasFullDiskAccess) = await Task.detached {
             let automation = isAppStore ? nil : Self.finderAutomation(ask: false)
             let extensionEnabled = FIFinderSyncController.isExtensionEnabled
-            let hasFullDiskAccess = !isAppStore
-                && FileManager.default.isReadableFile(atPath: "/Library/Application Support/com.apple.TCC/TCC.db")
+            let hasFullDiskAccess = !isAppStore && Self.hasFullDiskAccess
             return (automation, extensionEnabled, hasFullDiskAccess)
         }.value
         let extensionItem = finderExtension(enabled: extensionEnabled)
@@ -163,6 +162,14 @@ final class Permissions {
                         ? "Turned off. RightClickEntries tells you when a command fails; without notifications it shows an alert instead."
                         : "RightClickEntries tells you when a command fails. Successes stay quiet. Without notifications it shows an alert instead.",
                     state: state, action: action)
+    }
+
+    nonisolated static var hasFullDiskAccess: Bool {
+        #if RIGHTCLICKENTRIES_UI_TESTS
+        // The disposable VM has SIP disabled, so it can read the database without a grant.
+        if ProcessInfo.processInfo.environment["RIGHTCLICKENTRIES_TEST_NO_FULL_DISK_ACCESS"] == "1" { return false }
+        #endif
+        return FileManager.default.isReadableFile(atPath: "/Library/Application Support/com.apple.TCC/TCC.db")
     }
 
     private func fullDiskAccess(granted: Bool) -> Item {

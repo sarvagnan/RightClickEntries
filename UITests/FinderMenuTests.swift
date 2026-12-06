@@ -509,10 +509,10 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         control("command-rename", orLabel: "Batch Rename…", in: picker).click()
         screenshot(picker, "Add Command")
         control("add-command", orLabel: "Add", in: picker).click()
+        control("rule-enabled-1", orLabel: "Use the rule New Rule in Finder’s menu", in: settings).click()
         // Turn off "Everything", the first rule.
         control("rule-enabled-0", orLabel: "Enabled", in: settings).click()
         screenshot(settings, "Menu editor")
-        settings.typeKey("w", modifierFlags: .command)
 
         let window = openFolder(Self.fixtures)
         let text = item(named: "abc.txt", in: window)
@@ -527,10 +527,99 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCTAssertFalse(hasMenuItem("Batch Rename…"), "The .txt rule shouldn’t match a folder")
         finder.typeKey(.escape, modifierFlags: [])
 
-        let again = openMain("menu")
-        control("menu-more", orLabel: "More", in: again).click()
-        again.menuItems["Reset Finder Menu to Standard"].click()
-        again.typeKey("w", modifierFlags: .command)
+        host.activate()
+        control("menu-more", orLabel: "More", in: settings).click()
+        settings.menuItems["Reset Finder Menu to Standard"].click()
+        settings.typeKey("w", modifierFlags: .command)
+    }
+
+    func test93_guideGroupsScrollWithCommands() throws {
+        let main = openMain("guide")
+        // Quarter tiling brings the Guide to its minimum height and makes the list scroll.
+        host.menuBars.firstMatch.menuBarItems["Window"].click()
+        let tileMenu = host.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Move & Resize'")).firstMatch
+        XCTAssertTrue(tileMenu.waitForExistence(timeout: 5))
+        tileMenu.hover()
+        tileMenu.menuItems["Top Left"].click()
+
+        let commands = main.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.65))
+        commands.hover()
+        commands.scroll(byDeltaX: 0, deltaY: 650)
+        let firstHeading = main.descendants(matching: .any)["guide-group-Paths and Files"].firstMatch
+        XCTAssertTrue(firstHeading.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstHeading.isHittable)
+        commands.scroll(byDeltaX: 0, deltaY: -650)
+
+        let heading = main.descendants(matching: .any)["guide-group-Archives"].firstMatch
+        let command = main.descendants(matching: .any)["guide-compress"].firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: 5))
+        screenshot(main, "Guide after scrolling")
+        attach(main.debugDescription, named: "Scrolled guide accessibility tree")
+        XCTAssertFalse(firstHeading.isHittable, "Paths and Files still appears above unrelated commands")
+        XCTAssertTrue(heading.isHittable, "The Archives heading is offscreen")
+        XCTAssertTrue(command.isHittable, "Compress is offscreen")
+        XCTAssertLessThan(heading.frame.maxY, command.frame.minY, "Archives should appear above Compress")
+        main.typeKey("r", modifierFlags: [.function, .control]) // Return to Previous Size
+        main.typeKey("w", modifierFlags: .command)
+    }
+
+    func test94_newRuleStartsDisabled() throws {
+        let main = openMain("menu")
+        let previousRuleCount = main.checkBoxes.matching(NSPredicate(format: "identifier BEGINSWITH 'rule-enabled-'")).count
+        control("add-rule", orLabel: "New Rule", in: main).click()
+        let enabled = control("rule-enabled-\(previousRuleCount)", orLabel: "Use the rule New Rule in Finder’s menu", in: main)
+        XCTAssertEqual(String(describing: enabled.value ?? ""), "0", "New Rule should start off")
+        control("menu-more", orLabel: "More", in: main).click()
+        main.menuItems["Reset Finder Menu to Standard"].click()
+        main.typeKey("w", modifierFlags: .command)
+    }
+
+    func test95_guideNamesGeneralSettings() throws {
+        let main = openMain("guide")
+        let search = main.descendants(matching: .any)["Search Commands"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        for (query, command) in [("terminal app", "openInTerminal"), ("FileMerge", "compareFiles")] {
+            search.click()
+            search.typeKey("a", modifierFlags: .command)
+            search.typeText(query)
+            let row = main.descendants(matching: .any)["guide-\(command)"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.click()
+            let wording = main.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS %@ OR value CONTAINS %@", "Settings ▸ General", "Settings ▸ General"
+            )).firstMatch
+            XCTAssertTrue(wording.waitForExistence(timeout: 5), "The Guide should give the full settings path for \(command)")
+        }
+        search.click()
+        search.typeKey("a", modifierFlags: .command)
+        search.typeKey(.delete, modifierFlags: [])
+        main.typeKey("w", modifierFlags: .command)
+    }
+
+    func test96_setupTreatsFullDiskAccessAsOptional() throws {
+        let isAppStore = ProcessInfo.processInfo.environment["FT_EDITION"] == "appstore"
+        if !isAppStore {
+            host.launchArguments = ["-RightClickEntries.openSection", "setup"]
+            host.launchEnvironment["RIGHTCLICKENTRIES_TEST_NO_FULL_DISK_ACCESS"] = "1"
+            host.launch()
+        }
+        let main = isAppStore ? openMain("setup") : hostWindow("main")
+        let fullDiskAccess = main.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Full Disk Access")
+        ).firstMatch
+        if isAppStore {
+            let fileAccess = main.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "Access to your files")
+            ).firstMatch
+            XCTAssertTrue(fileAccess.waitForExistence(timeout: 15))
+            XCTAssertFalse(fullDiskAccess.exists)
+        } else {
+            XCTAssertTrue(fullDiskAccess.waitForExistence(timeout: 15))
+            XCTAssertTrue(fullDiskAccess.label.hasPrefix("Info"), fullDiskAccess.label)
+            XCTAssertTrue(main.staticTexts["RightClickEntries is set up"].exists)
+        }
+        main.typeKey("w", modifierFlags: .command)
+        if !isAppStore { host.terminate() }
     }
 
     /// The app’s own commands are in its menu bar while the main window is open.

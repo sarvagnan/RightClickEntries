@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds a signed, notarized RightClickEntries-<version>.dmg in build/release/<version>.
+# Builds a signed, notarized RightClickEntries-<version>.dmg in build.noindex/release/<version>.
 #
 #   scripts/release.sh 1.0.0      # sets the version, commits, builds, notarizes, then tags v1.0.0
 #   scripts/release.sh --trial    # builds and notarizes the current version; no commit or tag
@@ -37,7 +37,7 @@ if [ "$trial" = 0 ]; then
 fi
 version=$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)
 build=$(sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p' project.yml)
-out=build/release/$version
+out=build.noindex/release/$version
 rm -rf "${out:?}"
 mkdir -p "$out"
 echo "Building $APP_NAME $version ($build), signed by ${identity}…"

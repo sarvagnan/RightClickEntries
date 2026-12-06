@@ -183,6 +183,8 @@ The copy is deleted afterwards. The output folder holds `Tests.xcresult`, the ex
 
 ## Signing
 
+Local build products go in `build.noindex/` so Spotlight skips new app bundles. You can move an older `build/` directory to `build.noindex/` before your next build to preserve its contents. Spotlight can retain records for bundles it indexed before the move.
+
 Builds are signed as team `KWC2STWM87`: everyday builds (Xcode, `install.sh`) with Apple Development, releases with Developer ID. Because the identity is stable, Full Disk Access and other privacy grants survive rebuilds. The VM test builds stay ad hoc, except the App Store edition's, which its App Group needs signed by the team. The Developer ID extension reads the host's settings through a read-only sandbox exception, which Developer ID distribution allows.
 
 ## App Store edition
@@ -198,8 +200,8 @@ To try it locally:
 
 ```sh
 xcodebuild -project RightClickEntries.xcodeproj -scheme "RightClickEntries AppStore" -configuration "AppStore Debug" \
-  -derivedDataPath build/DerivedData build
-scripts/install.sh "build/DerivedData/Build/Products/AppStore Debug/RightClickEntries.app"
+  -derivedDataPath build.noindex/DerivedData build
+scripts/install.sh "build.noindex/DerivedData/Build/Products/AppStore Debug/RightClickEntries.app"
 ```
 
 ## Releasing
@@ -209,7 +211,7 @@ scripts/release.sh 1.0.0      # sets the version, commits, builds, notarizes, ta
 scripts/release.sh --trial    # the same for the current version, without a commit or tag
 ```
 
-It archives a Release build signed with Developer ID (hardened runtime, secure timestamp), checks the signatures, notarizes and staples the app, then builds `build/release/<version>/RightClickEntries-<version>.dmg` (the app and an Applications link), signs, notarizes and staples that, and asks Gatekeeper (`spctl`) to assess both. It needs the Developer ID Application certificate in the keychain and a notarytool profile:
+It archives a Release build signed with Developer ID (hardened runtime, secure timestamp), checks the signatures, notarizes and staples the app, then builds `build.noindex/release/<version>/RightClickEntries-<version>.dmg` (the app and an Applications link), signs, notarizes and staples that, and asks Gatekeeper (`spctl`) to assess both. It needs the Developer ID Application certificate in the keychain and a notarytool profile:
 
 ```sh
 xcrun notarytool store-credentials RightClickEntries-notary --apple-id <Apple ID> --team-id KWC2STWM87
@@ -218,7 +220,7 @@ xcrun notarytool store-credentials RightClickEntries-notary --apple-id <Apple ID
 It also writes the disk image's SHA-256 to `RightClickEntries-<version>.dmg.sha256`. To publish, push the tag and attach both files to a GitHub release:
 
 ```sh
-v=1.0.0; d=build/release/$v
+v=1.0.0; d=build.noindex/release/$v
 git push origin main "v$v"
 gh release create "v$v" --verify-tag --title "RightClickEntries $v" --notes-file <notes.md> \
   "$d/RightClickEntries-$v.dmg" "$d/RightClickEntries-$v.dmg.sha256"

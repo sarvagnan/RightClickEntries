@@ -3,7 +3,7 @@
 # Stray copies in DerivedData otherwise make pluginkit pick the wrong extension.
 #
 #   scripts/install.sh                                           # a Debug build of the working tree
-#   scripts/install.sh build/release/1.0.0/RightClickEntries.app  # an already built app, such as a release
+#   scripts/install.sh build.noindex/release/1.0.0/RightClickEntries.app  # an already built app, such as a release
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,10 +16,11 @@ if [ $# -gt 0 ]; then
   BUILT=${1%/}
   [ -d "$BUILT/Contents/PlugIns/RightClickEntriesExtension.appex" ] || { echo "Not a RightClickEntries app: $BUILT" >&2; exit 1; }
 else
-  BUILT=build/DerivedData/Build/Products/Debug/RightClickEntries.app
+  derived=build.noindex/DerivedData
+  BUILT=$derived/Build/Products/Debug/RightClickEntries.app
   xcodegen generate --quiet
   xcodebuild -project RightClickEntries.xcodeproj -scheme RightClickEntries -configuration Debug \
-    -derivedDataPath build/DerivedData build -quiet
+    -derivedDataPath "$derived" build -quiet
 fi
 
 # Quit the running host so the new build launches on the next click. Before the bundle ID

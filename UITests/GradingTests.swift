@@ -512,7 +512,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         flow.save(into: self)
     }
 
-    /// The Finder Menu editor: New Rule → Add ▸ Command → pick → Add; the preview updates.
+    /// The Finder Menu editor: add a command and enable the rule to show it in the preview.
     func testG14_flowMenuEditor() throws {
         let flow = FlowRecorder(task: "menu-editor", appearance: appearance)
         let main = openMain("menu")
@@ -539,6 +539,7 @@ final class GradingTests: XCTestCase, FinderDriving {
             control("command-checksums", orLabel: "Checksums…", in: picker).doubleClick()
             if picker.exists { control("add-command", orLabel: "Add", in: picker).click() }
         }
+        control("rule-enabled-1", orLabel: "Use the rule New Rule in Finder’s menu", in: main).click()
         sleep(1)
         flow.step("added Checksums", caused: true, core, focus: focused(in: host), value: nil)
         capture(main, "flow-editor-03-added")

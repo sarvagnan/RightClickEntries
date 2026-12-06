@@ -32,12 +32,17 @@ struct CommandGuideView: View {
             List(selection: $app.guideCommand.highlightingFirst($pendingCommand)) {
                 ForEach(BuiltIn.Group.allCases, id: \.self) { group in
                     if let commands = matching[group] {
-                        Section {
-                            ForEach(commands, id: \.self) { command in
-                                GuideRow(command: command, app: app)
-                            }
-                        } header: {
-                            Text(group.rawValue).foregroundStyle(Color.secondaryText)
+                        // List section headers can float over the commands as they scroll.
+                        // A non-selectable heading row stays with the start of its group.
+                        Text(group.rawValue)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Color.secondaryText)
+                            .padding(.top, 8)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("guide-group-\(group.rawValue)")
+                            .selectionDisabled()
+                        ForEach(commands, id: \.self) { command in
+                            GuideRow(command: command, app: app)
                         }
                     }
                 }

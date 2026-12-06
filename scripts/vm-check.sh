@@ -35,7 +35,7 @@ trap cleanup EXIT
 # RIGHTCLICKENTRIES_CONFIGURATION=Release tests a Release build, for timings closer to what people
 # get; the default is Debug.
 config="${RIGHTCLICKENTRIES_CONFIGURATION:-Debug}"
-case "$config" in Debug) derived=build/vm-derived ;; Release) derived=build/vm-derived-release ;;
+case "$config" in Debug) derived=build.noindex/vm-derived ;; Release) derived=build.noindex/vm-derived-release ;;
     *) echo "RIGHTCLICKENTRIES_CONFIGURATION must be Debug or Release" >&2; exit 2 ;; esac
 scheme=RightClickEntries
 signing=(CODE_SIGN_IDENTITY=-)
@@ -54,6 +54,7 @@ echo "Building $scheme ($config)…"
 xcodegen generate --quiet
 xcodebuild build-for-testing -project RightClickEntries.xcodeproj -scheme "$scheme" -configuration "$config" \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" \
+    'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) RIGHTCLICKENTRIES_UI_TESTS' \
     "${signing[@]+"${signing[@]}"}" \
     > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
 mkdir "$run/products"

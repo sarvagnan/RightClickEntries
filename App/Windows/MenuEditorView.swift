@@ -273,7 +273,8 @@ final class MenuEditorModel {
     }
 
     func addRule() {
-        let rule = MenuRule(name: "New Rule", visibility: .init(conditions: [.fileExtension(["txt"])]), entries: [])
+        var rule = MenuRule(name: "New Rule", visibility: .init(conditions: [.fileExtension(["txt"])]), entries: [])
+        rule.enabled = false
         perform("New Rule") { layout.rules.append(rule) }
         selection = rule.id
         pendingNameFocus = true
