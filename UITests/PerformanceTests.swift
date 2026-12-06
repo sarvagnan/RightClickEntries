@@ -1,8 +1,8 @@
 import AppKit
 import ObjectiveC
-import os
 import RightClickEntriesCore
 import XCTest
+import os
 
 /// How long the app's main thread is busy while someone types or clicks in its bigger windows.
 /// Each scenario is bracketed with Measure's begin and end notifications; the app logs its busy
@@ -288,9 +288,9 @@ final class PerformanceTests: XCTestCase, FinderDriving {
             sleep(1)
             Self.postMeasurement("end", name: name)
             sleep(2)
-        }) {
+        }, click: {
             XCTContext.runActivity(named: name) { _ in click() }
-        }
+        })
     }
 
     private nonisolated static func postMeasurement(_ boundary: String, name: String) {

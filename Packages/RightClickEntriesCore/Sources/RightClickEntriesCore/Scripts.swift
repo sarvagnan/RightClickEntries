@@ -228,7 +228,7 @@ struct ScriptUTF8Decoder {
 /// A single reader owns the pipe and delivers decoded output in read order.
 final class ScriptPipeReader: @unchecked Sendable {
     // Darwin FIONREAD is _IOR('f', 127, int), a macro Swift cannot import.
-    private static let bytesAvailableRequest: UInt = 0x4004667f
+    private static let bytesAvailableRequest: UInt = 0x4004_667f
 
     private let queue = DispatchQueue(label: "RightClickEntries.ScriptPipeReader")
     private let source: DispatchSourceRead

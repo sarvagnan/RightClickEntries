@@ -1,6 +1,6 @@
 import AppKit
-import RightClickEntriesCore
 import Observation
+import RightClickEntriesCore
 import SwiftUI
 
 @MainActor @Observable

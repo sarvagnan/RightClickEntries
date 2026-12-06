@@ -181,6 +181,19 @@ This Mac builds the app and the `RightClickEntriesUITests` bundle. A fresh copy 
 
 The copy is deleted afterwards. The output folder holds `Tests.xcresult`, the exported screenshots and UI trees, and `diagnostics/` (pluginkit state, processes, the clipboard and logs).
 
+## Linting, warnings and the pre-commit hook
+
+```sh
+scripts/lint.sh                  # swift-format (the copy in Xcode) over App, Extension, UITests and the package
+scripts/lint.sh FILE...          # only these files
+scripts/build-check.sh [dev|appstore]   # unsigned build of the app, extension and UI tests; nothing is installed
+scripts/install-hooks.sh         # once per clone: git config core.hooksPath scripts/git-hooks
+```
+
+- **Lint.** `.swift-format` holds the rules; `scripts/lint.sh` exits non-zero on any finding. It checks real problems (import order, `fileprivate` at file scope, `forEach` with a closure, and so on) and leaves layout alone: swift-format's wrapping and indentation findings, and the rules about `;`, several `case`s on a line and `case .a(let x)`, are off because they contradict the code's style. Don't run `swift-format format` over the tree.
+- **Warnings are errors.** `SWIFT_TREAT_WARNINGS_AS_ERRORS` and `GCC_TREAT_WARNINGS_AS_ERRORS` are on for every target and configuration in `project.yml`, and `Package.swift` sets `.treatAllWarnings(as: .error)` on the package's Swift targets, tests included. Fix a warning rather than relaxing the setting.
+- **Pre-commit hook** (`scripts/git-hooks/pre-commit`): lints the staged Swift files, builds the package with warnings as errors, and runs `swift test` for it. A commit that stages no Swift, C, `project.yml` or `Package.swift` changes skips the checks. Step 4, `scripts/build-check.sh` on both editions, takes about a minute after a one-file change, so it runs only with `RIGHTCLICKENTRIES_HOOK_FULL=1 git commit …`. `git commit --no-verify` skips the hook. If `.git/hooks/pre-commit` exists, the hook runs it first. Don't run `bd hooks install` while `core.hooksPath` points at `scripts/git-hooks`: it would write its hooks there.
+
 ## Signing
 
 Local build products go in `build.noindex/` so Spotlight skips new app bundles. You can move an older `build/` directory to `build.noindex/` before your next build to preserve its contents. Spotlight can retain records for bundles it indexed before the move.

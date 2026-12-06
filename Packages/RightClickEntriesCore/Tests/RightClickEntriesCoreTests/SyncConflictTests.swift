@@ -24,7 +24,7 @@ struct SyncConflictTests {
             try fixture.file("Right/z/nested/.DS_Store", "original")
         case .missingDestinationParent:
             try fixture.file("Left/shared/new", "source")
-            try fixture.folder("Right/shared")
+            _ = try fixture.folder("Right/shared")
         case .newTarget, .sourceChangesDuringCopy:
             try fixture.file("Left/z", "source")
         default:

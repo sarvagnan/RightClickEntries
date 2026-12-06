@@ -29,6 +29,10 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     # Set only in the App Store configurations; the code checks it through Edition.
     RCE_APP_GROUP: ""
+    # A compiler warning fails the build, in every target and configuration. Fix the warning
+    # rather than relaxing this; the package does the same in Package.swift.
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
   configs:
     AppStore Debug:
       RCE_APP_GROUP: KWC2STWM87.com.sarvagnan.RightClickEntries

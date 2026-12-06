@@ -437,7 +437,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
             if running.isEmpty { Thread.sleep(forTimeInterval: 0.5) }
         }
         XCTAssertFalse(running.isEmpty, "FileMerge didn’t open")
-        running.forEach { $0.terminate() }
+        for process in running { process.terminate() }
     }
 
     // MARK: Phase 4

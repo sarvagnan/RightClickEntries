@@ -1,5 +1,5 @@
-import RightClickEntriesCore
 import Observation
+import RightClickEntriesCore
 import SwiftUI
 
 /// A rule as the editor sees it: every field present, so controls can bind to them.
@@ -222,7 +222,6 @@ final class RenameModel {
         presets.append(RenamePreset(name: name, rules: rules.map(\.rule)))
         presets.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
-
 
     var summary: String {
         let problems = preview?.problemCount ?? 0

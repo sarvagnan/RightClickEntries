@@ -1,0 +1,63 @@
+#!/bin/bash
+# Pre-commit checks, installed with scripts/install-hooks.sh (git config core.hooksPath scripts/git-hooks).
+#
+#   1. scripts/lint.sh on the staged Swift files
+#   2. the package builds, tests included, with warnings as errors (Package.swift sets them)
+#   3. swift test for the package
+#   4. (opt-in) scripts/build-check.sh: the app, extension and UI tests, both editions, warnings as errors
+#
+# Steps 2-4 run only when the commit stages Swift, C, project.yml or Package.swift changes.
+# Step 4 takes about a minute per touched file on a warm build, so it runs only with
+# RIGHTCLICKENTRIES_HOOK_FULL=1 (RIGHTCLICKENTRIES_HOOK_FULL=1 git commit ...).
+# Skip everything for one commit with `git commit --no-verify`.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# Hooks that were in .git/hooks before core.hooksPath moved git away from it (beads installs none
+# today; if it ever does, they still run).
+legacy="$(git rev-parse --git-common-dir)/hooks/pre-commit"
+if [ -x "$legacy" ]; then
+    "$legacy" "$@" || exit $?
+fi
+
+staged=()
+while IFS= read -r f; do staged+=("$f"); done < <(git diff --cached --name-only --diff-filter=ACMR)
+swift_files=()
+code_changed=0
+for f in ${staged[@]+"${staged[@]}"}; do
+    case "$f" in
+        *.swift) swift_files+=("$f"); code_changed=1 ;;
+        *.c | *.h | project.yml | Packages/RightClickEntriesCore/Package.swift) code_changed=1 ;;
+    esac
+done
+
+step() {  # step <name> <command...>: runs the command, prints its time, stops the commit on failure
+    local name="$1" start status
+    shift
+    echo "pre-commit: $name"
+    start=$(date +%s)
+    "$@"
+    status=$?
+    echo "pre-commit: $name took $(($(date +%s) - start))s"
+    if [ "$status" -ne 0 ]; then
+        echo "pre-commit: $name failed; commit aborted (git commit --no-verify skips the hook)" >&2
+        exit 1
+    fi
+}
+
+package() { (cd Packages/RightClickEntriesCore && "$@"); }
+
+if [ "${#swift_files[@]}" -gt 0 ]; then
+    step "1/4 lint" scripts/lint.sh "${swift_files[@]}"
+fi
+if [ "$code_changed" -eq 1 ]; then
+    step "2/4 package build, warnings as errors" package swift build --build-tests
+    step "3/4 package tests" package swift test
+    if [ "${RIGHTCLICKENTRIES_HOOK_FULL:-0}" = 1 ]; then
+        step "4/4 app build, warnings as errors" scripts/build-check.sh
+    else
+        echo "pre-commit: 4/4 app build skipped (RIGHTCLICKENTRIES_HOOK_FULL=1 runs it)"
+    fi
+else
+    echo "pre-commit: no Swift or project changes staged; checks skipped"
+fi

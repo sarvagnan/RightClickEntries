@@ -488,7 +488,7 @@ final class CommandRouter {
         let model = SizeBrowserModel(root: folder)
         app.windows.busy[id] = { model.trashing }
         app.windows.show(id: id, title: "Show Sizes: \(folder.lastPathComponent)", size: CGSize(width: 680, height: 560),
-                         onClose: { model.dismiss() }) {
+                         onClose: { model.dismiss() }, content: {
             SizeBrowserView(model: model, onTrash: { [app] nodes in
                 guard !nodes.isEmpty, !model.scanning, !model.trashing else { return }
                 let title = "Move \(nodes.count == 1 ? nodes[0].name : "\(nodes.count) Items") to the Trash"
@@ -501,7 +501,7 @@ final class CommandRouter {
                     model.removed(result.moved)
                 }
             })
-        }
+        })
     }
 
     private func showACL(_ item: URL) {

@@ -1,6 +1,6 @@
 import AppKit
-import RightClickEntriesCore
 import Observation
+import RightClickEntriesCore
 import os
 
 /// Writes the menu config the extension reads, and rewrites it when templates or settings change.

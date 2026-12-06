@@ -1,6 +1,6 @@
 import AppKit
-import RightClickEntriesCore
 import Observation
+import RightClickEntriesCore
 import os
 
 /// Long-running operations: progress and Cancel in the menu bar, a notification when one
@@ -125,7 +125,7 @@ final class JobCenter {
             retry = partial.transferRetry
             hasChanges = !partial.entry.steps.isEmpty
             return hasChanges && retry != nil
-        }) { progress, cancel in
+        }, work: { progress, cancel in
             let isCancelled: @Sendable () -> Bool = { cancel.isCancelled }
             let total = try Transfer.estimateCopyBytes(plan, isCancelled: isCancelled).map { Double(max($0, 1)) }
             if isCancelled() { throw CancellationError() }
@@ -133,7 +133,7 @@ final class JobCenter {
                 if let total { progress(Double(bytes) / total) }
             }, isCancelled: isCancelled)
             return result.entry
-        }
+        })
         return TransferAttempt(outcome: outcome, retry: retry, hasChanges: hasChanges)
     }
 

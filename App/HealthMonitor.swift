@@ -1,7 +1,7 @@
 import AppKit
 import FinderSync
-import RightClickEntriesCore
 import Observation
+import RightClickEntriesCore
 
 /// The checks on the System Setup page.
 @MainActor @Observable

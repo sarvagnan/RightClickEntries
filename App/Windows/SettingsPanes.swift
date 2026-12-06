@@ -141,7 +141,7 @@ struct TemplatesPane: View {
         .focused($gridFocused)
         .onMoveCommand { moveSelection($0, extending: NSEvent.modifierFlags.contains(.shift)) }
         // Edit ▸ Select All selects every template.
-        .onCommand(Selector(("selectAll:"))) {
+        .onCommand(#selector(NSResponder.selectAll(_:))) {
             guard renaming == nil, let first = names.first else { return }
             selectionRevision += 1
             if selection == nil { app.templateSelection = first }

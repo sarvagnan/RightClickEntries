@@ -72,7 +72,7 @@ struct FileSnapshot: Codable, Hashable, Sendable {
     }
 }
 
-fileprivate struct ComparedRoot: Equatable, Sendable {
+private struct ComparedRoot: Equatable, Sendable {
     let url: URL
     let identity: FileSnapshot
 

@@ -1,7 +1,7 @@
 import AppKit
 import FinderSync
-import RightClickEntriesCore
 import Observation
+import RightClickEntriesCore
 import UserNotifications
 
 /// What RightClickEntries needs from macOS, for the welcome window: each permission, why it's

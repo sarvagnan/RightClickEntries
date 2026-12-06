@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
@@ -9,7 +9,12 @@ let package = Package(
     ],
     targets: [
         .target(name: "CMembership"),
-        .target(name: "RightClickEntriesCore", dependencies: ["CMembership"]),
-        .testTarget(name: "RightClickEntriesCoreTests", dependencies: ["RightClickEntriesCore"]),
+        // Compiler warnings fail the build (the app's project.yml does the same).
+        .target(
+            name: "RightClickEntriesCore", dependencies: ["CMembership"],
+            swiftSettings: [.treatAllWarnings(as: .error)]),
+        .testTarget(
+            name: "RightClickEntriesCoreTests", dependencies: ["RightClickEntriesCore"],
+            swiftSettings: [.treatAllWarnings(as: .error)]),
     ]
 )

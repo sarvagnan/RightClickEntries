@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
-import RightClickEntriesCore
 import Observation
+import RightClickEntriesCore
 import SwiftUI
 
 /// A key plus modifiers, stored in Carbon’s terms because that’s what RegisterEventHotKey takes.
