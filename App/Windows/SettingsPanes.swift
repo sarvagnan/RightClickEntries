@@ -769,6 +769,17 @@ struct GeneralSettings: View {
                     Text("Undo, progress and the Command Guide are one click away there. Without it, open RightClickEntries from Applications, Spotlight or its shortcut; long operations still show their progress in a window.").foregroundStyle(Color.secondaryText)
                 }
             }
+            // Developer ID edition only, once it has an updater (AppUpdates).
+            if app.updates.isAvailable {
+                Section("Updates") {
+                    @Bindable var updates = app.updates
+                    Toggle(isOn: $updates.automaticallyChecks) {
+                        Text("Check for updates automatically")
+                        Text("Once a day, RightClickEntries asks GitHub whether a newer version is out. The request carries only the app’s version, nothing about you or this Mac. Check for Updates… in the RightClickEntries menu checks now.").foregroundStyle(Color.secondaryText)
+                    }
+                    .accessibilityIdentifier("automatic-update-checks")
+                }
+            }
             Section("Apps") {
                 if let installed {
                     Picker("Open in Terminal uses", selection: $terminalPath) {
@@ -842,6 +853,7 @@ struct GeneralSettings: View {
             .toggle("Open at Login", isOn: opensAtLogin) { opensAtLogin.toggle() },
             .toggle("Keep in Dock", isOn: keepsInDock) { keepsInDock.toggle() },
             .toggle("Show in Menu Bar", isOn: showsMenuBarItem) { showsMenuBarItem.toggle() },
+        ] + updateItems + [
             .divider("apps"),
             .menu("Open in Terminal Uses", enabled: installed?.terminals.isEmpty == false, (installed?.terminals ?? []).map { terminal in
                 WindowMenu.Item(id: "terminal-\(terminal.path)", title: terminal.name, checked: terminalPath == terminal.path,
@@ -878,6 +890,12 @@ struct GeneralSettings: View {
             if terminalPath.isEmpty { terminalPath = (now.terminals.first ?? .terminal).path }
             if compareTool.isEmpty, let tool = now.compareTools.first { compareTool = tool.rawValue }
         }
+    }
+
+    /// The Updates section's switch, in the window's menu too.
+    private var updateItems: [WindowMenu.Item] {
+        guard app.updates.isAvailable else { return [] }
+        return [.toggle("Check for Updates Automatically", isOn: app.updates.automaticallyChecks) { app.updates.automaticallyChecks.toggle() }]
     }
 
     private func setOpensAtLogin(_ on: Bool) {

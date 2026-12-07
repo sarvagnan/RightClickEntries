@@ -114,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func finishLaunching(_ app: AppModel, showWindow: Bool) {
         let publication = app.publisher.publish()
+        app.updates.start(windows: app.windows)
         app.hotKeys.registerAll()
         // Lists the users and groups ahead of time, so Permissions and Access Control open
         // without waiting for the directory.
@@ -138,6 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             await publication.value
+            // After an update, Finder can still be running the previous build's extension.
+            await ExtensionRefresher.refreshIfNewBuild()
             await app.health.refresh()
             // A startup failure takes Main to Setup while the original window and section are current.
             if app.health.hasFailures, let startupMainWindow, app.windows.window("main") === startupMainWindow,
@@ -320,6 +323,9 @@ struct StatusMenu: View {
         Button("Command Guide") { app.showGuide() }
         Button("Settings…") { app.showSettings() }
             .keyboardShortcut(",")
+        if app.updates.isAvailable {
+            CheckForUpdatesButton(updates: app.updates)
+        }
         Divider()
         Button("Quit RightClickEntries") { NSApp.terminate(nil) }
             .keyboardShortcut("q")

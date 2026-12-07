@@ -25,6 +25,8 @@ final class AppModel {
     let menuEditor: MenuEditorModel
     let scriptOptions: ScriptOptions
     let paneFiles = PaneFileActions()
+    /// Check for Updates… and its setting (Developer ID edition, once the release key is set).
+    let updates = AppUpdates()
     @ObservationIgnored private(set) lazy var router = CommandRouter(app: self)
     @ObservationIgnored private(set) lazy var hotKeys = HotKeyCenter(app: self)
 

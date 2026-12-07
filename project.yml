@@ -29,6 +29,13 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     # Set only in the App Store configurations; the code checks it through Edition.
     RCE_APP_GROUP: ""
+    # Sparkle updates, in the Developer ID edition only (see the RightClickEntries target).
+    # The public half of the EdDSA key that signs each release's disk image: run Sparkle's
+    # generate_keys once and paste the key it prints here. While it's empty the app doesn't start
+    # its updater and shows no update commands, and scripts/release.sh refuses to run.
+    SPARKLE_PUBLIC_ED_KEY: ""
+    # Each GitHub release attaches its own appcast.xml; "latest" always names the newest release.
+    SPARKLE_FEED_URL: https://github.com/sarvagnan/RightClickEntries/releases/latest/download/appcast.xml
     # A compiler warning fails the build, in every target and configuration. Fix the warning
     # rather than relaxing this; the package does the same in Package.swift.
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
@@ -42,6 +49,11 @@ settings:
 packages:
   RightClickEntriesCore:
     path: Packages/RightClickEntriesCore
+  # Developer ID edition only: scripts/edition-build-phase.sh takes it back out of the App Store
+  # edition. Pinned to an exact release; update it deliberately.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 
 targets:
   RightClickEntries:
@@ -50,6 +62,7 @@ targets:
     sources: [App]
     dependencies:
       - package: RightClickEntriesCore
+      - package: Sparkle
       - target: RightClickEntriesExtension
     info:
       path: App/Info.plist
@@ -89,6 +102,13 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.sarvagnan.RightClickEntries.command
             CFBundleURLSchemes: [rightclickentries]
+        # Sparkle's settings. The App Store edition's build phase deletes them again.
+        SUFeedURL: $(SPARKLE_FEED_URL)
+        SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
+        # The app keeps no record of what people do, so an update check sends only the feed
+        # request: never Sparkle's anonymous system profile. Sparkle asks on the second launch
+        # whether to check automatically (SUEnableAutomaticChecks is left unset for that).
+        SUEnableSystemProfiling: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sarvagnan.RightClickEntries
@@ -98,10 +118,26 @@ targets:
         # fills (default buttons, selected segments) reach 4.5:1; Dark keeps the system blue.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:
+        # RCE_SPARKLE compiles the updater (App/Updates/Updater.swift). Only the Developer ID
+        # configurations set it; App Review rejects apps that update themselves.
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RCE_SPARKLE
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RCE_SPARKLE
+        # Package products link in every configuration. With no Sparkle code compiled, this drops
+        # the unused load command, and scripts/edition-build-phase.sh deletes the embedded
+        # framework, then fails the build if anything of Sparkle's is left.
         AppStore Debug:
           CODE_SIGN_ENTITLEMENTS: Entitlements/AppStore-App.entitlements
+          OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs
         AppStore Release:
           CODE_SIGN_ENTITLEMENTS: Entitlements/AppStore-App.entitlements
+          OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs
+    postBuildScripts:
+      - name: Sparkle for the Developer ID edition only
+        script: scripts/edition-build-phase.sh
+        shell: /bin/bash
+        basedOnDependencyAnalysis: false
 
   RightClickEntriesExtension:
     type: app-extension
