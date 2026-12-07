@@ -22,6 +22,14 @@ struct MenuBarCommands: Commands {
 
     @CommandsBuilder
     private func menus(for app: AppModel) -> some Commands {
+        // After About, as in other Mac apps. Only where there's an updater: the App Store
+        // edition has none, and the Developer ID edition needs its release key (AppUpdates).
+        if app.updates.isAvailable {
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesButton(updates: app.updates)
+            }
+        }
+
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { app.showSettings() }
                 .keyboardShortcut(",")
@@ -514,5 +522,17 @@ private struct DimmableMenu<Content: View>: View {
         } else {
             Button(title) {}.disabled(true)
         }
+    }
+}
+
+/// RightClickEntries ▸ Check for Updates…, also in the menu bar item's menu. Dimmed while Sparkle
+/// is already checking or showing an update.
+struct CheckForUpdatesButton: View {
+    let updates: AppUpdates
+
+    var body: some View {
+        Button("Check for Updates…") { updates.checkForUpdates() }
+            .disabled(!updates.canCheck)
+            .accessibilityIdentifier("check-for-updates")
     }
 }

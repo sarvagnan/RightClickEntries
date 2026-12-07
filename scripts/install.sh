@@ -33,8 +33,9 @@ else
   derived=build.noindex/DerivedData
   BUILT=$derived/Build/Products/$CONFIG/RightClickEntries.app
   xcodegen generate --quiet
+  # netrc: SwiftPM otherwise looks up github.com credentials in the keychain to download Sparkle.
   xcodebuild -project RightClickEntries.xcodeproj -scheme "$SCHEME" -configuration "$CONFIG" \
-    -derivedDataPath "$derived" build -quiet
+    -derivedDataPath "$derived" -packageAuthorizationProvider netrc build -quiet
 fi
 
 # Quit the running host so the new build launches on the next click. Before the bundle ID

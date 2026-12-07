@@ -24,7 +24,8 @@ for edition in "${editions[@]}"; do
     log="build.noindex/check-derived-$edition.log"
     if ! xcodebuild build-for-testing -project RightClickEntries.xcodeproj -scheme "$scheme" \
         -configuration "$configuration" -destination 'platform=macOS' \
-        -derivedDataPath "build.noindex/check-derived-$edition" CODE_SIGNING_ALLOWED=NO > "$log" 2>&1; then
+        -derivedDataPath "build.noindex/check-derived-$edition" -packageAuthorizationProvider netrc \
+        CODE_SIGNING_ALLOWED=NO > "$log" 2>&1; then
         grep -E 'error:' "$log" | sort -u >&2
         echo "build-check: $edition failed (full log: $log)" >&2
         exit 1

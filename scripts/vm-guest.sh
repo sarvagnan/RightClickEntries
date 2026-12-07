@@ -16,6 +16,7 @@ ditto "$shared/run/products" "$run/products"
 config="$(cat "$shared/run/configuration" 2>/dev/null || echo Debug)"
 edition="$(cat "$shared/run/edition" 2>/dev/null || echo developerid)"
 finder_automation_pid=""
+feed_pid=""
 
 finish() {
     local diag="$shared/run/diagnostics"
@@ -23,6 +24,7 @@ finish() {
         kill "$finder_automation_pid" 2>/dev/null || true
         wait "$finder_automation_pid" 2>/dev/null || true
     fi
+    [ -z "$feed_pid" ] || kill "$feed_pid" 2>/dev/null || true
     pluginkit -mAvvv -p com.apple.FinderSync > "$diag/pluginkit.txt" 2>&1 || true
     pgrep -lf RightClickEntries > "$diag/processes.txt" 2>&1 || true
     ls -la /Users/Shared/RightClickEntriesFixtures > "$diag/fixtures.txt" 2>&1 || true
@@ -30,7 +32,7 @@ finish() {
     cp -f ~/Library/Application\ Support/RightClickEntries/*.json "$diag/" 2>/dev/null || true
     pbpaste > "$diag/clipboard.txt" 2>&1 || true
     log show --last 15m --info --debug --style compact \
-        --predicate 'subsystem BEGINSWITH "com.sarvagnan.RightClickEntries" OR process BEGINSWITH "RightClickEntries" OR process == "pkd"' \
+        --predicate 'subsystem BEGINSWITH "com.sarvagnan.RightClickEntries" OR process BEGINSWITH "RightClickEntries" OR process == "pkd" OR subsystem BEGINSWITH "org.sparkle-project" OR process IN {"Autoupdate", "Updater"}' \
         > "$diag/log.txt" 2>&1 || true
     log show --last 120m --style compact --predicate 'subsystem == "com.sarvagnan.RightClickEntries" AND category == "measure"' \
         > "$diag/measure.txt" 2>&1 || true
@@ -42,6 +44,9 @@ trap finish EXIT
 # Install the app the same way scripts/install.sh does on a real Mac.
 s rm -rf /Applications/RightClickEntries.app
 s ditto "$run/products/$config/RightClickEntries.app" /Applications/RightClickEntries.app
+# Owned by the user, as a copy dragged from a disk image is, so a Sparkle update replaces it
+# without asking for an administrator.
+s chown -R "$(id -un)" /Applications/RightClickEntries.app
 "$lsregister" -f /Applications/RightClickEntries.app
 # Right after boot the plug-in daemon can drop registrations, so retry until it's enabled.
 enabled=""
@@ -141,6 +146,9 @@ if [ "$edition" = appstore ]; then
 else
     scripts_dir="$HOME/Library/Application Support/RightClickEntries/Scripts"
     config_file="$HOME/Library/Application Support/RightClickEntries/MenuConfig.json"
+    # Sparkle asks on the app's second launch whether to check for updates automatically; answer
+    # "no" for it, or its window would come up over every test. (UpdateTests turns it on and off.)
+    defaults write "$app_id" SUEnableAutomaticChecks -bool false
     # The first launch puts the example script in the Scripts folder.
     publish "Count Lines"
 fi
@@ -185,6 +193,16 @@ if [ "$edition" = appstore ]; then xctestruns=("RightClickEntries AppStore_"*.xc
 rm -rf "$run/products/$config/RightClickEntries.app"
 only=()
 grading=(TEST_RUNNER_FT_EDITION="$edition")
+# The Developer ID build has a throwaway Sparkle key (scripts/vm-check.sh), so it has an updater.
+[ ! -f "$shared/run/updates-key" ] || grading+=(TEST_RUNNER_FT_UPDATES_KEY=1)
+# RIGHTCLICKENTRIES_UPDATE_TEST=1: serve the newer build and its appcast where the app's feed points.
+if [ -d "$shared/run/update" ]; then
+    ditto "$shared/run/update" "$run/update"
+    python3 -I -m http.server 8787 --bind 127.0.0.1 --directory "$run/update" \
+        > "$shared/run/diagnostics/feed-server.txt" 2>&1 &
+    feed_pid=$!
+    grading+=(TEST_RUNNER_FT_UPDATE_TEST=1 TEST_RUNNER_FT_UPDATE_BUILD="$(cat "$shared/run/update-build")")
+fi
 [ ! -f "$shared/run/no-system-prompts" ] || grading+=(TEST_RUNNER_FT_NO_SYSTEM_PROMPTS=1)
 allowance=180
 if [ -f "$shared/run/grading" ]; then

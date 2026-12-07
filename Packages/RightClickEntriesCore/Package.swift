@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "RightClickEntriesCore", targets: ["RightClickEntriesCore"]),
+        // Release tooling, not part of the app: scripts/release.sh writes appcast.xml with it.
+        .executable(name: "make-appcast", targets: ["make-appcast"]),
     ],
     targets: [
         .target(name: "CMembership"),
@@ -16,5 +18,8 @@ let package = Package(
         .testTarget(
             name: "RightClickEntriesCoreTests", dependencies: ["RightClickEntriesCore"],
             swiftSettings: [.treatAllWarnings(as: .error)]),
+        .target(name: "Appcast", swiftSettings: [.treatAllWarnings(as: .error)]),
+        .executableTarget(name: "make-appcast", dependencies: ["Appcast"], swiftSettings: [.treatAllWarnings(as: .error)]),
+        .testTarget(name: "AppcastTests", dependencies: ["Appcast"], swiftSettings: [.treatAllWarnings(as: .error)]),
     ]
 )

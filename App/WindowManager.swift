@@ -17,6 +17,9 @@ final class WindowManager: NSObject, NSWindowDelegate {
     var busy: [String: @MainActor () -> Bool] = [:]
     private var closeActions: [String: @MainActor () -> Void] = [:]
     private var alerts = 0
+    /// Windows that other code puts up (Sparkle's update windows and alerts), by reason. Like
+    /// the app's own windows, each keeps it a regular app until it's gone.
+    private var outsideWindows: Set<String> = []
 
     /// Runs a modal alert as a regular, frontmost app, without blocking other commands.
     ///
@@ -72,7 +75,23 @@ final class WindowManager: NSObject, NSWindowDelegate {
     }
 
     private var wantsMenuBarOnly: Bool {
-        windows.isEmpty && alerts == 0 && !UserDefaults.standard.bool(forKey: "keepsInDock")
+        windows.isEmpty && alerts == 0 && outsideWindows.isEmpty && !UserDefaults.standard.bool(forKey: "keepsInDock")
+    }
+
+    /// Keeps the app regular (Dock icon, ⌘-Tab, not hidden) while windows it doesn't manage are
+    /// up, such as Sparkle's: a menu-bar-only app's windows fall behind other apps' and can't be
+    /// brought back. `reason` names them; keeping or releasing the same reason twice changes
+    /// nothing. Releasing the last one leaves the app as closing its last window does.
+    func keepRegular(for reason: String, _ keep: Bool) {
+        if keep {
+            guard outsideWindows.insert(reason).inserted else { return }
+            if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+            updateActivationPolicy()
+        } else {
+            guard outsideWindows.remove(reason) != nil else { return }
+            updateActivationPolicy()
+            if wantsMenuBarOnly { leaveOnceNothingIsOpen() }
+        }
     }
 
     /// Closing the last window or alert closes the app as far as the user can tell: once it's
