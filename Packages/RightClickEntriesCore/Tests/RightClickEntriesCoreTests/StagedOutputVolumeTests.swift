@@ -60,8 +60,8 @@ final class StagedOutputVolumeTests: XCTestCase {
             try checkUndoAndRedo(entry, target: target)
             let (archive, _) = try Archiver.compress([target], format: .zip)
             XCTAssertEqual(archive.deletingLastPathComponent().path, target.deletingLastPathComponent().path)
-            let (expanded, _) = try Archiver.expand(archive)
-            XCTAssertEqual(try read(expanded), try read(source))
+            let unpacked = try Unpack.archive(archive, into: "Unpacked")
+            XCTAssertEqual(try read(unpacked.appending(path: "item.txt")), try read(source))
         }
     }
 

@@ -131,9 +131,6 @@ final class CommandRouter {
             case let .compress(format, withPassword):
                 try await compress(items, format: format, withPassword: withPassword)
 
-            case .expand:
-                await expand(items.filter(Archiver.isArchive))
-
             case let .copyTo(folder):
                 try await transfer(items, mode: .copy, to: folder)
 
@@ -290,39 +287,6 @@ final class CommandRouter {
         await app.jobs.run("Compress \(count(items, "item"))") { [password] _, cancel in
             try await Archiver.compressAsync(items, format: format, password: password, isCancelled: { cancel.isCancelled }).1
         }
-    }
-
-    private func expand(_ archives: [URL]) async {
-        for archive in archives {
-            let needsPassword = CancelFlag()
-            await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
-                do {
-                    return try await Archiver.expandAsync(archive, isCancelled: { cancel.isCancelled }).1
-                } catch let error as ArchiveError where Self.looksPasswordProtected(error) {
-                    needsPassword.cancel()  // used as a plain flag here
-                    return nil
-                }
-            }
-            if needsPassword.isCancelled { await expandWithPassword(archive) }
-        }
-    }
-
-    private func expandWithPassword(_ archive: URL) async {
-        guard Archiver.sevenZipPath() != nil else {
-            fail("\(archive.lastPathComponent) needs a password, and expanding it needs 7-Zip: brew install sevenzip")
-            return
-        }
-        guard let password = await app.windows.askPassword(title: "\(archive.lastPathComponent) is password-protected",
-                                                           message: "Enter its password to expand it.", action: "Expand",
-                                                           confirm: false) else { return }
-        await app.jobs.run("Expand \(archive.lastPathComponent)") { _, cancel in
-            try await Archiver.expandAsync(archive, password: password, isCancelled: { cancel.isCancelled }).1
-        }
-    }
-
-    nonisolated static func looksPasswordProtected(_ error: ArchiveError) -> Bool {
-        let text = error.description.lowercased()
-        return text.contains("password") || text.contains("encrypt")
     }
 
     private func transfer(_ items: [URL], mode: TransferMode, to folderPath: String?) async throws {

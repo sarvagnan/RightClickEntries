@@ -31,7 +31,6 @@ The app was called Finder Tools at first, then briefly RightClickTools and Click
 | Show Sizes… (largest first, drill down, reveal, Move to Trash) | everything |
 | Scripts ▸ one entry per script in the Scripts folder | per script |
 | Compress ▸ ZIP, TAR.GZ, TAR.BZ2, TAR.XZ, TAR (and 7z, 7z with password, if 7-Zip is installed) | a selection |
-| Expand | archives only |
 | Copy To / Move To ▸ recent folders, Choose Folder… (conflict choices, merge, optional SHA-256 verify) | a selection |
 
 ## The RightClickEntries window

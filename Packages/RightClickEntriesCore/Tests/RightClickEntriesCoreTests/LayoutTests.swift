@@ -133,6 +133,7 @@ struct LayoutTests {
                 {"id": "6F1C2D3E-0000-4000-8000-000000000002", "hideIcon": false, "item": {"builtIn": {"_0": "copyPath"}}},
                 {"id": "6F1C2D3E-0000-4000-8000-000000000003", "hideIcon": false, "item": {"separator": {}}},
                 {"id": "6F1C2D3E-0000-4000-8000-000000000004", "hideIcon": false, "item": {"builtIn": {"_0": "deletePermanently"}}},
+                {"id": "6F1C2D3E-0000-4000-8000-000000000006", "hideIcon": false, "item": {"builtIn": {"_0": "expand"}}},
                 {"id": "6F1C2D3E-0000-4000-8000-000000000005", "hideIcon": false, "item": {"submenu": {"title": "More",
                   "items": [{"builtIn": {"_0": "deletePermanently"}}, {"builtIn": {"_0": "rename"}}]}}}
               ]}]}

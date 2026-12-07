@@ -76,7 +76,6 @@ extension BuiltIn {
         case .compareFolders: "arrow.left.arrow.right.square"
         case .showSizes: "chart.pie"
         case .compress: "archivebox"
-        case .expand: "tray.and.arrow.up"
         case .copyTo: "doc.on.doc"
         case .moveTo: "folder"
         case .scripts: "applescript"
@@ -97,7 +96,7 @@ extension BuiltIn {
         case .copyPath, .newFile, .makeSymlink, .openInTerminal, .openWith: .files
         case .rename, .dates, .permissions, .flags, .accessControl: .change
         case .checksums, .compareFiles, .compareFolders, .showSizes: .inspect
-        case .compress, .expand: .archives
+        case .compress: .archives
         case .copyTo, .moveTo: .transfer
         case .scripts: .scripts
         }
@@ -187,11 +186,6 @@ extension BuiltIn {
                 summary: "Makes an archive of the selection next to it.",
                 details: "ZIP uses ditto, like Finder’s Compress, so it keeps macOS metadata. The TAR formats use bsdtar without Mac metadata, so there are no ._ files on other systems. 7z needs 7-Zip (brew install sevenzip); with a password, file names are encrypted too.",
                 undo: "Yes: the archive goes to the Trash.", needs: "A selection.")
-        case .expand:
-            CommandInfo(
-                summary: "Unpacks an archive into a folder next to it.",
-                details: "ZIP uses ditto, the TAR formats use bsdtar and 7z uses 7-Zip. If the archive is password-protected, it asks for the password (this needs 7-Zip).",
-                undo: "Yes: the unpacked folder goes to the Trash.", needs: "Archives.")
         case .copyTo, .moveTo:
             CommandInfo(
                 summary: self == .copyTo ? "Copies the selection to a recent folder or one you choose."

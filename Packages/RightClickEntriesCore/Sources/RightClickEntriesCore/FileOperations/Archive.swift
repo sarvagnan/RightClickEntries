@@ -51,7 +51,7 @@ public struct ArchiveError: Error, Equatable, CustomStringConvertible, Sendable 
 }
 
 public enum Archiver {
-    /// Extensions Expand recognizes, longest first so ".tar.gz" wins over ".gz".
+    /// Extensions treated as archives (a script can require them), longest first so ".tar.gz" wins over ".gz".
     public static let archiveExtensions = [
         "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tgz", "tbz", "tbz2", "txz",
         "zip", "tar", "7z", "rar", "xar", "cpio", "iso", "cab", "gz", "bz2", "xz", "lha", "lzh",
@@ -64,13 +64,6 @@ public enum Archiver {
     static func archiveExtension(of name: String) -> String? {
         let lower = name.lowercased()
         return archiveExtensions.first { lower.hasSuffix("." + $0) && lower.count > $0.count + 1 }
-    }
-
-    /// The name without its archive extension: "photos.tar.gz" → "photos".
-    public static func baseName(of archive: URL) -> String {
-        let name = archive.lastPathComponent
-        guard let ext = archiveExtension(of: name) else { return (name as NSString).deletingPathExtension }
-        return String(name.dropLast(ext.count + 1))
     }
 
     /// `7zz` bundled in the app, or installed with Homebrew (`brew install sevenzip`).
@@ -143,20 +136,6 @@ public enum Archiver {
         }
     }
 
-    public static func expandCommand(_ archive: URL, into folder: URL, password: String? = nil,
-                                     sevenZip: String? = sevenZipPath()) -> ArchiveCommand {
-        let path = PathFormat.posixPath(archive)
-        let destination = PathFormat.posixPath(folder)
-        if archiveExtension(of: archive.lastPathComponent) == "zip", password == nil {
-            return ArchiveCommand(executable: "/usr/bin/ditto", arguments: ["-x", "-k", path, destination])
-        }
-        if let sevenZip, archiveExtension(of: archive.lastPathComponent) == "7z" || password != nil {
-            return ArchiveCommand(executable: sevenZip,
-                                  arguments: ["x", "-y", "-o" + destination, "-p" + (password ?? "")] + ["--", path])
-        }
-        return ArchiveCommand(executable: "/usr/bin/bsdtar", arguments: ["-x", "-f", path, "-C", destination])
-    }
-
     // MARK: Running
 
     /// Runs a command; throws with its error output if it fails. Polls `isCancelled` and
@@ -196,13 +175,6 @@ public enum Archiver {
                                      isCancelled: @escaping @Sendable () -> Bool = { false }) async throws -> (URL, JournalEntry) {
         try await runCancellable(isCancelled: isCancelled) { isCancelled in
             try compress(items, format: format, password: password, sevenZip: sevenZip, isCancelled: isCancelled)
-        }
-    }
-
-    public static func expandAsync(_ archive: URL, password: String? = nil, sevenZip: String? = sevenZipPath(),
-                                   isCancelled: @escaping @Sendable () -> Bool = { false }) async throws -> (URL, JournalEntry) {
-        try await runCancellable(isCancelled: isCancelled) { isCancelled in
-            try expand(archive, password: password, sevenZip: sevenZip, isCancelled: isCancelled)
         }
     }
 
@@ -251,40 +223,6 @@ public enum Archiver {
         try staged.publish(to: output)
         let title = "Compress \(items.count == 1 ? items[0].lastPathComponent : "\(items.count) Items")"
         return (output, JournalEntry(title: title, steps: [.created(path: output.path(percentEncoded: false))]))
-    }
-
-    /// Expands next to the archive. One top-level item comes out as itself; several go into a
-    /// folder named after the archive. Names are numbered if taken. `__MACOSX` is dropped.
-    public static func expand(_ archive: URL, password: String? = nil, sevenZip: String? = sevenZipPath(),
-                              fileManager: FileManager = .default,
-                              isCancelled: @Sendable () -> Bool = { false }) throws -> (URL, JournalEntry) {
-        if isCancelled() { throw CancellationError() }
-        let archive = URL(filePath: PathFormat.posixPath(archive))
-        let parent = archive.deletingLastPathComponent()
-        let temp = parent.appending(path: ".ft-expand-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try fileManager.createDirectory(at: temp, withIntermediateDirectories: false)
-        defer { try? fileManager.removeItem(at: temp) }
-
-        try run(expandCommand(archive, into: temp, password: password, sevenZip: sevenZip), isCancelled: isCancelled)
-        if isCancelled() { throw CancellationError() }
-        try? fileManager.removeItem(at: temp.appending(path: "__MACOSX"))
-        let contents = try fileManager.contentsOfDirectory(atPath: temp.path(percentEncoded: false))
-            .filter { $0 != ".DS_Store" }
-        let result: URL
-        if contents.count == 1 {
-            let name = UniqueName.make(contents[0], in: parent, fileManager: fileManager)
-            result = parent.appending(path: name)
-            try fileManager.moveItem(at: temp.appending(path: contents[0]), to: result)
-        } else {
-            let name = UniqueName.make(baseName(of: archive), in: parent, keepExtension: false, fileManager: fileManager)
-            result = parent.appending(path: name, directoryHint: .isDirectory)
-            try fileManager.createDirectory(at: result, withIntermediateDirectories: false)
-            for item in contents {
-                try fileManager.moveItem(at: temp.appending(path: item), to: result.appending(path: item))
-            }
-        }
-        return (result, JournalEntry(title: "Expand \(archive.lastPathComponent)",
-                                     steps: [.created(path: result.path(percentEncoded: false))]))
     }
 }
 

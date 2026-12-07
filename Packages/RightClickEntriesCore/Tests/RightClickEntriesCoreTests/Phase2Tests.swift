@@ -389,8 +389,6 @@ struct ArchiveTests {
     }
 
     @Test func namesAndExtensions() throws {
-        #expect(Archiver.baseName(of: URL(filePath: "/a/photos.tar.gz")) == "photos")
-        #expect(Archiver.baseName(of: URL(filePath: "/a/x.zip")) == "x")
         #expect(Archiver.isArchive(URL(filePath: "/a/b.TGZ")))
         #expect(!Archiver.isArchive(URL(filePath: "/a/b.txt")))
         #expect(!Archiver.isArchive(URL(filePath: "/a/.zip")))
@@ -402,7 +400,7 @@ struct ArchiveTests {
     }
 
     @Test(arguments: [ArchiveFormat.zip, .tarGz, .tarBz2, .tarXz, .tar, .sevenZip])
-    func compressesAndExpandsRoundTrip(_ format: ArchiveFormat) throws {
+    func compressesRoundTrip(_ format: ArchiveFormat) throws {
         if format.needsSevenZip, Archiver.sevenZipPath() == nil { return }  // 7-Zip not installed
         let f = try Fixture()
         let a = try f.file("Src/café one.txt", "hello")
@@ -413,35 +411,9 @@ struct ArchiveTests {
         #expect(entry.steps == [.created(path: archive.path(percentEncoded: false))])
         #expect(!f.names(in: "Src").contains { $0.hasPrefix(".ft-") })  // staging cleaned up
 
-        // Several top-level items expand into a folder named after the archive.
-        let (expanded, _) = try Archiver.expand(archive)
-        #expect(expanded.lastPathComponent == "Archive")
-        #expect(f.read("Src/Archive/café one.txt") == "hello")
-        #expect(f.read("Src/Archive/Inner/deep.txt") == "deep")
-        #expect(!f.names(in: "Src/Archive").contains("__MACOSX"))
-    }
-
-    @Test func singleItemExpandsAsItselfWithAFreeName() throws {
-        let f = try Fixture()
-        let folder = try f.folder("Project")
-        try f.file("Project/a.txt", "a")
-        let (archive, _) = try Archiver.compress([folder], format: .zip)
-        #expect(archive.lastPathComponent == "Project.zip")
-        let (expanded, entry) = try Archiver.expand(archive)
-        #expect(expanded.lastPathComponent == "Project 2")
-        #expect(f.read("Project 2/a.txt") == "a")
-        #expect(Undo.undo(entry).isEmpty)
-        #expect(!f.exists("Project 2"))
-    }
-
-    @Test func singleFileZipExpandsNextToTheOriginal() throws {
-        let f = try Fixture()
-        let file = try f.file("zip-me.txt", "z")
-        let (archive, _) = try Archiver.compress([file], format: .zip)
-        #expect(archive.lastPathComponent == "zip-me.txt.zip")
-        let (expanded, _) = try Archiver.expand(archive)
-        #expect(expanded.lastPathComponent == "zip-me 2.txt")
-        #expect(f.read("zip-me 2.txt") == "z")
+        _ = try Unpack.archive(archive, into: "Unpacked")
+        #expect(f.read("Src/Unpacked/café one.txt") == "hello")
+        #expect(f.read("Src/Unpacked/Inner/deep.txt") == "deep")
     }
 
     @Test func passwordProtected7z() throws {
@@ -449,17 +421,9 @@ struct ArchiveTests {
         let f = try Fixture()
         let a = try f.file("secret.txt", "s")
         let (archive, _) = try Archiver.compress([a], format: .sevenZip, password: "pw")
-        #expect(throws: ArchiveError.self) { try Archiver.expand(archive) }
-        #expect(f.names().filter { $0.hasPrefix(".ft-expand") }.isEmpty)
-        let (expanded, _) = try Archiver.expand(archive, password: "pw")
-        #expect(expanded.lastPathComponent == "secret 2.txt")
-    }
-
-    @Test func failuresLeaveNothingBehind() throws {
-        let f = try Fixture()
-        let bogus = try f.file("broken.zip", "not a zip")
-        #expect(throws: ArchiveError.self) { try Archiver.expand(bogus) }
-        #expect(f.names() == ["broken.zip"])
+        #expect(throws: ArchiveError.self) { try Unpack.archive(archive, into: "No Password") }
+        _ = try Unpack.archive(archive, into: "Unpacked", password: "pw")
+        #expect(f.read("Unpacked/secret.txt") == "s")
     }
 
     @Test func tarItemsFromDifferentFoldersKeepOnlyTheirNames() throws {

@@ -24,10 +24,10 @@ struct MenuConfigTests {
                                  "Compress ▸", "Copy To ▸", "Move To ▸"])
     }
 
-    @Test func expandNeedsArchivesAndCompressOffers7zOnlyWithSevenZip() {
+    @Test func archivesGetNoExpandAndCompressOffers7zOnlyWithSevenZip() {
+        // Finder already unpacks archives, so there's no Expand.
         let archives = config.visibleTree(for: .items, selection: [URL(filePath: "/a.zip"), URL(filePath: "/b.tar.gz")])
-        #expect(titles(archives).contains("Expand"))
-        #expect(!titles(config.visibleTree(for: .items, selection: [URL(filePath: "/a.zip"), URL(filePath: "/b.txt")])).contains("Expand"))
+        #expect(!titles(archives).contains("Expand"))
         func compressTitles(_ config: MenuConfig) -> [String] {
             for case let .submenu("Compress", _, children) in config.visibleTree(for: .items, selection: [URL(filePath: "/a")]) {
                 return titles(children)

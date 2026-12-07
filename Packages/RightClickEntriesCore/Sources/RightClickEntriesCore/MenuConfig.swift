@@ -251,7 +251,6 @@ extension MenuConfig {
                                              menus: itemMenus, requires: .selection)))
         }
         nodes.append(.submenu(title: "Compress", symbolName: "archivebox", children: compress))
-        nodes.append(.entry(MenuEntry("Expand", symbol: "tray.and.arrow.up", action: .expand, menus: itemMenus, requires: .archives)))
         for (title, symbol, make) in [("Copy To", "doc.on.doc", { MenuAction.copyTo(folder: $0) }),
                                       ("Move To", "folder", { MenuAction.moveTo(folder: $0) })] as [(String, String, (String?) -> MenuAction)] {
             var children: [MenuNode] = recentFolders.map {

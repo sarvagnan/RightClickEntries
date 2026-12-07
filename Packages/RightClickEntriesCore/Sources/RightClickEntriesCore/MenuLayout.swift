@@ -147,7 +147,7 @@ extension MenuKind {
 /// discovers (templates, editors, recent folders, scripts).
 public enum BuiltIn: String, Codable, CaseIterable, Sendable {
     case copyPath, newFile, makeSymlink, openInTerminal, openWith, rename, dates, permissions, flags, checksums,
-         accessControl, compareFiles, compareFolders, showSizes, compress, expand, copyTo, moveTo, scripts
+         accessControl, compareFiles, compareFolders, showSizes, compress, copyTo, moveTo, scripts
 
     public var title: String {
         switch self {
@@ -166,7 +166,6 @@ public enum BuiltIn: String, Codable, CaseIterable, Sendable {
         case .compareFolders: "Compare Folders…"
         case .showSizes: "Show Sizes…"
         case .compress: "Compress ▸"
-        case .expand: "Expand"
         case .copyTo: "Copy To ▸"
         case .moveTo: "Move To ▸"
         case .scripts: "Scripts ▸"
@@ -225,7 +224,7 @@ public struct MenuLayout: Codable, Hashable, Sendable {
         .builtIn(.rename), .builtIn(.dates), .builtIn(.permissions), .builtIn(.flags), .builtIn(.checksums),
         .builtIn(.accessControl), .builtIn(.compareFiles), .builtIn(.compareFolders), .builtIn(.showSizes),
         .separator,
-        .builtIn(.compress), .builtIn(.expand), .builtIn(.copyTo), .builtIn(.moveTo), .builtIn(.scripts),
+        .builtIn(.compress), .builtIn(.copyTo), .builtIn(.moveTo), .builtIn(.scripts),
     ].map { LayoutEntry($0) })])
 
     public static var url: URL { MenuConfigStore.directory.appending(path: "MenuLayout.json") }
@@ -239,7 +238,7 @@ public struct MenuLayout: Codable, Hashable, Sendable {
 
     /// Built-ins that no longer exist. Saved layouts drop them, rather than failing to load and
     /// falling back to the standard menu.
-    static let retiredBuiltIns: Set<String> = ["deletePermanently"]
+    static let retiredBuiltIns: Set<String> = ["deletePermanently", "expand"]
 
     /// Removes retired built-ins from saved layout JSON, plus any separators left at the end of a list.
     static func removingRetiredBuiltIns(_ data: Data) -> Data {
@@ -387,7 +386,6 @@ extension MenuLayout {
         case .compareFiles: return entry { if case .compareFiles = $0 { true } else { false } }
         case .compareFolders: return entry { $0 == .compareFolders }
         case .showSizes: return entry { $0 == .showSizes }
-        case .expand: return entry { $0 == .expand }
         }
     }
 }

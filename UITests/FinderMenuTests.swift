@@ -292,7 +292,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         perms.typeKey(.escape, modifierFlags: [])
     }
 
-    func test15_compressAndExpand() throws {
+    func test15_compressWithoutExpand() throws {
         let window = openFolder(Self.fixtures)
         let file = item(named: "zip-me.txt", in: window)
         file.click()
@@ -301,8 +301,11 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let archive = item(named: "zip-me.txt.zip", in: window)
         archive.click()
         archive.rightClick()
-        choose("Expand")
-        XCTAssertTrue(item(named: "zip-me 2.txt", in: window).exists)
+        // Finder unpacks archives itself, so the menu doesn't offer Expand.
+        _ = menuItem("Copy To")  // the menu is open
+        let expand = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == 'Expand'")
+        XCTAssertFalse(finder.menuItems.matching(expand).firstMatch.exists)
+        finder.typeKey(.escape, modifierFlags: [])
     }
 
     func test16_copyToChosenFolderThenRecentWithConflict() throws {

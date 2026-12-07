@@ -15,7 +15,6 @@ public enum MenuAction: Codable, Hashable, Sendable {
     case editDates
     case editPermissions
     case compress(ArchiveFormat, withPassword: Bool)
-    case expand
     /// `folder` nil asks where.
     case copyTo(folder: String?)
     case moveTo(folder: String?)
