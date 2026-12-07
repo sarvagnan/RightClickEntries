@@ -56,9 +56,11 @@
 
         func checkForUpdates() {
             guard let controller, controller.updater.canCheckForUpdates else { return }
-            // Sparkle activates the app itself; this keeps it from going back to the menu bar
-            // (and hiding Sparkle's window with it) when another of its windows closes.
+            // Regular from here on, so closing another of the app's windows can't send it back to
+            // the menu bar and hide Sparkle's window with it. Sparkle activates only apps it sees
+            // as menu-bar-only, so the app comes forward here, as for its own windows.
             windows.keepRegular(for: Self.session, true)
+            NSApp.activate()
             controller.checkForUpdates(nil)
         }
 
@@ -77,7 +79,11 @@
         /// that its permission window is about to show, which no user driver callback says.
         func updaterShouldPromptForPermissionToCheck(forUpdates updater: SPUUpdater) -> Bool {
             let secondLaunch = UserDefaults.standard.bool(forKey: "SUHasLaunchedBefore")
-            if secondLaunch { windows.keepRegular(for: Self.session, true) }
+            if secondLaunch {
+                windows.keepRegular(for: Self.session, true)
+                // What Sparkle does for a menu-bar-only app, which it no longer sees this as.
+                NSApp.activate()
+            }
             return secondLaunch
         }
 
