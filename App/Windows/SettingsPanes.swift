@@ -739,14 +739,13 @@ struct GeneralSettings: View {
 
     /// The apps and tools this pane offers.
     private struct Installed: Equatable, Sendable {
-        let terminals: [AppRef]
-        let editors: [AppRef]
+        var terminals: [AppRef]
+        var editors: [AppRef]
         let compareTools: [CompareTool]
         let sevenZip: String?
 
         nonisolated static func lookUp() -> Installed {
-            Installed(terminals: ConfigPublisher.installedApps(ConfigPublisher.knownTerminals),
-                      editors: ConfigPublisher.installedApps(ConfigPublisher.knownEditors),
+            Installed(terminals: ConfigPublisher.installedTerminals(), editors: ConfigPublisher.installedEditors(),
                       compareTools: CompareTool.installed, sevenZip: Archiver.sevenZipPath())
         }
     }
@@ -782,11 +781,14 @@ struct GeneralSettings: View {
             }
             Section("Apps") {
                 if let installed {
-                    Picker("Open in Terminal uses", selection: $terminalPath) {
+                    Picker("Open in Terminal uses", selection: choosingOther($terminalPath, choose: chooseTerminal)) {
                         ForEach(installed.terminals, id: \.path) { terminal in
                             Text(terminal.name).tag(terminal.path)
                         }
+                        Divider()
+                        Text("Other…").tag(Self.other)
                     }
+                    .accessibilityIdentifier("terminal-app")
                     .onChange(of: terminalPath) { app.publisher.publish() }
                     if installed.compareTools.isEmpty {
                         LabeledContent("Compare files with") {
@@ -798,15 +800,20 @@ struct GeneralSettings: View {
                         }
                         .onChange(of: compareTool) { app.publisher.publish() }
                     }
-                    Picker(selection: $editorPath) {
+                    Picker(selection: choosingOther($editorPath, choose: chooseEditor)) {
                         Text("TextEdit").tag("")
                         ForEach(installed.editors.filter { $0.name != "TextEdit" }, id: \.path) {
                             Text($0.name).tag($0.path)
                         }
+                        Divider()
+                        Text("Other…").tag(Self.other)
                     } label: {
                         Text("Edit scripts and templates with")
                         Text("Text files always open here, never in their default app, which for a shell script could run it.").foregroundStyle(Color.secondaryText)
                     }
+                    .accessibilityIdentifier("editor-app")
+                    // Finder's Open in Editor lists an editor picked with Other… too.
+                    .onChange(of: editorPath) { app.publisher.publish() }
                     LabeledContent {
                         Text(installed.editors.map(\.name).joined(separator: ", "))
                             .foregroundStyle(Color.secondaryText)
@@ -855,10 +862,10 @@ struct GeneralSettings: View {
             .toggle("Show in Menu Bar", isOn: showsMenuBarItem) { showsMenuBarItem.toggle() },
         ] + updateItems + [
             .divider("apps"),
-            .menu("Open in Terminal Uses", enabled: installed?.terminals.isEmpty == false, (installed?.terminals ?? []).map { terminal in
+            .menu("Open in Terminal Uses", enabled: installed != nil, (installed?.terminals ?? []).map { terminal in
                 WindowMenu.Item(id: "terminal-\(terminal.path)", title: terminal.name, checked: terminalPath == terminal.path,
                                 action: { terminalPath = terminal.path })
-            }),
+            } + [.divider("terminal-other"), WindowMenu.Item(id: "terminal-other", title: "Other…", action: chooseTerminal)]),
             .menu("Compare Files With", enabled: installed?.compareTools.isEmpty == false, (installed?.compareTools ?? []).map { tool in
                 .toggle(tool.title, isOn: compareTool == tool.rawValue) { compareTool = tool.rawValue }
             }),
@@ -866,7 +873,7 @@ struct GeneralSettings: View {
                   + (installed?.editors ?? []).filter { $0.name != "TextEdit" }.map { editor in
                       WindowMenu.Item(id: "editor-\(editor.path)", title: editor.name, checked: editorPath == editor.path,
                                       action: { editorPath = editor.path })
-                  }),
+                  } + [.divider("editor-other"), WindowMenu.Item(id: "editor-other", title: "Other…", action: chooseEditor)]),
             .toggle("Verify Copies", isOn: verifyCopies) { verifyCopies.toggle() },
             .divider("tools"),
             .button("Copy 7-Zip Install Command", enabled: installed.map { $0.sevenZip == nil } ?? false) {
@@ -890,6 +897,25 @@ struct GeneralSettings: View {
             if terminalPath.isEmpty { terminalPath = (now.terminals.first ?? .terminal).path }
             if compareTool.isEmpty, let tool = now.compareTools.first { compareTool = tool.rawValue }
         }
+    }
+
+    /// The Other… item's tag: it opens a panel for any app instead of being chosen.
+    private static let other = "\u{0}other"
+
+    private func choosingOther(_ path: Binding<String>, choose: @escaping () -> Void) -> Binding<String> {
+        Binding { path.wrappedValue } set: { if $0 == Self.other { choose() } else { path.wrappedValue = $0 } }
+    }
+
+    private func chooseTerminal() {
+        guard let chosen = ConfigPublisher.chooseApp(prompt: "Choose", message: "Choose the app Open in Terminal opens folders in.") else { return }
+        if installed?.terminals.contains(where: { $0.path == chosen.path }) == false { installed?.terminals.append(chosen) }
+        terminalPath = chosen.path
+    }
+
+    private func chooseEditor() {
+        guard let chosen = ConfigPublisher.chooseApp(prompt: "Choose", message: "Choose the app scripts and templates open in.") else { return }
+        if installed?.editors.contains(where: { $0.path == chosen.path }) == false { installed?.editors.append(chosen) }
+        editorPath = chosen.path
     }
 
     /// The Updates section's switch, in the window's menu too.

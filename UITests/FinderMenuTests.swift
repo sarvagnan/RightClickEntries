@@ -620,6 +620,59 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
+    /// Settings ▸ General's Other… picks an app outside the known terminals and editors: Open in
+    /// Terminal launches it, and Open in Editor lists it. The choices go back afterwards.
+    func test98_otherTerminalAndEditor() throws {
+        let other = "/System/Applications/Utilities/Script Editor.app"
+        let main = openMain("menu")
+        main.typeKey(",", modifierFlags: .command)
+        var general = hostWindow("General")
+        for picker in ["terminal-app", "editor-app"] {
+            pick("Other…", in: picker, of: general)
+            let panel = host.dialogs.firstMatch.waitForExistence(timeout: 5) ? host.dialogs.firstMatch : host.windows.firstMatch
+            XCTAssertTrue(panel.waitForExistence(timeout: 10), "No app picker for \(picker)")
+            panel.typeKey("g", modifierFlags: [.command, .shift])
+            let path = host.textFields.matching(NSPredicate(format: "value BEGINSWITH '/' OR placeholderValue != nil")).firstMatch
+            XCTAssertTrue(path.waitForExistence(timeout: 5))
+            path.typeKey("a", modifierFlags: .command)
+            path.typeText("\(other)\r")
+            sleep(1)
+            host.buttons["Choose"].firstMatch.click()
+            let chosen = general.descendants(matching: .any)[picker].firstMatch
+            XCTAssertTrue(chosen.waitForExistence(timeout: 5))
+            XCTAssertEqual(chosen.value as? String, "Script Editor", "\(picker) doesn't show the app chosen with Other…")
+        }
+        general.typeKey("w", modifierFlags: .command)
+
+        let scriptEditor = XCUIApplication(bundleIdentifier: "com.apple.ScriptEditor2")
+        emptySpace(in: openFolder(Self.roomy)).rightClick()
+        choose("Open in Terminal")
+        XCTAssertTrue(scriptEditor.wait(for: .runningForeground, timeout: 15), "Open in Terminal didn't use the app chosen with Other…")
+        scriptEditor.terminate()
+        let file = item(named: "abc.txt", in: openFolder(Self.fixtures))
+        file.click()
+        file.rightClick()
+        choose("Open in Editor", "Script Editor")
+        XCTAssertTrue(scriptEditor.wait(for: .runningForeground, timeout: 15), "Open in Editor didn't open the app chosen with Other…")
+        scriptEditor.terminate()
+
+        main.typeKey(",", modifierFlags: .command)
+        general = hostWindow("General")
+        pick("Terminal", in: "terminal-app", of: general)
+        pick("TextEdit", in: "editor-app", of: general)
+        general.typeKey("w", modifierFlags: .command)
+        main.typeKey("w", modifierFlags: .command)
+    }
+
+    private func pick(_ title: String, in picker: String, of window: XCUIElement) {
+        let popUp = window.descendants(matching: .any)[picker].firstMatch
+        XCTAssertTrue(popUp.waitForExistence(timeout: 10), "No \(picker) picker")
+        popUp.click()
+        let item = popUp.menuItems[title].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "\(picker) doesn't offer \(title)")
+        item.click()
+    }
+
     func test96_setupTreatsFullDiskAccessAsOptional() throws {
         let isAppStore = ProcessInfo.processInfo.environment["FT_EDITION"] == "appstore"
         if !isAppStore {

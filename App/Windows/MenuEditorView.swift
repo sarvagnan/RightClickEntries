@@ -743,13 +743,7 @@ private struct AddItemMenu: View {
     }
 
     private func chooseApp() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(filePath: "/Applications")
-        panel.prompt = "Add"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let name = FileManager.default.displayName(atPath: url.path(percentEncoded: false))
-        add(.app(AppRef(name: (name as NSString).deletingPathExtension, path: url.path(percentEncoded: false))))
+        if let app = ConfigPublisher.chooseApp(prompt: "Add") { add(.app(app)) }
     }
 }
 

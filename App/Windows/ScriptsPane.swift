@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// Opens scripts and templates for editing in the app chosen in General.
 enum Editing {
-    static let editorKey = "scriptEditorPath"
+    nonisolated static let editorKey = "scriptEditorPath"
 
     /// The chosen editor, or TextEdit when none is set or it's gone.
     @MainActor static var editorURL: URL { editor.url }

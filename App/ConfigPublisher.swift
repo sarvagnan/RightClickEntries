@@ -11,13 +11,14 @@ final class ConfigPublisher {
     nonisolated static let terminalPathKey = "terminalAppPath"
     nonisolated static let compareToolKey = "compareTool"
 
-    /// Terminals offered in Settings, by bundle identifier.
+    /// Terminals offered in Settings, by bundle identifier. Settings ▸ Other… adds any other app.
     nonisolated static let knownTerminals = [
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
         "net.kovidgoyal.kitty", "com.github.wez.wezterm", "org.alacritty",
     ]
 
-    /// Editors added to Open With when installed.
+    /// Editors added to Open in Editor when installed, with the one chosen for scripts and
+    /// templates (Settings ▸ Other… can pick any app).
     nonisolated static let knownEditors = [
         "com.apple.TextEdit", "com.microsoft.VSCode", "dev.zed.Zed", "com.barebones.bbedit",
         "com.sublimetext.4", "com.panic.Nova", "com.apple.dt.Xcode",
@@ -44,12 +45,39 @@ final class ConfigPublisher {
         latestLayout = initialLayout
     }
 
-    nonisolated static func installedApps(_ bundleIDs: [String]) -> [AppRef] {
-        bundleIDs.compactMap { id in
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
-            let name = FileManager.default.displayName(atPath: url.path(percentEncoded: false))
-            return AppRef(name: (name as NSString).deletingPathExtension, path: url.path(percentEncoded: false))
+    /// The apps from `bundleIDs` on this Mac, then `chosen` (a path picked with Other…) if it's
+    /// none of them and still there.
+    nonisolated static func installedApps(_ bundleIDs: [String], including chosen: String? = nil) -> [AppRef] {
+        var apps = bundleIDs.compactMap { id in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).flatMap { app(at: $0.path(percentEncoded: false)) }
         }
+        if let chosen, !apps.contains(where: { $0.path == chosen }), let app = app(at: chosen) { apps.append(app) }
+        return apps
+    }
+
+    nonisolated static func app(at path: String) -> AppRef? {
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return nil }
+        let name = FileManager.default.displayName(atPath: path)
+        return AppRef(name: (name as NSString).deletingPathExtension, path: path)
+    }
+
+    nonisolated static func installedTerminals() -> [AppRef] {
+        installedApps(knownTerminals, including: UserDefaults.standard.string(forKey: terminalPathKey))
+    }
+
+    nonisolated static func installedEditors() -> [AppRef] {
+        installedApps(knownEditors, including: UserDefaults.standard.string(forKey: Editing.editorKey))
+    }
+
+    /// Asks for any app, for Add ▸ App… and Settings' Other…. Nil if cancelled.
+    static func chooseApp(prompt: String, message: String? = nil) -> AppRef? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(filePath: "/Applications")
+        panel.prompt = prompt
+        if let message { panel.message = message }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return app(at: url.path(percentEncoded: false))
     }
 
     private nonisolated static func selectedCompareTool() -> CompareTool? {
@@ -59,7 +87,7 @@ final class ConfigPublisher {
     }
 
     nonisolated static func selectedTerminal() -> AppRef {
-        let installed = installedApps(knownTerminals)
+        let installed = installedTerminals()
         let chosen = UserDefaults.standard.string(forKey: terminalPathKey)
         return installed.first { $0.path == chosen } ?? installed.first ?? .terminal
     }
@@ -69,7 +97,7 @@ final class ConfigPublisher {
         let recents = (UserDefaults.standard.stringArray(forKey: AppModel.recentFoldersKey) ?? [])
             .filter { FileManager.default.fileExists(atPath: $0) }
         return MenuContext(templates: Templates.list(in: MenuConfigStore.templatesURL),
-                           openWithApps: installedApps(knownEditors),
+                           openWithApps: installedEditors(),
                            terminal: selectedTerminal(), recentFolders: recents,
                            sevenZip: Archiver.sevenZipPath() != nil,
                            compareTool: selectedCompareTool().flatMap { tool in tool.executable.map { AppRef(name: tool.title, path: $0) } },
