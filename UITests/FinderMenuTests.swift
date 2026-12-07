@@ -577,7 +577,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
-    func test97_returnFinishesARuleName() throws {
+    func test97_ruleNameFinishesOnReturnAndLinesUpWithItsSwitch() throws {
         let main = openMain("menu")
         control("add-rule", orLabel: "New Rule", in: main).click()
         let name = main.textFields["rule-name"]
@@ -591,6 +591,10 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [left], timeout: 5), .completed, "Return left the cursor in the rule name")
         XCTAssertEqual(name.value as? String, "Renamed Rule")
+        // The rule's switch sits level with its name field.
+        let toggle = main.descendants(matching: .any)["rule-editor-enabled"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.frame.midY, name.frame.midY, accuracy: 2, "The rule's switch isn't level with its name field")
         control("menu-more", orLabel: "More", in: main).click()
         main.menuItems["Reset Finder Menu to Standard"].click()
         main.typeKey("w", modifierFlags: .command)

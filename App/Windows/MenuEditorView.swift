@@ -415,9 +415,10 @@ private struct RuleEditor: View {
         ScrollViewReader { proxy in
         Form {
             Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Rule name").font(.caption).foregroundStyle(Color.secondaryText)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Rule name").font(.caption).foregroundStyle(Color.secondaryText)
+                    // The switch lines up with the field, not with the caption and field together.
+                    HStack(spacing: 12) {
                         TextField("Rule name", text: Binding(get: { rule.name }, set: { name in
                             model.editText { rule.name = name }
                         }), prompt: .hint("Rule name"))
@@ -432,11 +433,11 @@ private struct RuleEditor: View {
                             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
                             .accessibilityIdentifier("rule-name")
+                        Toggle("Rule is on", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
+                            .accessibilityLabel("Use this rule in Finder’s menu")
+                            .accessibilityIdentifier("rule-editor-enabled")
+                            .help(rule.enabled ? "This rule is on" : "This rule is off")
                     }
-                    Spacer()
-                    Toggle("Rule is on", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
-                        .accessibilityLabel("Use this rule in Finder’s menu")
-                        .help(rule.enabled ? "This rule is on" : "This rule is off")
                 }
             }
             Section {
