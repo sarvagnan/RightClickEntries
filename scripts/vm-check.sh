@@ -6,6 +6,7 @@
 #   scripts/vm-check.sh <empty-output-dir>
 #   RIGHTCLICKENTRIES_VM=<vm-name> scripts/vm-check.sh <dir>     # default: findertools-ui
 #   RIGHTCLICKENTRIES_EDITION=appstore scripts/vm-check.sh <dir> # the App Store edition's scripts
+#   RIGHTCLICKENTRIES_UPDATE_TEST=1 scripts/vm-check.sh <dir>    # a Sparkle update installs (UpdateTests)
 set -euo pipefail
 [ "$#" -eq 1 ] || { echo "usage: $0 <empty-output-dir>" >&2; exit 2; }
 cd "$(dirname "$0")/.."
@@ -20,6 +21,8 @@ tart get "$vm" >/dev/null 2>&1 || { echo "No VM named $vm; run scripts/vm-prepar
 
 run_id="$(uuidgen | tr 'A-Z' 'a-z' | cut -c1-8)"
 run="$(mktemp -d /private/tmp/findertools-vm.XXXXXX)"
+# What stays on this Mac: the throwaway update key and the update's staging folder.
+private="$(mktemp -d /private/tmp/findertools-vm-private.XXXXXX)"
 clone=""
 vm_pid=""
 cleanup() {
@@ -28,7 +31,7 @@ cleanup() {
         [ -z "$vm_pid" ] || wait "$vm_pid" 2>/dev/null || true
         tart delete "$clone" >/dev/null 2>&1 || true
     fi
-    rm -rf "$run"
+    rm -rf "$run" "$private"
 }
 trap cleanup EXIT
 
@@ -50,13 +53,61 @@ case "$edition" in
         RIGHTCLICKENTRIES_ONLY="${RIGHTCLICKENTRIES_ONLY:-ScriptTests}" ;;
     *) echo "RIGHTCLICKENTRIES_EDITION must be developerid or appstore" >&2; exit 2 ;;
 esac
+# Sparkle (Developer ID edition). Its updater starts only with a public EdDSA key, so each run makes
+# a throwaway key pair (scripts/vm-fixtures/sparkle-test-key.swift) that never leaves this Mac's
+# temporary folder, and points the feed at the VM's loopback address, so the VM never asks GitHub.
+# UpdateTests checks the update commands; RIGHTCLICKENTRIES_UPDATE_TEST=1 also builds a newer copy,
+# signed with the throwaway key, for the guest to serve, and runs only UpdateTests by default
+# (installing the update replaces the app the other tests use).
+updates=()
+update_test="${RIGHTCLICKENTRIES_UPDATE_TEST:-0}"
+if [ "$edition" = developerid ]; then
+    keys="$(swift scripts/vm-fixtures/sparkle-test-key.swift)"
+    (umask 077 && sed -n 1p <<< "$keys" > "$private/sparkle-test-key")
+    updates=(SPARKLE_PUBLIC_ED_KEY="$(sed -n 2p <<< "$keys")" SPARKLE_FEED_URL=http://127.0.0.1:8787/appcast.xml)
+    touch "$run/updates-key"
+    [ "$update_test" != 1 ] || RIGHTCLICKENTRIES_ONLY="${RIGHTCLICKENTRIES_ONLY:-UpdateTests}"
+elif [ "$update_test" = 1 ]; then
+    echo "The update test is for the Developer ID edition" >&2; exit 2
+fi
 echo "Building $scheme ($config)…"
 xcodegen generate --quiet
+# The netrc provider keeps SwiftPM from looking up github.com credentials in the keychain when it
+# downloads Sparkle.
 xcodebuild build-for-testing -project RightClickEntries.xcodeproj -scheme "$scheme" -configuration "$config" \
-    -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" \
+    -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" -packageAuthorizationProvider netrc \
     'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) RIGHTCLICKENTRIES_UI_TESTS' \
-    "${signing[@]+"${signing[@]}"}" \
+    "${updates[@]+"${updates[@]}"}" "${signing[@]+"${signing[@]}"}" \
     > "$out/build.log" 2>&1 || { tail -30 "$out/build.log" >&2; exit 1; }
+if [ "$update_test" = 1 ]; then
+    # The same app with the next build number, on a disk image like a release's, signed for Sparkle
+    # with the throwaway key, and a one-item appcast that offers it.
+    marketing="$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)"
+    next=$(( $(sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p' project.yml) + 1 ))
+    echo "Building the update ($marketing, build $next)…"
+    xcodebuild build -project RightClickEntries.xcodeproj -scheme "$scheme" -configuration "$config" \
+        -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived-update" -packageAuthorizationProvider netrc \
+        'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) RIGHTCLICKENTRIES_UI_TESTS' CURRENT_PROJECT_VERSION="$next" \
+        "${updates[@]}" "${signing[@]+"${signing[@]}"}" \
+        > "$out/update-build.log" 2>&1 || { tail -30 "$out/update-build.log" >&2; exit 1; }
+    update_app="$derived-update/Build/Products/$config/RightClickEntries.app"
+    mkdir "$private/dmg" "$run/update"
+    ditto "$update_app" "$private/dmg/RightClickEntries.app"
+    ln -s /Applications "$private/dmg/Applications"
+    dmg="$run/update/RightClickEntries-$marketing.dmg"
+    hdiutil create -quiet -volname "RightClickEntries $marketing" -srcfolder "$private/dmg" -format UDZO -ov "$dmg"
+    signature="$("$derived/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update" --ed-key-file "$private/sparkle-test-key" -p "$dmg")"
+    swift build -q -c release --package-path Packages/RightClickEntriesCore --product make-appcast
+    "$(swift build -c release --package-path Packages/RightClickEntriesCore --show-bin-path)/make-appcast" \
+        --short-version "$marketing" --version "$next" --allow-loopback-http \
+        --minimum-system-version "$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$update_app/Contents/Info.plist")" \
+        --url "http://127.0.0.1:8787/$(basename "$dmg")" --length "$(stat -f %z "$dmg")" --ed-signature "$signature" \
+        --output "$run/update/appcast.xml"
+    echo "$next" > "$run/update-build"
+    # xcodebuild registered the update's build folder copy; this Mac should only know the installed one.
+    pluginkit -r "$update_app/Contents/PlugIns/RightClickEntriesExtension.appex" 2>/dev/null || true
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$update_app" 2>/dev/null || true
+fi
 mkdir "$run/products"
 # RIGHTCLICKENTRIES_ONLY=test05_newFileFromTemplate,test90_... runs just those tests (of
 # FinderMenuTests); a name starting with a capital, such as ScriptTests or
