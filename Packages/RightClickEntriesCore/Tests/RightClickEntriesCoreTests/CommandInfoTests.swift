@@ -13,6 +13,11 @@ struct CommandInfoTests {
         #expect(BuiltIn.compareFiles.plainTitle == "Compare Files")
     }
 
+    @Test func noTwoCommandsShareADescription() {
+        let details = BuiltIn.allCases.map(\.info.details)
+        #expect(Set(details).count == details.count)
+    }
+
     @Test func everyGroupHasCommands() {
         for group in BuiltIn.Group.allCases {
             #expect(BuiltIn.allCases.contains { $0.group == group })

@@ -694,6 +694,10 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
                 let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'APFS clones' OR label CONTAINS 'APFS clones'")).firstMatch
                 XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn’t say how Copy To works")
                 screenshot(main, "guide-copy")
+                control("guide-moveTo", orLabel: "Move To", in: main).click()
+                let move = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'a move is a rename' OR label CONTAINS 'a move is a rename'")).firstMatch
+                XCTAssertTrue(move.waitForExistence(timeout: 5), "The Guide doesn’t say how Move To works")
+                XCTAssertFalse(how.exists, "Move To shows Copy To’s description")
             default:
                 break
             }
