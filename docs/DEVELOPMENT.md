@@ -64,6 +64,8 @@ This Mac builds the app and the `RightClickEntriesUITests` bundle. A fresh copy 
 
 The copy is deleted afterwards. The output folder holds `Tests.xcresult`, the exported screenshots and UI trees, and `diagnostics/` (pluginkit state, processes, the clipboard and logs).
 
+`UITests/UpdateTests.swift` checks the update commands: `testU01` runs in both editions (the App Store edition needs `RIGHTCLICKENTRIES_EDITION=appstore RIGHTCLICKENTRIES_ONLY=UpdateTests`, since it runs only ScriptTests by default). Every GitHub-edition VM build gets a throwaway Sparkle key pair and a feed at `http://127.0.0.1:8787`, so the VM never contacts GitHub. `RIGHTCLICKENTRIES_UPDATE_TEST=1 scripts/vm-check.sh <dir>` also builds the next build number as a signed update and runs `testU02`: Sparkle finds it, installs it and relaunches, and Finder's menu still works with the new extension.
+
 `UITests/GradingTests.swift` captures every screen at its default and minimum size, in Light or Dark Mode, and records each main task step by step, for design reviews. It runs only on request (`RIGHTCLICKENTRIES_GRADING=1`, plus `RIGHTCLICKENTRIES_APPEARANCE=dark`). In those runs the app also times its own responses (`App/Measure.swift`, off unless the `RightClickEntries.measure` default is set); the times are in `diagnostics/measure.txt`.
 
 ## Linting, warnings and the pre-commit hook
@@ -92,6 +94,29 @@ The `AppStore Debug` and `AppStore Release` configurations (scheme `RightClickEn
 - Scripts run from `~/Library/Application Scripts/com.sarvagnan.RightClickEntries` through `NSUserScriptTask` (`UserScriptRunner`), with the selected paths as arguments. Shell and Python scripts need a `#!` line and execute permission. JavaScript must be saved from Script Editor as a compiled script (`.scpt`): macOS won't open a `.jxa` text file this way, and the output window says so. Automator workflows get the paths as text.
 - Left out: the Finder Selection menu and the global shortcuts that read Finder's selection (Apple Events), administrator actions (App Review Guideline 2.4.5(v)), outside compare tools, and Homebrew's 7-Zip (so 7z and password-protected archives).
 
+## Updates
+
+The GitHub edition updates itself with [Sparkle](https://sparkle-project.org) 2, added with SwiftPM in `project.yml`. The App Store edition must not contain it, so:
+
+- the Sparkle code compiles only under `RCE_SPARKLE`, set in the `Debug` and `Release` configurations;
+- the AppStore configurations link with `-Wl,-dead_strip_dylibs`;
+- `scripts/edition-build-phase.sh`, the app's last build phase, deletes `Sparkle.framework` and the `SU…` Info.plist keys from App Store builds and fails the build if any trace is left. In GitHub builds it removes Sparkle's XPC services (the app isn't sandboxed) and signs Sparkle's helpers with the app's identity, which notarization needs.
+
+The feed is `https://github.com/sarvagnan/RightClickEntries/releases/latest/download/appcast.xml`: each release attaches its own `appcast.xml`, and `releases/latest` points at the newest one that isn't a pre-release. Updates must be signed with the EdDSA key whose public half is `SPARKLE_PUBLIC_ED_KEY` in `project.yml`; while that's empty, the app has no updater, menu item or setting. System profiling is off.
+
+While Sparkle's windows are up, the app stays a regular app (`WindowManager.keepRegular`), as it does for its own windows. On the first launch of a new build, `ExtensionRefresher` re-registers its extension with pluginkit and stops extension processes left from the old build, so Finder starts the new one; it never restarts Finder.
+
+All the scripts pass `-packageAuthorizationProvider netrc` to xcodebuild, so fetching packages never asks the login keychain for GitHub credentials.
+
+### Setting up the update key (once)
+
+```sh
+scripts/build-check.sh dev    # any build fetches Sparkle and its tools
+build.noindex/check-derived-dev/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys
+```
+
+`generate_keys` saves the private key in your login keychain and prints the public key. Put that in `SPARKLE_PUBLIC_ED_KEY` in `project.yml` and commit. Back up the private key (`generate_keys -x <file>`) somewhere safe: without it, no future update can be signed for apps already out there.
+
 ## Releasing
 
 ```sh
@@ -105,11 +130,13 @@ It archives a Release build signed with Developer ID (hardened runtime, secure t
 xcrun notarytool store-credentials RightClickEntries-notary --apple-id <Apple ID> --team-id KWC2STWM87
 ```
 
-It also writes the disk image's SHA-256 to `RightClickEntries-<version>.dmg.sha256`. To publish, push the tag and attach both files to a GitHub release:
+It refuses to start if `SPARKLE_PUBLIC_ED_KEY` is empty or doesn't match the key in your keychain, and checks the built app's key, feed and helper signatures. After stapling, it signs the disk image for Sparkle (`sign_update`) and writes `appcast.xml` for this version; `--notes notes.md` (or `.html`, `.txt`) adds release notes to it. It also writes the disk image's SHA-256 to `RightClickEntries-<version>.dmg.sha256`.
+
+To publish, push the tag and attach all three files to a GitHub release. Don't mark it as a pre-release: the update feed reads `releases/latest`.
 
 ```sh
 v=1.0.0; d=build.noindex/release/$v
 git push origin main "v$v"
 gh release create "v$v" --verify-tag --title "RightClickEntries $v" --notes-file <notes.md> \
-  "$d/RightClickEntries-$v.dmg" "$d/RightClickEntries-$v.dmg.sha256"
+  "$d/RightClickEntries-$v.dmg" "$d/RightClickEntries-$v.dmg.sha256" "$d/appcast.xml"
 ```
