@@ -422,6 +422,7 @@ private struct RuleEditor: View {
                             model.editText { rule.name = name }
                         }), prompt: .hint("Rule name"))
                             .focused($nameFocused)
+                            .returnFinishesEditing()
                             .labelsHidden()
                             .textFieldStyle(.plain)
                             .font(.title2.weight(.semibold))
@@ -629,6 +630,7 @@ private struct ConditionRow: View {
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Extensions, condition \(number)")
+                .returnFinishesEditing()
         case let .conformsTo(identifier):
             Text("is")
             Picker("Type", selection: Binding(get: { identifier }, set: { condition = .conformsTo($0) })) {
@@ -648,6 +650,7 @@ private struct ConditionRow: View {
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Name text, condition \(number)")
+                    .returnFinishesEditing()
             }
         case let .count(min, max):
             Text("is at least")

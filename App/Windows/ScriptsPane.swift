@@ -528,6 +528,7 @@ struct ScriptEditor: View {
                     VStack(alignment: .trailing, spacing: 3) {
                         TextField("File types", text: extensionBinding, prompt: .hint("Any"))
                             .accessibilityIdentifier("script-extensions")
+                            .returnFinishesEditing()
                         Text("Leave empty for any file, or list extensions such as jpg, png.")
                             .font(.caption).foregroundStyle(Color.secondaryText)
                     }
@@ -612,6 +613,7 @@ struct ScriptEditor: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.title3.weight(.semibold))
                     .accessibilityIdentifier("script-title")
+                    .returnFinishesEditing()
                 // One line: in a narrow window the file name shortens rather than the line breaking at "·".
                 Text("\(script.url.lastPathComponent) · \(script.kind.title)")
                     .font(.callout).foregroundStyle(Color.secondaryText)

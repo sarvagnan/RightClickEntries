@@ -1075,3 +1075,11 @@ extension Binding where Value: Equatable {
         })
     }
 }
+
+extension View {
+    /// For a field that saves as you type: Return finishes editing and takes the cursor out,
+    /// as clicking elsewhere would, instead of leaving it in the field.
+    func returnFinishesEditing() -> some View {
+        onSubmit { NSApp.keyWindow?.makeFirstResponder(nil) }
+    }
+}

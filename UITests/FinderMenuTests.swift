@@ -577,6 +577,25 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
+    func test97_returnFinishesARuleName() throws {
+        let main = openMain("menu")
+        control("add-rule", orLabel: "New Rule", in: main).click()
+        let name = main.textFields["rule-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeKey("a", modifierFlags: .command)
+        name.typeText("Renamed Rule\r")
+        let focused = main.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        let left = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            MainActor.assumeIsolated { !focused.exists || focused.identifier != "rule-name" }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [left], timeout: 5), .completed, "Return left the cursor in the rule name")
+        XCTAssertEqual(name.value as? String, "Renamed Rule")
+        control("menu-more", orLabel: "More", in: main).click()
+        main.menuItems["Reset Finder Menu to Standard"].click()
+        main.typeKey("w", modifierFlags: .command)
+    }
+
     func test95_guideNamesGeneralSettings() throws {
         let main = openMain("guide")
         let search = main.descendants(matching: .any)["Search Commands"].firstMatch
@@ -673,7 +692,9 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         title.click()
         // The field shows the current title (the file name); replace it.
         title.typeKey("a", modifierFlags: .command)
-        title.typeText("Hello From Test")
+        title.typeText("Hello From Test\r")
+        let focusedField = main.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        XCTAssertFalse(focusedField.exists && focusedField.identifier == "script-title", "Return left the cursor in the script title")
         let extensions = main.textFields["script-extensions"]
         extensions.click()
         extensions.typeText("txt")
