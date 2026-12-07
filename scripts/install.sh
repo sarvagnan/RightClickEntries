@@ -3,7 +3,12 @@
 # Stray copies in DerivedData otherwise make pluginkit pick the wrong extension.
 #
 #   scripts/install.sh                                           # a Debug build of the working tree
+#   scripts/install.sh --app-store                               # the same, as the sandboxed App Store edition
 #   scripts/install.sh build.noindex/release/1.0.0/RightClickEntries.app  # an already built app, such as a release
+#
+# The two editions keep their menu and templates in different places: the Developer ID edition in
+# ~/Library/Application Support/RightClickEntries, the App Store edition in its App Group container.
+# Once the home folder is allowed, the App Store edition offers to bring the Developer ID settings over.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,14 +17,23 @@ EXT_ID=$APP_ID.Extension
 INSTALLED=/Applications/RightClickEntries.app
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
+SCHEME=RightClickEntries
+CONFIG=Debug
+if [ "${1:-}" = --app-store ]; then
+  SCHEME="RightClickEntries AppStore"
+  CONFIG="AppStore Debug"
+  shift
+  [ $# -eq 0 ] || { echo "--app-store builds the working tree; don't pass an app as well" >&2; exit 1; }
+fi
+
 if [ $# -gt 0 ]; then
   BUILT=${1%/}
   [ -d "$BUILT/Contents/PlugIns/RightClickEntriesExtension.appex" ] || { echo "Not a RightClickEntries app: $BUILT" >&2; exit 1; }
 else
   derived=build.noindex/DerivedData
-  BUILT=$derived/Build/Products/Debug/RightClickEntries.app
+  BUILT=$derived/Build/Products/$CONFIG/RightClickEntries.app
   xcodegen generate --quiet
-  xcodebuild -project RightClickEntries.xcodeproj -scheme RightClickEntries -configuration Debug \
+  xcodebuild -project RightClickEntries.xcodeproj -scheme "$SCHEME" -configuration "$CONFIG" \
     -derivedDataPath "$derived" build -quiet
 fi
 

@@ -212,10 +212,10 @@ The `AppStore Debug` and `AppStore Release` configurations (scheme `RightClickEn
 To try it locally:
 
 ```sh
-xcodebuild -project RightClickEntries.xcodeproj -scheme "RightClickEntries AppStore" -configuration "AppStore Debug" \
-  -derivedDataPath build.noindex/DerivedData build
-scripts/install.sh "build.noindex/DerivedData/Build/Products/AppStore Debug/RightClickEntries.app"
+scripts/install.sh --app-store   # builds the AppStore Debug configuration and installs it in place of the other edition
 ```
+
+`scripts/install.sh` with no argument puts the Developer ID edition back.
 
 ## Releasing
 
