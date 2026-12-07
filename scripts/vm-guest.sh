@@ -3,7 +3,7 @@
 # enables the extension, sets up fixtures and runs the Finder UI tests.
 set -euo pipefail
 shared='/Volumes/My Shared Files'
-[ -d "$shared/run/products" ] || { echo 'Run this only through scripts/vm-check.sh' >&2; exit 2; }
+[ -f "$shared/run/products.tar" ] || { echo 'Run this only through scripts/vm-check.sh' >&2; exit 2; }
 run=/private/tmp/findertools-run
 app_id=com.sarvagnan.RightClickEntries
 ext_id=$app_id.Extension
@@ -12,7 +12,8 @@ s() { echo admin | sudo -S -p "" "$@"; }
 
 rm -rf "$run"
 mkdir -p "$run" "$shared/run/diagnostics"
-ditto "$shared/run/products" "$run/products"
+mkdir "$run/products"
+tar -C "$run/products" -xf "$shared/run/products.tar"
 config="$(cat "$shared/run/configuration" 2>/dev/null || echo Debug)"
 edition="$(cat "$shared/run/edition" 2>/dev/null || echo developerid)"
 finder_automation_pid=""
@@ -47,6 +48,8 @@ s ditto "$run/products/$config/RightClickEntries.app" /Applications/RightClickEn
 # Owned by the user, as a copy dragged from a disk image is, so a Sparkle update replaces it
 # without asking for an administrator.
 s chown -R "$(id -un)" /Applications/RightClickEntries.app
+# A damaged bundle (a framework missing its symlinks, say) fails here rather than in a test.
+codesign --verify --deep --strict /Applications/RightClickEntries.app || { echo 'The installed app fails codesign --verify' >&2; exit 1; }
 "$lsregister" -f /Applications/RightClickEntries.app
 # Right after boot the plug-in daemon can drop registrations, so retry until it's enabled.
 enabled=""
@@ -191,6 +194,9 @@ if [ "$edition" = appstore ]; then xctestruns=("RightClickEntries AppStore_"*.xc
 /usr/libexec/PlistBuddy -c "Set :RightClickEntriesUITests:UITargetAppPath /Applications/RightClickEntries.app" "${xctestruns[0]}"
 "$lsregister" -u "$run/products/$config/RightClickEntries.app" 2>/dev/null || true
 rm -rf "$run/products/$config/RightClickEntries.app"
+# XCUITest puts the products folder on the framework search path, so Sparkle's helpers would
+# run from this copy instead of the one inside the installed app.
+rm -rf "$run/products/$config/Sparkle.framework"
 only=()
 grading=(TEST_RUNNER_FT_EDITION="$edition")
 # The Developer ID build has a throwaway Sparkle key (scripts/vm-check.sh), so it has an updater.

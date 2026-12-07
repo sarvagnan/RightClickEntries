@@ -28,6 +28,8 @@ struct SetupView: View {
                     }
                     .padding(.vertical, 3)
                     .accessibilityElement(children: .combine)
+                    // Combining drops the selectable detail text, so VoiceOver gets it as the value.
+                    .accessibilityValue(Text(check.detail))
                 }
             }
         }

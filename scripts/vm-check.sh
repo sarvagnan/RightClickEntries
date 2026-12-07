@@ -108,7 +108,6 @@ if [ "$update_test" = 1 ]; then
     pluginkit -r "$update_app/Contents/PlugIns/RightClickEntriesExtension.appex" 2>/dev/null || true
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$update_app" 2>/dev/null || true
 fi
-mkdir "$run/products"
 # RIGHTCLICKENTRIES_ONLY=test05_newFileFromTemplate,test90_... runs just those tests (of
 # FinderMenuTests); a name starting with a capital, such as ScriptTests or
 # ScriptTests/testS04_zsh, is a class or a test in another class.
@@ -122,7 +121,9 @@ mkdir "$run/products"
 # their results are in diagnostics/measure.txt.
 [ -z "${RIGHTCLICKENTRIES_PERF:-}" ] || touch "$run/perf"
 [ "${RIGHTCLICKENTRIES_APPEARANCE:-light}" != dark ] || touch "$run/dark"
-cp -R "$derived/Build/Products/." "$run/products/"
+# As a tar: the guest can't read symlinks through the shared folder, and Sparkle.framework's
+# Resources, Versions/Current and the rest would be missing there.
+tar -C "$derived/Build/Products" -cf "$run/products.tar" .
 echo "$config" > "$run/configuration"
 echo "$edition" > "$run/edition"
 
