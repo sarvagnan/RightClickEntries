@@ -423,7 +423,8 @@ private struct RuleEditor: View {
                             model.editText { rule.name = name }
                         }), prompt: .hint("Rule name"))
                             .focused($nameFocused)
-                            .returnFinishesEditing()
+                            // Return finishes the name and takes the cursor out of the field.
+                            .onSubmit { nameFocused = false }
                             .labelsHidden()
                             .textFieldStyle(.plain)
                             .font(.title2.weight(.semibold))

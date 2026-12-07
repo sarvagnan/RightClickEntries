@@ -585,12 +585,10 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         name.click()
         name.typeKey("a", modifierFlags: .command)
         name.typeText("Renamed Rule\r")
-        let focused = main.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
-        let left = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            MainActor.assumeIsolated { !focused.exists || focused.identifier != "rule-name" }
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [left], timeout: 5), .completed, "Return left the cursor in the rule name")
-        XCTAssertEqual(name.value as? String, "Renamed Rule")
+        // Typing after Return must not change the name: the cursor has left the field.
+        sleep(1)
+        main.typeKey("z", modifierFlags: [])
+        XCTAssertEqual(name.value as? String, "Renamed Rule", "Return left the cursor in the rule name")
         // The rule's switch sits level with its name field.
         let toggle = main.descendants(matching: .any)["rule-editor-enabled"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
@@ -697,8 +695,9 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         // The field shows the current title (the file name); replace it.
         title.typeKey("a", modifierFlags: .command)
         title.typeText("Hello From Test\r")
-        let focusedField = main.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
-        XCTAssertFalse(focusedField.exists && focusedField.identifier == "script-title", "Return left the cursor in the script title")
+        sleep(1)
+        main.typeKey("z", modifierFlags: [])
+        XCTAssertEqual(title.value as? String, "Hello From Test", "Return left the cursor in the script title")
         let extensions = main.textFields["script-extensions"]
         extensions.click()
         extensions.typeText("txt")

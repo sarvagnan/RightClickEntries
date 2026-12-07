@@ -1079,7 +1079,16 @@ extension Binding where Value: Equatable {
 extension View {
     /// For a field that saves as you type: Return finishes editing and takes the cursor out,
     /// as clicking elsewhere would, instead of leaving it in the field.
-    func returnFinishesEditing() -> some View {
-        onSubmit { NSApp.keyWindow?.makeFirstResponder(nil) }
+    /// Not for a field that already has a `.focused` binding: set that to false in `onSubmit`.
+    func returnFinishesEditing() -> some View { modifier(ReturnFinishesEditing()) }
+}
+
+/// SwiftUI's own focus, rather than resigning `NSApp.keyWindow`: that's nil whenever the app
+/// isn't frontmost, and then the cursor stayed in the field.
+private struct ReturnFinishesEditing: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content.focused($focused).onSubmit { focused = false }
     }
 }
