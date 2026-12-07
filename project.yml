@@ -33,7 +33,7 @@ settings:
     # The public half of the EdDSA key that signs each release's disk image: run Sparkle's
     # generate_keys once and paste the key it prints here. While it's empty the app doesn't start
     # its updater and shows no update commands, and scripts/release.sh refuses to run.
-    SPARKLE_PUBLIC_ED_KEY: ""
+    SPARKLE_PUBLIC_ED_KEY: emJNwuuyUO/24UM7o1oXztaGBC7sWJe4fng6HaKuGqo=
     # Each GitHub release attaches its own appcast.xml; "latest" always names the newest release.
     SPARKLE_FEED_URL: https://github.com/sarvagnan/RightClickEntries/releases/latest/download/appcast.xml
     # A compiler warning fails the build, in every target and configuration. Fix the warning
