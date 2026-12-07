@@ -28,8 +28,9 @@ struct SetupView: View {
                     }
                     .padding(.vertical, 3)
                     .accessibilityElement(children: .combine)
-                    // Combining drops the selectable detail text, so VoiceOver gets it as the value.
-                    .accessibilityValue(Text(check.detail))
+                    // Combining drops the selectable detail text, and macOS reports no value for the
+                    // combined row, so the label carries all three; the fix button stays an action.
+                    .accessibilityLabel("\(StatusIcon.name(check.status)), \(check.title), \(check.detail)")
                 }
             }
         }
@@ -81,10 +82,20 @@ struct StatusIcon: View {
 
     var body: some View {
         switch status {
-        case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.successText).accessibilityLabel("OK")
-        case .info: Image(systemName: "info.circle.fill").foregroundStyle(.blue).accessibilityLabel("Info")
-        case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Warning")
-        case .failure: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color.dangerText).accessibilityLabel("Problem")
+        case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.successText).accessibilityLabel(Self.name(status))
+        case .info: Image(systemName: "info.circle.fill").foregroundStyle(.blue).accessibilityLabel(Self.name(status))
+        case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel(Self.name(status))
+        case .failure: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color.dangerText).accessibilityLabel(Self.name(status))
+        }
+    }
+
+    /// What VoiceOver says for the status.
+    static func name(_ status: HealthMonitor.Status) -> String {
+        switch status {
+        case .ok: "OK"
+        case .info: "Info"
+        case .warning: "Warning"
+        case .failure: "Problem"
         }
     }
 }
