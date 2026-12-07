@@ -168,8 +168,6 @@ final class AppModel {
     var templateRenameDraft: (template: String, name: String)?
     /// A template's name field is open in the Templates section.
     var templateRenaming = false
-    /// Settings ▸ Record Shortcut For: the row whose recorder should start.
-    var recordShortcutFor: HotKeyCommand?
 
     var templateSelection: String? = UserDefaults.standard.string(forKey: "templateSelection") {
         didSet { UserDefaults.standard.set(templateSelection, forKey: "templateSelection") }

@@ -635,9 +635,7 @@ struct ShortcutsPane: View {
                         HStack(spacing: 4) {
                             ShortcutRecorder(combo: Binding(get: { combos[command] },
                                                             set: { app.hotKeys.combos[command] = $0 }),
-                                             name: "Shortcut for \(command.title)",
-                                             startRequested: app.recordShortcutFor == command,
-                                             started: { app.recordShortcutFor = nil })
+                                             name: "Shortcut for \(command.title)")
                                 .frame(width: 170)
                             // Delete while recording does the same; this makes it visible.
                             Button { app.hotKeys.combos[command] = nil } label: {
@@ -680,29 +678,6 @@ struct ShortcutsPane: View {
         }
         .formStyle(.grouped)
         .readableWidth()
-        .windowMenu("Settings", Self.tabItems(app, selected: .shortcuts) + [
-            .divider("shortcuts"),
-            // Each row's ⓧ button.
-            .menu("Remove Shortcut", enabled: !combos.isEmpty,
-                  HotKeyCommand.available.filter { combos[$0] != nil }.map { command in
-                      .button(command.title) { app.hotKeys.combos[command] = nil }
-                  }),
-        ])
-    }
-
-    /// The window's General and Shortcuts tabs, as menu commands.
-    static func tabItems(_ app: AppModel, selected: AppModel.SettingsTab) -> [WindowMenu.Item] {
-        [
-            .toggle("General", isOn: selected == .general) { app.showSettings(.general) },
-            .toggle("Shortcuts", isOn: selected == .shortcuts) { app.showSettings(.shortcuts) },
-            // Each row's Record Shortcut button: shows the row and starts recording; type the keys.
-            .menu("Record Shortcut For", HotKeyCommand.available.map { command in
-                WindowMenu.Item(id: "record-\(command.rawValue)", title: command.title, action: {
-                    app.showSettings(.shortcuts)
-                    app.recordShortcutFor = command
-                })
-            }),
-        ]
     }
 }
 
@@ -855,33 +830,6 @@ struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .readableWidth()
-        .windowMenu("Settings", ShortcutsPane.tabItems(app, selected: .general) + [
-            .divider("general"),
-            .toggle("Open at Login", isOn: opensAtLogin) { opensAtLogin.toggle() },
-            .toggle("Keep in Dock", isOn: keepsInDock) { keepsInDock.toggle() },
-            .toggle("Show in Menu Bar", isOn: showsMenuBarItem) { showsMenuBarItem.toggle() },
-        ] + updateItems + [
-            .divider("apps"),
-            .menu("Open in Terminal Uses", enabled: installed != nil, (installed?.terminals ?? []).map { terminal in
-                WindowMenu.Item(id: "terminal-\(terminal.path)", title: terminal.name, checked: terminalPath == terminal.path,
-                                action: { terminalPath = terminal.path })
-            } + [.divider("terminal-other"), WindowMenu.Item(id: "terminal-other", title: "Other…", action: chooseTerminal)]),
-            .menu("Compare Files With", enabled: installed?.compareTools.isEmpty == false, (installed?.compareTools ?? []).map { tool in
-                .toggle(tool.title, isOn: compareTool == tool.rawValue) { compareTool = tool.rawValue }
-            }),
-            .menu("Edit Scripts and Templates With", [.toggle("TextEdit", isOn: editorPath.isEmpty) { editorPath = "" }]
-                  + (installed?.editors ?? []).filter { $0.name != "TextEdit" }.map { editor in
-                      WindowMenu.Item(id: "editor-\(editor.path)", title: editor.name, checked: editorPath == editor.path,
-                                      action: { editorPath = editor.path })
-                  } + [.divider("editor-other"), WindowMenu.Item(id: "editor-other", title: "Other…", action: chooseEditor)]),
-            .toggle("Verify Copies", isOn: verifyCopies) { verifyCopies.toggle() },
-            .divider("tools"),
-            .button("Copy 7-Zip Install Command", enabled: installed.map { $0.sevenZip == nil } ?? false) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(HealthMonitor.sevenZipInstall, forType: .string)
-                copied = true
-            },
-        ])
         .onAppear {
             opensAtLogin = SMAppService.mainApp.status == .enabled
         }
@@ -916,12 +864,6 @@ struct GeneralSettings: View {
         guard let chosen = ConfigPublisher.chooseApp(prompt: "Choose", message: "Choose the app scripts and templates open in.") else { return }
         if installed?.editors.contains(where: { $0.path == chosen.path }) == false { installed?.editors.append(chosen) }
         editorPath = chosen.path
-    }
-
-    /// The Updates section's switch, in the window's menu too.
-    private var updateItems: [WindowMenu.Item] {
-        guard app.updates.isAvailable else { return [] }
-        return [.toggle("Check for Updates Automatically", isOn: app.updates.automaticallyChecks) { app.updates.automaticallyChecks.toggle() }]
     }
 
     private func setOpensAtLogin(_ on: Bool) {
