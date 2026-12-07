@@ -13,8 +13,11 @@
 #   Developer ID configurations: the app isn't sandboxed, so Sparkle's XPC services aren't used;
 #   they're removed. Sparkle ships its helpers (Autoupdate, Updater.app) signed ad hoc, and Xcode
 #   signs only the framework's top level when it embeds it, so the helpers are signed here with
-#   the app's identity, hardened runtime and (for releases) a secure timestamp; notarization
-#   rejects them otherwise. The framework is signed again around them.
+#   the app's identity, hardened runtime and (for releases) a secure timestamp: notarization
+#   rejects them otherwise, and Autoupdate turns away an app signed by a different team. The
+#   framework is signed again around them. (This is Sparkle's documented recipe; it drops the
+#   application-identifier entitlement Sparkle's ad hoc Autoupdate carries, which a Developer ID
+#   binary without a provisioning profile can't have.)
 set -euo pipefail
 
 app="$TARGET_BUILD_DIR/$WRAPPER_NAME"

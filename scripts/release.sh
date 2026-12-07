@@ -1,12 +1,21 @@
 #!/bin/bash
-# Builds a signed, notarized RightClickEntries-<version>.dmg in build.noindex/release/<version>.
+# Builds a signed, notarized RightClickEntries-<version>.dmg in build.noindex/release/<version>, and the
+# Sparkle appcast.xml that offers it as an update.
 #
-#   scripts/release.sh 1.0.0      # sets the version, commits, builds, notarizes, then tags v1.0.0
-#   scripts/release.sh --trial    # builds and notarizes the current version; no commit or tag
+#   scripts/release.sh 1.0.0 [--notes notes.md]   # sets the version, commits, builds, notarizes, tags v1.0.0
+#   scripts/release.sh --trial [--notes notes.md] # builds and notarizes the current version; no commit or tag
+#
+# --notes adds release notes to the appcast, which Sparkle shows above its Install button: Markdown
+# (.md), HTML (.html) or plain text.
 #
 # Needs the "Developer ID Application" certificate for team KWC2STWM87 in the keychain, and a
 # notarytool keychain profile (RELEASE_NOTARY_PROFILE, default RightClickEntries-notary):
 #   xcrun notarytool store-credentials RightClickEntries-notary --apple-id <Apple ID> --team-id KWC2STWM87
+#
+# And Sparkle's EdDSA key pair: the private key in the login keychain, where Sparkle's generate_keys
+# puts it, and the public key in project.yml (SPARKLE_PUBLIC_ED_KEY). The script refuses to run if
+# that setting is empty or doesn't match the keychain's key, which would ship an app that rejects
+# every later update.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,16 +23,47 @@ TEAM=KWC2STWM87
 PROFILE=${RELEASE_NOTARY_PROFILE:-RightClickEntries-notary}
 APP_NAME=RightClickEntries
 
+usage() { echo "usage: scripts/release.sh <x.y.z> | --trial [--notes <file>]" >&2; exit 2; }
 case "${1:-}" in
   --trial) version=""; trial=1 ;;
   [0-9]*.[0-9]*.[0-9]*) version=$1; trial=0 ;;
-  *) echo "usage: scripts/release.sh <x.y.z> | --trial" >&2; exit 2 ;;
+  *) usage ;;
 esac
+shift
+notes=""
+case "${1:-}" in
+  "") ;;
+  --notes) [ $# -eq 2 ] && [ -f "$2" ] || { echo "--notes needs a readable file" >&2; exit 2; }
+           notes=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
+  *) usage ;;
+esac
+
+# Sparkle's public EdDSA key, from project.yml. Without it the app has no updater, and users of
+# this release would never be offered the next one.
+public_key=$(sed -n 's/^ *SPARKLE_PUBLIC_ED_KEY: *//p' project.yml | tr -d '"' | head -1)
+[ -n "$public_key" ] || { echo "SPARKLE_PUBLIC_ED_KEY is empty in project.yml. Generate the key pair once with Sparkle's generate_keys and paste the public key there; see Releasing in docs/DEVELOPMENT.md." >&2; exit 1; }
 
 identity=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .* ($TEAM)\)\"/\1/p" | head -1)
 [ -n "$identity" ] || { echo "No Developer ID Application certificate for team $TEAM in the keychain" >&2; exit 1; }
 xcrun notarytool history --keychain-profile "$PROFILE" > /dev/null \
   || { echo "notarytool profile $PROFILE doesn't work; see the header of this script" >&2; exit 1; }
+
+xcodegen generate --quiet
+# Package resolution downloads Sparkle, with its sign_update and generate_keys tools. The netrc
+# provider keeps SwiftPM from looking up github.com credentials in the keychain.
+derived=build.noindex/release-derived
+xcodebuild -resolvePackageDependencies -project "$APP_NAME.xcodeproj" -scheme "$APP_NAME" \
+  -derivedDataPath "$derived" -packageAuthorizationProvider netrc > "$derived.log" 2>&1 \
+  || { tail -30 "$derived.log" >&2; exit 1; }
+sparkle_bin=$derived/SourcePackages/artifacts/sparkle/Sparkle/bin
+for tool in sign_update generate_keys; do
+  [ -x "$sparkle_bin/$tool" ] || { echo "Sparkle's $tool isn't at $sparkle_bin/$tool; did package resolution fail? See $derived.log" >&2; exit 1; }
+done
+# generate_keys -p only prints the public half of the key in the login keychain (macOS may ask to
+# let it read the keychain item).
+keychain_key=$("$sparkle_bin/generate_keys" -p 2>/dev/null | tail -1 | tr -d '[:space:]') || keychain_key=""
+[ -n "$keychain_key" ] || { echo "No Sparkle EdDSA key in the login keychain; run $sparkle_bin/generate_keys once" >&2; exit 1; }
+[ "$keychain_key" = "$public_key" ] || { echo "SPARKLE_PUBLIC_ED_KEY in project.yml ($public_key) isn't the keychain's public key ($keychain_key)" >&2; exit 1; }
 
 if [ "$trial" = 0 ]; then
   git diff --quiet && git diff --cached --quiet || { echo "Commit or stash your changes first" >&2; exit 1; }
@@ -45,21 +85,35 @@ echo "Building $APP_NAME $version ($build), signed by ${identity}…"
 xcodegen generate --quiet
 xcodebuild archive -project "$APP_NAME.xcodeproj" -scheme "$APP_NAME" -configuration Release \
   -destination 'generic/platform=macOS' -archivePath "$out/$APP_NAME.xcarchive" \
+  -derivedDataPath "$derived" -packageAuthorizationProvider netrc \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" DEVELOPMENT_TEAM="$TEAM" \
   OTHER_CODE_SIGN_FLAGS=--timestamp > "$out/archive.log" 2>&1 \
   || { tail -30 "$out/archive.log" >&2; exit 1; }
 app=$out/$APP_NAME.app
 ditto "$out/$APP_NAME.xcarchive/Products/Applications/$APP_NAME.app" "$app"
 
+# The built app must carry the same key, and the published feed.
+info=$app/Contents/Info.plist
+built_key=$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$info" 2>/dev/null || true)
+[ "$built_key" = "$keychain_key" ] || { echo "The built app's SUPublicEDKey ($built_key) isn't the keychain's public key ($keychain_key)" >&2; exit 1; }
+feed=$(/usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$info")
+[ "$feed" = "https://github.com/sarvagnan/$APP_NAME/releases/latest/download/appcast.xml" ] || { echo "Unexpected SUFeedURL in the built app: $feed" >&2; exit 1; }
+[ "$(/usr/libexec/PlistBuddy -c "Print :SUEnableSystemProfiling" "$info")" = false ] || { echo "SUEnableSystemProfiling must be false" >&2; exit 1; }
+
 # A release must have the hardened runtime and no debugging entitlement, or notarization refuses it.
 codesign --verify --deep --strict --verbose=2 "$app"
 # (Each output is saved before it's searched: with pipefail, grep -q stopping early fails the pipe.)
-for code in "$app" "$app/Contents/PlugIns/${APP_NAME}Extension.appex"; do
+# Sparkle's helpers come ad hoc signed; scripts/edition-build-phase.sh signs them with this identity.
+sparkle=$app/Contents/Frameworks/Sparkle.framework
+[ ! -e "$sparkle/Versions/B/XPCServices" ] || { echo "Sparkle's XPC services should have been removed: $sparkle" >&2; exit 1; }
+for code in "$app" "$app/Contents/PlugIns/${APP_NAME}Extension.appex" \
+            "$sparkle" "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app"; do
   details=$(codesign -d --verbose=2 "$code" 2>&1)
   entitlements=$(codesign -d --entitlements - "$code" 2>/dev/null || true)
   [[ $details == *"flags="*"(runtime)"* ]] || { echo "No hardened runtime: $code" >&2; exit 1; }
   [[ $details == *"Timestamp="* ]] || { echo "No secure timestamp: $code" >&2; exit 1; }
   [[ $entitlements != *get-task-allow* ]] || { echo "Debug entitlement in $code" >&2; exit 1; }
+  [[ $details == *"Authority=$identity"* ]] || { echo "Not signed by $identity: $code" >&2; exit 1; }
 done
 
 # Submits $1 and waits; prints Apple's log and stops if it isn't accepted.
@@ -100,8 +154,24 @@ spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg
 # Published beside the disk image; `shasum -a 256 -c` checks a download against it.
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
 
+# The appcast: one item, for this release, signed with the private key in the login keychain
+# (after stapling, which changes the disk image). Attached to the GitHub release, it's what the
+# app's feed URL (…/releases/latest/download/appcast.xml) serves.
+echo "Signing the disk image for Sparkle and writing the appcast…"
+signature=$("$sparkle_bin/sign_update" -p "$dmg")
+"$sparkle_bin/sign_update" --verify "$dmg" "$signature" > /dev/null \
+  || { echo "sign_update couldn't verify its own signature of $dmg" >&2; exit 1; }
+swift build -q -c release --package-path Packages/RightClickEntriesCore --product make-appcast
+make_appcast=$(swift build -c release --package-path Packages/RightClickEntriesCore --show-bin-path)/make-appcast
+appcast_args=(--short-version "$version" --version "$build"
+  --minimum-system-version "$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$info")"
+  --url "https://github.com/sarvagnan/$APP_NAME/releases/download/v$version/$(basename "$dmg")"
+  --length "$(stat -f %z "$dmg")" --ed-signature "$signature" --output "$out/appcast.xml")
+[ -z "$notes" ] || appcast_args+=(--notes "$notes")
+"$make_appcast" "${appcast_args[@]}"
+
 if [ "$trial" = 0 ]; then
   git tag -a "v$version" -m "$APP_NAME $version (build $build)"
   echo "Tagged v$version."
 fi
-echo "Done: $dmg"
+echo "Done: $dmg, $dmg.sha256 and $out/appcast.xml"
