@@ -94,6 +94,26 @@ The `AppStore Debug` and `AppStore Release` configurations (scheme `RightClickEn
 - Scripts run from `~/Library/Application Scripts/com.sarvagnan.RightClickEntries` through `NSUserScriptTask` (`UserScriptRunner`), with the selected paths as arguments. Shell and Python scripts need a `#!` line and execute permission. JavaScript must be saved from Script Editor as a compiled script (`.scpt`): macOS won't open a `.jxa` text file this way, and the output window says so. Automator workflows get the paths as text.
 - Left out: the Finder Selection menu and the global shortcuts that read Finder's selection (Apple Events), administrator actions (App Review Guideline 2.4.5(v)), outside compare tools, and Homebrew's 7-Zip (so 7z and password-protected archives).
 
+### Submitting to the App Store
+
+`AppStore Release` uses automatic signing, so Xcode registers the App IDs, makes the provisioning profiles and signs for the store with Apple's cloud-managed distribution certificate. The App Group's team-ID form needs no registration on macOS. Every other configuration stays manually signed.
+
+What App Store Connect asks of the build is already in it, and `scripts/edition-build-phase.sh` fails any App Store build that lacks it:
+
+- privacy manifests for the app and the extension (`App/PrivacyInfo.xcprivacy`, `Extension/PrivacyInfo.xcprivacy`): no tracking, no collected data, and the reasons for the file-timestamp, boot-time and `UserDefaults` APIs;
+- the category (`LSApplicationCategoryType`, Utilities);
+- `ITSAppUsesNonExemptEncryption` = `false` (the app uses only the system's HTTPS), so uploads skip the export-compliance question.
+
+To submit:
+
+1. Xcode ▸ Settings ▸ Accounts: sign in with the team's Apple ID.
+2. In [App Store Connect](https://appstoreconnect.apple.com), create the app with bundle ID `com.sarvagnan.RightClickEntries` (it appears in the list once Xcode has registered it, or register it under Certificates, Identifiers & Profiles first). Fill in the listing, screenshots, privacy answers ("Data Not Collected"), pricing and age rating.
+3. Run `xcodegen generate`, open `RightClickEntries.xcodeproj`, pick the `RightClickEntries AppStore` scheme and choose Product ▸ Archive (it archives `AppStore Release`).
+4. In the Organizer, choose Distribute App ▸ App Store Connect ▸ Distribute. Xcode validates, signs and uploads it.
+5. Once the build has processed, add it to the version in App Store Connect, write the review notes (what the Finder extension does and how to turn it on in System Settings) and submit for review.
+
+The version and build number come from `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`, shared with the GitHub edition. Each upload needs a build number App Store Connect hasn't seen.
+
 ## Updates
 
 The GitHub edition updates itself with [Sparkle](https://sparkle-project.org) 2, added with SwiftPM in `project.yml`. The App Store edition must not contain it, so:

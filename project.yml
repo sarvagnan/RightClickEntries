@@ -45,6 +45,11 @@ settings:
       RCE_APP_GROUP: KWC2STWM87.com.sarvagnan.RightClickEntries
     AppStore Release:
       RCE_APP_GROUP: KWC2STWM87.com.sarvagnan.RightClickEntries
+      # Archived in Xcode (scheme RightClickEntries AppStore, Product ▸ Archive) and uploaded with
+      # Distribute App: Xcode registers the App IDs, makes the profiles and signs for the store
+      # with Apple's cloud-managed distribution certificate. The app group uses the team-ID form,
+      # which macOS doesn't need registered. Everything else stays manually signed.
+      CODE_SIGN_STYLE: Automatic
 
 packages:
   RightClickEntriesCore:
@@ -72,6 +77,10 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleName: RightClickEntries
         RightClickEntriesAppGroup: $(RCE_APP_GROUP)
+        # App Store Connect requires a category; standard encryption only (HTTPS through the
+        # system), so uploads skip the export-compliance question.
+        LSApplicationCategoryType: public.app-category.utilities
+        ITSAppUsesNonExemptEncryption: false
         NSAppleEventsUsageDescription: RightClickEntries asks Finder which items are selected when you choose a command from its Finder Selection menu or press one of its keyboard shortcuts.
         NSServices:
           - NSMenuItem: { default: "RightClickEntries: Copy POSIX Path" }
@@ -138,6 +147,10 @@ targets:
         script: scripts/edition-build-phase.sh
         shell: /bin/bash
         basedOnDependencyAnalysis: false
+        # Without inputs Xcode may start the phase while it's still copying these in.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/Sparkle.framework
+          - $(TARGET_BUILD_DIR)/$(PLUGINS_FOLDER_PATH)/RightClickEntriesExtension.appex
 
   RightClickEntriesExtension:
     type: app-extension

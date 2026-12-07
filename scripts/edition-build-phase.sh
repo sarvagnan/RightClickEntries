@@ -8,7 +8,8 @@
 #   App Store configurations (RCE_APP_GROUP set): no Sparkle code is compiled (no RCE_SPARKLE),
 #   -dead_strip_dylibs drops the unused load command, and this phase deletes the embedded
 #   Sparkle.framework and Sparkle's Info.plist keys. It then fails the build if the app still
-#   names Sparkle anywhere, so a mistake can't reach App Review.
+#   names Sparkle anywhere, so a mistake can't reach App Review, or if the privacy manifests,
+#   the category or the encryption declaration App Store Connect asks for are missing.
 #
 #   Developer ID configurations: the app isn't sandboxed, so Sparkle's XPC services aren't used;
 #   they're removed. Sparkle ships its helpers (Autoupdate, Updater.app) signed ad hoc, and Xcode
@@ -49,6 +50,14 @@ if [ -n "${RCE_APP_GROUP:-}" ]; then
     keys=$(/usr/libexec/PlistBuddy -c Print "$info")
     [[ $keys != *"SUFeedURL"* && $keys != *"SUPublicEDKey"* ]] || fail "Sparkle keys are still in $info"
     echo "App Store edition: no Sparkle framework, load command or Info.plist keys"
+    # What App Store Connect asks of every upload.
+    for manifest in "$app/Contents/Resources/PrivacyInfo.xcprivacy" \
+                    "$app/Contents/PlugIns/RightClickEntriesExtension.appex/Contents/Resources/PrivacyInfo.xcprivacy"; do
+        [ -f "$manifest" ] || fail "No privacy manifest at $manifest"
+    done
+    [[ $keys == *"LSApplicationCategoryType = public.app-category."* ]] || fail "No App Store category (LSApplicationCategoryType) in $info"
+    [[ $keys == *"ITSAppUsesNonExemptEncryption = false"* ]] || fail "ITSAppUsesNonExemptEncryption isn't false in $info"
+    echo "App Store edition: privacy manifests, category and encryption declaration in place"
     exit 0
 fi
 
