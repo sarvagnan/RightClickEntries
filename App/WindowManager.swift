@@ -5,7 +5,7 @@ import SwiftUI
 /// always alive to call `openWindow` from, so commands open windows this way.
 ///
 /// While any window or alert is up, the app becomes a regular app (Dock icon, ⌘-Tab), and
-/// goes back to menu-bar-only once the last one has closed and the user moves to another app.
+/// goes back to menu-bar-only once the last one has closed.
 @MainActor
 final class WindowManager: NSObject, NSWindowDelegate {
     private var windows: [String: NSWindow] = [:]
@@ -29,6 +29,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         defer {
             alerts -= 1
             updateActivationPolicy()
+            if wantsMenuBarOnly { leaveOnceNothingIsOpen() }
         }
         return await withCheckedContinuation { continuation in
             RunLoop.main.perform {
@@ -48,21 +49,42 @@ final class WindowManager: NSObject, NSWindowDelegate {
                 MainActor.assumeIsolated { self?.updateActivationPolicy() }
             }
         }
+        // Anything that brings the app forward again (an alert, a folder panel) shows it.
+        NotificationCenter.default.addObserver(forName: NSApplication.willBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if NSApp.isHidden { NSApp.unhideWithoutActivation() } }
+        }
     }
 
     /// Menu-bar-only unless a window or alert is open, or General ▸ Keep in Dock is on.
     ///
-    /// Going menu-bar-only waits until the user leaves the app. After the last window closes
-    /// the app stays active with its menu bar, like any Mac app whose last window is closed.
-    /// Switching while it's active would make macOS bring the next app forward at once, while
-    /// the closing window is still on screen, so the window drops behind other apps' windows
-    /// before it disappears.
+    /// Going menu-bar-only waits until the app isn't active. Switching while it's active would
+    /// make macOS bring the next app forward at once, while a closing window is still on screen,
+    /// so the window drops behind other apps' windows before it disappears.
     func updateActivationPolicy() {
-        let inDock = UserDefaults.standard.bool(forKey: "keepsInDock")
-        if windows.isEmpty, alerts == 0, !inDock {
-            if !NSApp.isActive { NSApp.setActivationPolicy(.accessory) }
+        if wantsMenuBarOnly {
+            guard !NSApp.isActive else { return }
+            NSApp.setActivationPolicy(.accessory)
+            // Hidden only to hand the focus on; see leaveOnceNothingIsOpen().
+            if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         } else {
             NSApp.setActivationPolicy(.regular)
+        }
+    }
+
+    private var wantsMenuBarOnly: Bool {
+        windows.isEmpty && alerts == 0 && !UserDefaults.standard.bool(forKey: "keepsInDock")
+    }
+
+    /// Closing the last window or alert closes the app as far as the user can tell: once it's
+    /// off screen, the app hides, so macOS brings the next app forward, and the Dock icon goes
+    /// when the app resigns (see init). Hiding first rather than switching to menu-bar-only
+    /// keeps the window from dropping behind other apps' windows on its way out.
+    private func leaveOnceNothingIsOpen() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.wantsMenuBarOnly, NSApp.isActive else { return }
+                NSApp.hide(nil)
+            }
         }
     }
 
@@ -77,6 +99,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
                              onClose: (@MainActor () -> Void)? = nil,
                              @ViewBuilder content: () -> Content) {
         defer { updateActivationPolicy() }
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if takesFocus { NSApp.activate() }
         if let window = windows[id] {
             if takesFocus { window.makeKeyAndOrderFront(nil) }
@@ -213,6 +236,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         defer {
             alerts -= 1
             updateActivationPolicy()
+            if wantsMenuBarOnly { leaveOnceNothingIsOpen() }
         }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -358,5 +382,6 @@ final class WindowManager: NSObject, NSWindowDelegate {
         AppModel.current?.windowCommands[id] = nil
         if AppModel.current?.keyWindowID == id { AppModel.current?.keyWindowID = nil }
         updateActivationPolicy()
+        if wantsMenuBarOnly { leaveOnceNothingIsOpen() }
     }
 }

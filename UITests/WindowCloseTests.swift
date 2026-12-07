@@ -1,9 +1,9 @@
 import AppKit
 import XCTest
 
-/// Closing the app's last window must not drop it behind other apps' windows on its way out:
-/// the app stays active, like any Mac app whose last window is closed, and goes
-/// menu-bar-only once the user moves to another app, without the menu bar sliding. Background
+/// Closing the app's last window closes the app as far as the user can tell: the next app comes
+/// forward and the Dock icon goes. On its way out the window must not drop behind other apps'
+/// windows, and the menu bar must not slide. Background
 /// threads sample the window server's on-screen list while it happens, so a glitch that lasts
 /// a few frames still shows up.
 @MainActor
@@ -21,7 +21,7 @@ final class WindowCloseTests: XCTestCase, FinderDriving {
         finder.typeKey("w", modifierFlags: [.command, .option])
     }
 
-    func testW01_closingTheLastWindowKeepsItInFrontUntilYouLeave() throws {
+    func testW01_closingTheLastWindowLeavesTheDockWithoutDroppingBehind() throws {
         // Another app's window behind the host's.
         openFolder(FinderMenuTests.fixtures)
         host.launchArguments = ["-RightClickEntries.openSection", "scripts"]
@@ -41,32 +41,34 @@ final class WindowCloseTests: XCTestCase, FinderDriving {
         XCTAssertGreaterThan(result.onScreen, 0, "The sampler never saw the window")
         XCTAssertEqual(result.behind, 0,
                        "The window was behind \(result.above) in \(result.behind) of \(result.onScreen) samples before it disappeared")
-        // Still the active app, with its Dock icon, until the user moves on.
-        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, pid)
-        XCTAssertEqual(hostActivationPolicy, .regular)
-
-        finder.activate()
+        // The next app is in front and the Dock icon is gone, without the user doing anything.
         let menuBarOnly = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
             MainActor.assumeIsolated { hostActivationPolicy == .accessory }
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [menuBarOnly], timeout: 5), .completed, "The app kept its Dock icon after the user left it")
+        XCTAssertEqual(XCTWaiter.wait(for: [menuBarOnly], timeout: 5), .completed, "The app kept its Dock icon after its last window closed")
+        XCTAssertNotEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, pid, "The app stayed in front")
+        let app = try XCTUnwrap(NSRunningApplication(processIdentifier: pid))
+        XCTAssertFalse(app.isHidden, "The app should be hidden only while it hands the focus on")
+
+        // Opening it again (as from the Dock or Spotlight) shows its window as usual.
+        NSWorkspace.shared.openApplication(at: try XCTUnwrap(app.bundleURL), configuration: NSWorkspace.OpenConfiguration())
+        XCTAssertTrue(hostWindow("main").waitForExistence(timeout: 10), "Reopening the app didn't show its window")
     }
 
-    func testW02_leavingAfterClosingDoesNotSlideTheMenuBar() throws {
+    func testW02_closingTheLastWindowDoesNotSlideTheMenuBar() throws {
         openFolder(FinderMenuTests.fixtures)
         host.launchArguments = ["-RightClickEntries.openSection", "scripts"]
         host.launch()
         let window = hostWindow("main")
         host.activate()
-        window.buttons[XCUIIdentifierCloseWindow].click()
-        sleep(1)
-        let pid = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: FinderMenuTests.hostID).first?.processIdentifier)
-        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, pid)
+        let close = window.buttons[XCUIIdentifierCloseWindow]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let closeAt = close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
 
-        // Without waiting for XCUITest, so the sampler sees the switch as it happens.
+        // The sampler runs while the app hands the menu bar on by itself.
         let sampler = MenuBarSampler()
         sampler.start()
-        _ = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+        closeAt.click()
         sleep(3)
         let result = sampler.stop()
 
