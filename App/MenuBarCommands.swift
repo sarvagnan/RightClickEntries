@@ -147,10 +147,6 @@ private struct RuleCommands: View {
         // Items inside a submenu keep no icon setting.
         Button(item?.hideIcon == true ? "Show Icon in Finder’s Menu" : "Hide Icon in Finder’s Menu") { editor.toggleSelectedIcon() }
             .disabled(sheet != nil || item == nil || item?.item == .separator)
-        // The same as Option-dragging the item: a copy right after it.
-        Button("Duplicate Item") { if let sheet { sheet.duplicateSelected() } else { editor.duplicateSelectedItem() } }
-            .keyboardShortcut("d", modifiers: [.command, .shift])
-            .disabled(item == nil)
         Button("Remove Item") { if let sheet { sheet.removeSelected() } else { editor.removeSelectedItem() } }
             .disabled(item == nil)
         // The item's ⓘ: what the command does, in the Command Guide.

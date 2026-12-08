@@ -167,16 +167,6 @@ final class MenuEditorModel {
         }
     }
 
-    /// Rule ▸ Duplicate Item: a copy of the selected item, with its icon setting, right after
-    /// it (Option-drag does the same with the pointer).
-    func duplicateSelectedItem() {
-        guard let rule = selectedIndex, let index = selectedEntryIndex else { return }
-        let source = layout.rules[rule].entries[index]
-        let copy = LayoutEntry(source.item, hideIcon: source.hideIcon)
-        perform("Duplicate Item") { layout.rules[rule].entries.insert(copy, at: index + 1) }
-        selectedItem = copy.id
-    }
-
     func removeSelectedItem() {
         guard let rule = selectedIndex, let index = selectedEntryIndex else { return }
         let entries = layout.rules[rule].entries
@@ -849,7 +839,6 @@ private struct ItemList: View {
                     emphasized: focused != nil,
                     editSubmenu: { editingSubmenu = entry.id },
                     move: { move(entry.id, by: $0) },
-                    duplicate: { duplicate(entry.id) },
                     // Items in a submenu keep no icon setting, so the sheet doesn't offer it.
                     toggleIcon: model == nil ? nil : { toggleIcon(entry.id) },
                     remove: { remove(entry.id) })
@@ -886,14 +875,14 @@ private struct ItemList: View {
                     defer { dragging = nil; dropTarget = nil }
                     guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
                     guard let placed = drop(id, onto: entry.id) else { return false }
-                    select(placed)  // the moved (or copied) item is the selection, as after Move Item Up/Down
+                    select(placed)  // the moved item is the selection, as after Move Item Up/Down
                     return true
                 } isTargeted: { over in
                     if over { dropTarget = entry.id } else if dropTarget == entry.id { dropTarget = nil }
                 }
                 // Where the item will land: above the row, or below it when moving an item down.
                 .overlay(alignment: insertionEdge(at: entry.id)) {
-                    if dropTarget == entry.id, dragging != entry.id || NSEvent.modifierFlags.contains(.option) {
+                    if dropTarget == entry.id, dragging != entry.id {
                         Capsule().fill(Color.accentColor).frame(height: 3).padding(.horizontal, 4)
                             .offset(y: insertionEdge(at: entry.id) == .top ? -2 : 2)
                             .accessibilityHidden(true)
@@ -923,10 +912,9 @@ private struct ItemList: View {
 
     private struct SubmenuID: Identifiable { let id: LayoutEntry.ID }
 
-    /// A moved item lands after a row below it and before a row above it; a copy (Option)
-    /// always goes before the row.
+    /// A moved item lands after a row below it and before a row above it.
     private func insertionEdge(at target: LayoutEntry.ID) -> Alignment {
-        guard !NSEvent.modifierFlags.contains(.option), let dragging,
+        guard let dragging,
               let from = entries.firstIndex(where: { $0.id == dragging }),
               let to = entries.firstIndex(where: { $0.id == target }), from < to else { return .top }
         return .bottom
@@ -952,30 +940,16 @@ private struct ItemList: View {
         change(entries[index].hideIcon ? "Show Icon" : "Hide Icon") { entries[index].hideIcon.toggle() }
     }
 
-    private func duplicate(_ id: LayoutEntry.ID) {
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        let copy = LayoutEntry(entries[index].item, hideIcon: entries[index].hideIcon)
-        change("Duplicate Item") { entries.insert(copy, at: index + 1) }
-        select(copy.id)
-    }
-
     private func remove(_ id: LayoutEntry.ID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         change("Remove \(title(of: entries[index].item))") { entries.remove(at: index) }
         if selection == id { selection = entries.indices.contains(index) ? entries[index].id : entries.last?.id }
     }
 
-    /// Moves the dragged item to where `target` is, or with Option held, puts a copy there,
-    /// as in Finder. Returns the item now at the drop point.
+    /// Moves the dragged item to where `target` is. Returns the moved item.
     private func drop(_ id: LayoutEntry.ID, onto target: LayoutEntry.ID) -> LayoutEntry.ID? {
-        guard let from = entries.firstIndex(where: { $0.id == id }),
+        guard id != target, let from = entries.firstIndex(where: { $0.id == id }),
               let to = entries.firstIndex(where: { $0.id == target }) else { return nil }
-        if NSEvent.modifierFlags.contains(.option) {
-            let copy = LayoutEntry(entries[from].item, hideIcon: entries[from].hideIcon)
-            change("Copy Item") { entries.insert(copy, at: to) }
-            return copy.id
-        }
-        guard id != target else { return nil }
         change("Move Item") {
             let entry = entries.remove(at: from)
             entries.insert(entry, at: to)
@@ -990,7 +964,6 @@ private struct ItemRow: View {
     let emphasized: Bool
     let editSubmenu: () -> Void
     let move: (Int) -> Void
-    let duplicate: () -> Void
     let toggleIcon: (() -> Void)?
     let remove: () -> Void
     @State private var explaining = false
@@ -1046,7 +1019,6 @@ private struct ItemRow: View {
         .contextMenu {
             Button("Move Up") { move(-1) }
             Button("Move Down") { move(1) }
-            Button("Duplicate", action: duplicate)
             if entry.item != .separator, let toggleIcon {
                 Button(entry.hideIcon ? "Show Icon in Finder’s Menu" : "Hide Icon in Finder’s Menu", action: toggleIcon)
             }
@@ -1113,13 +1085,6 @@ final class SubmenuSheet {
     func move(by offset: Int) {
         guard canMove(by: offset), let index = selectedIndex else { return }
         entries.swapAt(index, index + offset)
-    }
-
-    func duplicateSelected() {
-        guard let index = selectedIndex else { return }
-        let copy = LayoutEntry(entries[index].item)
-        entries.insert(copy, at: index + 1)
-        selection = copy.id
     }
 
     func removeSelected() {
