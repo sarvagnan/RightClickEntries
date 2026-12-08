@@ -201,6 +201,8 @@ final class ScriptOptions {
 /// Lists the scripts in the Scripts folder and edits each one’s options (its `.json` file).
 struct ScriptsPane: View {
     @State private var choosingSymbol = false
+    /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
+    @AppStorage(Editing.editorKey) private var editorPath = ""
     let app: AppModel
     @Environment(\.undoManager) private var undoManager
     /// Scripts is the main window's current section (panes stay alive while hidden).
@@ -495,6 +497,8 @@ struct ScriptsPane: View {
 /// One script’s options, saved to `<script file>.json` as they change.
 struct ScriptEditor: View {
     static let defaultSymbol = "chevron.left.forwardslash.chevron.right"
+    /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
+    @AppStorage(Editing.editorKey) private var editorPath = ""
 
     let app: AppModel
     let script: Script

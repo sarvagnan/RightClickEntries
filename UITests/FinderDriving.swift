@@ -52,6 +52,25 @@ extension FinderDriving {
         return finder.menuItems.matching(predicate).firstMatch.exists
     }
 
+    /// Opens Settings from `window` on `tab`. Settings reopens on the tab last used, so it
+    /// switches when needed.
+    func openSettings(_ tab: String, from window: XCUIElement) -> XCUIElement {
+        host.activate()
+        window.typeKey(",", modifierFlags: .command)
+        let settings = host.windows["settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15), "Settings didn't open")
+        if settings.title != tab { settings.toolbars.buttons[tab].click() }
+        return hostWindow(tab)
+    }
+
+    /// The App Store edition asks for a folder the first time a command works in it; allow it.
+    /// (In the throwaway VM only.)
+    func allowFolderAccessIfAsked() {
+        guard ProcessInfo.processInfo.environment["FT_EDITION"] == "appstore" else { return }
+        let allow = host.buttons["Allow Access"].firstMatch
+        if allow.waitForExistence(timeout: 8) { allow.click() }
+    }
+
     func hostWindow(_ title: String) -> XCUIElement {
         let window = host.windows[title]
         if !window.waitForExistence(timeout: 15) {

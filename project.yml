@@ -147,9 +147,12 @@ targets:
         script: scripts/edition-build-phase.sh
         shell: /bin/bash
         basedOnDependencyAnalysis: false
-        # Without inputs Xcode may start the phase while it's still copying these in.
+        # Without inputs Xcode may start the phase while it's still copying these in. The
+        # framework's signature is the last thing written to it (when signing), so the phase
+        # waits for that, not just the copy.
         inputFiles:
           - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/Sparkle.framework
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/Sparkle.framework/Versions/B/_CodeSignature
           - $(TARGET_BUILD_DIR)/$(PLUGINS_FOLDER_PATH)/RightClickEntriesExtension.appex
 
   RightClickEntriesExtension:

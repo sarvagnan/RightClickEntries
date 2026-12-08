@@ -743,7 +743,7 @@ private struct AddItemMenu: View {
     }
 
     private func chooseApp() {
-        if let app = ConfigPublisher.chooseApp(prompt: "Add") { add(.app(app)) }
+        Task { if let app = await ConfigPublisher.chooseApp(prompt: "Add") { add(.app(app)) } }
     }
 }
 

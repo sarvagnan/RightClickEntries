@@ -100,14 +100,21 @@ final class ConfigPublisher {
         editorList().menuPaths(known: knownEditorPaths(), exists: appExists).compactMap(app(at:))
     }
 
-    /// Asks for any app, for Add ▸ App… and Settings' Other…. Nil if cancelled.
-    static func chooseApp(prompt: String, message: String? = nil) -> AppRef? {
+    /// Asks for any app, for Add ▸ App… and Settings' Other… and Add App…, as a sheet on the
+    /// window in front. Nil if cancelled.
+    static func chooseApp(prompt: String, message: String? = nil) async -> AppRef? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(filePath: "/Applications")
         panel.prompt = prompt
         if let message { panel.message = message }
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        let response: NSApplication.ModalResponse
+        if let window = NSApp.keyWindow {
+            response = await panel.beginSheetModal(for: window)
+        } else {
+            response = await withCheckedContinuation { continuation in panel.begin { continuation.resume(returning: $0) } }
+        }
+        guard response == .OK, let url = panel.url else { return nil }
         return app(at: url.path(percentEncoded: false))
     }
 

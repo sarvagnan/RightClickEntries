@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 /// The New File templates, as a grid of file icons: each file is one item in Finder’s
 /// New File menu, named after the file.
 struct TemplatesPane: View {
+    /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
+    @AppStorage(Editing.editorKey) private var editorPath = ""
     private struct PendingTemplate: Identifiable {
         struct ID: Hashable {
             let batch: UUID
@@ -854,16 +856,21 @@ struct GeneralSettings: View {
         Binding { path.wrappedValue } set: { if $0 == Self.other { choose() } else { path.wrappedValue = $0 } }
     }
 
+    // Tasks, so the panel opens once the pop-up menu has closed.
     private func chooseTerminal() {
-        guard let chosen = ConfigPublisher.chooseApp(prompt: "Choose", message: "Choose the app Open in Terminal opens folders in.") else { return }
-        if installed?.terminals.contains(where: { $0.path == chosen.path }) == false { installed?.terminals.append(chosen) }
-        terminalPath = chosen.path
+        Task {
+            guard let chosen = await ConfigPublisher.chooseApp(prompt: "Choose", message: "Choose the app Open in Terminal opens folders in.") else { return }
+            if installed?.terminals.contains(where: { $0.path == chosen.path }) == false { installed?.terminals.append(chosen) }
+            terminalPath = chosen.path
+        }
     }
 
     private func chooseEditor() {
-        guard let chosen = ConfigPublisher.chooseApp(prompt: "Choose", message: "Choose the app scripts and templates open in.") else { return }
-        if installed?.editors.contains(where: { $0.path == chosen.path }) == false { installed?.editors.append(chosen) }
-        editorPath = chosen.path
+        Task {
+            guard let chosen = await ConfigPublisher.chooseApp(prompt: "Choose", message: "Choose the app scripts and templates open in.") else { return }
+            if installed?.editors.contains(where: { $0.path == chosen.path }) == false { installed?.editors.append(chosen) }
+            editorPath = chosen.path
+        }
     }
 
     private func setOpensAtLogin(_ on: Bool) {
@@ -906,8 +913,9 @@ private struct OpenInEditorSection: View {
     let changed: () -> Void
     @State private var list = ConfigPublisher.editorList()
     @State private var rows: [Row] = []
-    /// The row a dragged app would land in front of; "" for the end.
+    /// The row a dragged app would land beside; "" for the end.
     @State private var dropTarget: String?
+    @State private var dragging: String?
     @State private var confirmingReset = false
 
     private struct Row: Identifiable {
@@ -952,9 +960,7 @@ private struct OpenInEditorSection: View {
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(Color.secondaryText)
                 .accessibilityHidden(true)
-            Image(nsImage: NSWorkspace.shared.icon(forFile: row.app.path))
-                .resizable()
-                .frame(width: 20, height: 20)
+            FileIcon(url: URL(filePath: row.app.path), size: 20)
                 .accessibilityHidden(true)
             Toggle(isOn: Binding(get: { row.isOn }, set: { on in edit { $0.setOn(on, for: row.id, known: known, exists: ConfigPublisher.appExists) } })) {
                 Text(name).foregroundStyle(row.isOn ? Color.primary : Color.secondaryText)
@@ -973,17 +979,29 @@ private struct OpenInEditorSection: View {
             .accessibilityLabel("Remove \(name)")
             .accessibilityIdentifier("open-in-editor-remove-\(name)")
         }
-        .overlay(alignment: .top) { dropLine(for: row.id) }
+        .overlay(alignment: insertionEdge(at: row.id)) { dropLine(for: row.id) }
+        // A container, so the switch and Remove keep their own identifiers.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("open-in-editor-row-\(name)")
-        .draggable(row.id) { Label(name, systemImage: "line.3.horizontal").padding(4) }
+        .draggable(row.id) {
+            Label(name, systemImage: "line.3.horizontal").padding(4).onAppear { dragging = row.id }
+        }
         .dropDestination(for: String.self) { paths, _ in drop(paths, before: row.id) } isTargeted: { target(row.id, $0) }
     }
 
-    /// Where a dragged row would land.
+    /// Where a dragged row would land: above the row, or below it when moving down.
     @ViewBuilder private func dropLine(for id: String) -> some View {
-        if dropTarget == id {
-            Rectangle().fill(Color.accentColor).frame(height: 2).offset(y: -6).accessibilityHidden(true)
+        if dropTarget == id, dragging != id {
+            Capsule().fill(Color.accentColor).frame(height: 3)
+                .offset(y: insertionEdge(at: id) == .top ? -6 : 6)
+                .accessibilityHidden(true)
         }
+    }
+
+    private func insertionEdge(at target: String) -> Alignment {
+        guard let dragging, let from = rows.firstIndex(where: { $0.id == dragging }),
+              let to = rows.firstIndex(where: { $0.id == target }), from < to else { return .top }
+        return .bottom
     }
 
     private func target(_ id: String, _ isTargeted: Bool) {
@@ -994,11 +1012,16 @@ private struct OpenInEditorSection: View {
         }
     }
 
-    /// Only this list's own rows can be dropped here.
+    /// Only this list's own rows can be dropped here. Dropped on a row further down, an app
+    /// lands below it; further up, above it.
     private func drop(_ paths: [String], before target: String?) -> Bool {
-        dropTarget = nil
-        guard let path = paths.first, rows.contains(where: { $0.id == path }) else { return false }
-        edit { $0.move(path, before: target, known: known, exists: ConfigPublisher.appExists) }
+        defer { dropTarget = nil; dragging = nil }
+        guard let path = paths.first, let from = rows.firstIndex(where: { $0.id == path }) else { return false }
+        var before = target
+        if let target, let to = rows.firstIndex(where: { $0.id == target }), from < to {
+            before = rows.indices.contains(to + 1) ? rows[to + 1].id : nil
+        }
+        edit { $0.move(path, before: before, known: known, exists: ConfigPublisher.appExists) }
         return true
     }
 
@@ -1016,8 +1039,10 @@ private struct OpenInEditorSection: View {
     }
 
     private func add() {
-        guard let chosen = ConfigPublisher.chooseApp(prompt: "Add", message: "Choose an app for Finder’s Open in Editor submenu.") else { return }
-        edit { $0.add(chosen.path, known: known, exists: ConfigPublisher.appExists) }
+        Task {
+            guard let chosen = await ConfigPublisher.chooseApp(prompt: "Add", message: "Choose an app for Finder’s Open in Editor submenu.") else { return }
+            edit { $0.add(chosen.path, known: known, exists: ConfigPublisher.appExists) }
+        }
     }
 
     private func edit(_ change: (inout EditorList) -> Void) {

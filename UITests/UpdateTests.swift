@@ -59,8 +59,7 @@ final class UpdateTests: XCTestCase, FinderDriving {
         main.typeKey(.escape, modifierFlags: [])
 
         // Settings ▸ General.
-        main.typeKey(",", modifierFlags: .command)
-        let settings = hostWindow("General")
+        let settings = openSettings("General", from: main)
         XCTAssertTrue(settings.staticTexts["Open at login"].waitForExistence(timeout: 5))
         let toggle = settings.descendants(matching: .any)["automatic-update-checks"].firstMatch
         if hasUpdater {

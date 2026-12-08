@@ -264,6 +264,8 @@ private struct ScriptOptionCommands: View {
 /// File: new items, the selected script or template, and the folders.
 private struct FileMenuItems: View {
     let app: AppModel
+    /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
+    @AppStorage(Editing.editorKey) private var editorPath = ""
     /// A script or template is selected in its own section.
     private var hasFileSelection: Bool {
         (app.section == .scripts && app.scriptSelection != nil) || (app.section == .templates && app.templateSelection != nil)

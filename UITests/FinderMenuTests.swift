@@ -621,31 +621,29 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     }
 
     /// Settings ▸ General: Other… picks any app for Open in Terminal and for editing scripts, and
-    /// the Open in Editor list takes an added app, a new order and a switched-off editor, which
-    /// Finder's menu follows. Remove and Reset put things back.
+    /// the Open in Editor list takes an added app and a switched-off editor, which Finder's menu
+    /// follows. Remove and Reset put things back.
     func test98_otherAppsAndOpenInEditorList() throws {
         let other = "/System/Applications/Utilities/Script Editor.app"
         let main = openMain("menu")
-        main.typeKey(",", modifierFlags: .command)
-        var general = hostWindow("General")
+        var general = openSettings("General", from: main)
         for picker in ["terminal-app", "editor-app"] {
             pick("Other…", in: picker, of: general)
-            chooseInPanel(other, button: "Choose")
+            chooseInPanel(other, button: "Choose", on: general)
             let chosen = general.descendants(matching: .any)[picker].firstMatch
             XCTAssertTrue(chosen.waitForExistence(timeout: 5))
             XCTAssertEqual(chosen.value as? String, "Script Editor", "\(picker) doesn't show the app chosen with Other…")
         }
 
-        // Open in Editor: add Script Editor, drag it to the top, turn TextEdit off.
+        // Open in Editor: add Script Editor and turn TextEdit off. (Dragging to reorder isn't
+        // tested here: XCUITest's synthesized drags don't start a SwiftUI drag session in the VM.
+        // EditorListTests covers the order.)
         general.descendants(matching: .any)["open-in-editor-add"].firstMatch.click()
-        chooseInPanel(other, button: "Add")
+        chooseInPanel(other, button: "Add", on: general)
         let added = general.descendants(matching: .any)["open-in-editor-row-Script Editor"].firstMatch
         let first = general.descendants(matching: .any)["open-in-editor-row-TextEdit"].firstMatch
         XCTAssertTrue(added.waitForExistence(timeout: 5), "Add App… didn't add Script Editor")
         XCTAssertGreaterThan(added.frame.minY, first.frame.minY, "An added app should go to the end")
-        added.click(forDuration: 0.6, thenDragTo: first)
-        sleep(1)
-        XCTAssertLessThan(added.frame.minY, first.frame.minY, "Dragging Script Editor onto TextEdit didn't move it up")
         let textEdit = general.switches["open-in-editor-TextEdit"].firstMatch
         textEdit.click()
         XCTAssertEqual(textEdit.value as? Int, 0)
@@ -658,7 +656,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
 
         let scriptEditor = XCUIApplication(bundleIdentifier: "com.apple.ScriptEditor2")
         emptySpace(in: openFolder(Self.roomy)).rightClick()
-        choose("Open in Terminal")
+        choose("Open in Script Editor")  // Open in Terminal takes the chosen app's name
+        allowFolderAccessIfAsked()
         XCTAssertTrue(scriptEditor.wait(for: .runningForeground, timeout: 15), "Open in Terminal didn't use the app chosen with Other…")
         scriptEditor.terminate()
         let file = item(named: "abc.txt", in: openFolder(Self.fixtures))
@@ -669,19 +668,17 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let listed = menuItem("Script Editor")
         let editors = finder.menuItems.matching(NSPredicate(format: "identifier == 'executePlugInCommand:' AND title != 'Script Editor'"))
         XCTAssertFalse(editors["TextEdit"].exists, "TextEdit is switched off but still in Open in Editor")
-        let below = editors.allElementsBoundByIndex.filter { abs($0.frame.minX - listed.frame.minX) < 2 }
-        XCTAssertTrue(below.allSatisfy { $0.frame.minY > listed.frame.minY }, "Script Editor should be first in Open in Editor")
         clickSubmenuItem(listed, openedFrom: submenu)
+        allowFolderAccessIfAsked()
         XCTAssertTrue(scriptEditor.wait(for: .runningForeground, timeout: 15), "Open in Editor didn't open the added app")
         scriptEditor.terminate()
 
         // Remove, then Reset back to the editors found on this Mac.
-        main.typeKey(",", modifierFlags: .command)
-        general = hostWindow("General")
+        general = openSettings("General", from: main)
         general.descendants(matching: .any)["open-in-editor-remove-Script Editor"].firstMatch.click()
         XCTAssertTrue(added.waitForNonExistence(timeout: 5), "Remove left Script Editor in the list")
         general.descendants(matching: .any)["open-in-editor-reset"].firstMatch.click()
-        let confirm = host.buttons.matching(NSPredicate(format: "title == 'Reset' AND identifier != 'open-in-editor-reset'")).firstMatch
+        let confirm = general.sheets.firstMatch.buttons["Reset"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Reset didn't ask first")
         confirm.click()
         XCTAssertTrue(general.switches["open-in-editor-TextEdit"].firstMatch.waitForExistence(timeout: 5))
@@ -701,17 +698,18 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         item.click()
     }
 
-    /// Picks `path` in the open panel that's up, with Go to Folder.
-    private func chooseInPanel(_ path: String, button: String) {
-        let panel = host.dialogs.firstMatch.waitForExistence(timeout: 5) ? host.dialogs.firstMatch : host.windows.firstMatch
-        XCTAssertTrue(panel.waitForExistence(timeout: 10), "No app picker")
-        panel.typeKey("g", modifierFlags: [.command, .shift])
+    /// Picks `path` with Go to Folder in the open panel that's a sheet on `window`.
+    private func chooseInPanel(_ path: String, button: String, on window: XCUIElement) {
+        let sheet = window.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "No app picker")
+        sheet.typeKey("g", modifierFlags: [.command, .shift])
         let field = host.textFields.matching(NSPredicate(format: "value BEGINSWITH '/' OR placeholderValue != nil")).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeKey("a", modifierFlags: .command)
         field.typeText("\(path)\r")
         sleep(1)
-        host.buttons[button].firstMatch.click()
+        sheet.buttons[button].firstMatch.click()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "The app picker didn't close")
     }
 
     func test96_setupTreatsFullDiskAccessAsOptional() throws {
@@ -767,8 +765,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         host.menuItems["Reset Finder Menu to Standard"].click()
         XCTAssertTrue(main.staticTexts["New Rule"].waitForNonExistence(timeout: 5), "Reset didn’t remove the new rule")
         // Settings is its own window, with General and Shortcuts tabs.
-        main.typeKey(",", modifierFlags: .command)
-        let settings = hostWindow("General")
+        let settings = openSettings("General", from: main)
         XCTAssertTrue(settings.staticTexts["Open at login"].waitForExistence(timeout: 5), "Settings didn’t open at General")
         settings.toolbars.buttons["Shortcuts"].click()
         XCTAssertTrue(host.windows["Shortcuts"].waitForExistence(timeout: 5), "No Shortcuts tab")
