@@ -35,9 +35,17 @@ struct RightClickEntriesApp: App {
         } label: {
             let needsAttention = app?.needsAttention == true
             let isBusy = app?.isBusy == true
-            Image(systemName: needsAttention ? "exclamationmark.triangle"
-                : isBusy ? "arrow.triangle.2.circlepath" : "folder.badge.gearshape")
-                .accessibilityLabel(needsAttention ? "RightClickEntries needs attention"
+            // The app's own glyph (scripts/make-icons.py) at rest; system symbols for the other states.
+            Group {
+                if needsAttention {
+                    Image(systemName: "exclamationmark.triangle")
+                } else if isBusy {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                } else {
+                    Image("MenuBarIcon")
+                }
+            }
+            .accessibilityLabel(needsAttention ? "RightClickEntries needs attention"
                     : isBusy ? "RightClickEntries is working" : "RightClickEntries")
         }
         .commands { MenuBarCommands(app: app) }

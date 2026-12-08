@@ -327,6 +327,41 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCTAssertTrue(item(named: "zip-me.txt", in: window).exists)
     }
 
+    func test17b_appIconAndMenuBarIcon() throws {
+        // The menu bar item shows the app's own glyph, not an empty button.
+        let statusItem = host.statusItems.firstMatch
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 5), "No menu bar item")
+        XCTAssertGreaterThanOrEqual(statusItem.frame.width, 16, "The menu bar item has no icon")
+        screenshot(statusItem, "Menu bar icon")
+
+        // The layered app icon, as the system draws it in light and dark.
+        let app = try XCTUnwrap(NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.hostID))
+        let icon = NSWorkspace.shared.icon(forFile: app.path)
+        let generic = NSWorkspace.shared.icon(for: .application)
+        func render(_ image: NSImage, _ appearance: NSAppearance.Name) -> NSBitmapImageRep {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+                image.draw(in: NSRect(x: 0, y: 0, width: 256, height: 256))
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            return rep
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let rep = render(icon, appearance)
+            let shot = XCTAttachment(data: rep.representation(using: .png, properties: [:])!, uniformTypeIdentifier: "public.png")
+            shot.name = "App icon (\(appearance.rawValue))"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        XCTAssertNotEqual(render(icon, .aqua).bitmapData.map { Data(bytes: $0, count: 256 * 256 * 4) },
+                          render(generic, .aqua).bitmapData.map { Data(bytes: $0, count: 256 * 256 * 4) },
+                          "The app shows the generic application icon")
+    }
+
     // MARK: Phase 3
 
     func test18_compareFolders() throws {

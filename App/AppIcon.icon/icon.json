@@ -1,0 +1,144 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "automatic-gradient": "srgb:0.16078,0.52941,0.96078,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "automatic-gradient": "srgb:0.13333,0.16863,0.23137,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "menu-Colour.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "menu-Dark.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "menu-Mono.svg"
+            }
+          ],
+          "name": "menu",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name": "Menu",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "details-Colour.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "details-Dark.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "details-Mono.svg"
+            }
+          ],
+          "name": "details",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "pressed-Colour.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "pressed-Dark.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "pressed-Mono.svg"
+            }
+          ],
+          "name": "pressed",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "glass": true,
+          "image-name-specializations": [
+            {
+              "value": "body-Colour.svg"
+            },
+            {
+              "appearance": "dark",
+              "value": "body-Dark.svg"
+            },
+            {
+              "appearance": "tinted",
+              "value": "body-Mono.svg"
+            }
+          ],
+          "name": "body",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name": "Mouse",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
