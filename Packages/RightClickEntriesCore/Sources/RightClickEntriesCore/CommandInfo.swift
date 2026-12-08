@@ -128,7 +128,7 @@ extension BuiltIn {
         case .openWith:
             CommandInfo(
                 summary: "Opens the selection in one of your text or code editors.",
-                details: "Lists the editors found on this Mac, such as TextEdit, VS Code, Zed and BBEdit. It opens files even when macOS doesn’t associate them with that editor.",
+                details: "Lists the apps turned on in Settings ▸ General ▸ Open in Editor, in that order: at first the editors found on this Mac, such as TextEdit, VS Code, Zed and BBEdit, and any app you add there. It opens files even when macOS doesn’t associate them with that editor.",
                 undo: "Nothing to undo.", needs: "A selection.")
         case .rename:
             CommandInfo(

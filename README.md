@@ -14,7 +14,7 @@ Requires macOS 27 or later.
 | **New File ▸** one entry per file in your Templates folder | items, empty space, toolbar |
 | **Make Symlink**: a symbolic link, which Terminal and command-line tools follow (Finder only makes aliases) | a selection |
 | **Open in Terminal**, in the terminal app you choose | everything |
-| **Open in Editor ▸** editors installed on your Mac | a selection |
+| **Open in Editor ▸** the editors you pick, in your order (at first, those installed on your Mac) | a selection |
 | **Batch Rename…** with rules, presets and a live preview | a selection |
 | **Change Dates…** created, modified, last opened and date added; Touch | a selection |
 | **Permissions…** owner, group, everyone, special bits, octal, recursive | a selection |
@@ -68,7 +68,7 @@ Open RightClickEntries from Applications, Spotlight, its menu bar item or its ow
 - **Setup:** health checks, such as whether the Finder extension is on, with fixes.
 - **Command Guide:** the help for every command.
 
-**Settings** (⌘,) has **General** (open at login, keep in Dock, the menu bar item, terminal, compare tool, editor, copy verification, updates) and **Shortcuts** (global keyboard shortcuts).
+**Settings** (⌘,) has **General** (open at login, keep in Dock, the menu bar item, terminal, compare tool, script editor, the apps in Open in Editor, copy verification, updates) and **Shortcuts** (global keyboard shortcuts).
 
 RightClickEntries also adds **Services** (Finder ▸ Services) and **Shortcuts** actions: Copy Path, Get Checksum and Compress Files.
 

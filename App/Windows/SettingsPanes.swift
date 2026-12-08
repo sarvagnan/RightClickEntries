@@ -716,11 +716,14 @@ struct GeneralSettings: View {
     private struct Installed: Equatable, Sendable {
         var terminals: [AppRef]
         var editors: [AppRef]
+        /// The known editors on this Mac, which Open in Editor's list starts with.
+        let knownEditors: [String]
         let compareTools: [CompareTool]
         let sevenZip: String?
 
         nonisolated static func lookUp() -> Installed {
             Installed(terminals: ConfigPublisher.installedTerminals(), editors: ConfigPublisher.installedEditors(),
+                      knownEditors: ConfigPublisher.knownEditorPaths(),
                       compareTools: CompareTool.installed, sevenZip: Archiver.sevenZipPath())
         }
     }
@@ -787,17 +790,14 @@ struct GeneralSettings: View {
                         Text("Text files always open here, never in their default app, which for a shell script could run it.").foregroundStyle(Color.secondaryText)
                     }
                     .accessibilityIdentifier("editor-app")
-                    // Finder's Open in Editor lists an editor picked with Other… too.
-                    .onChange(of: editorPath) { app.publisher.publish() }
-                    LabeledContent {
-                        Text(installed.editors.map(\.name).joined(separator: ", "))
-                            .foregroundStyle(Color.secondaryText)
-                    } label: {
-                        Text("Editors in Open in Editor")
-                        Text("Finder’s Open in Editor submenu lists the editors found on this Mac.").foregroundStyle(Color.secondaryText)
-                    }
                 } else {
                     ProgressView("Looking for installed apps…")
+                }
+            }
+            if let installed {
+                OpenInEditorSection(app: app, known: installed.knownEditors) {
+                    // Apps added there are choices for editing scripts too.
+                    self.installed?.editors = ConfigPublisher.installedEditors()
                 }
             }
             Section("Copying") {
@@ -892,6 +892,149 @@ struct TemplatesToolbar: ToolbarContent {
                 .help("Open the Templates folder in Finder")
             Button { app.showGuide(.newFile) } label: { Label("How Templates Work", systemImage: "questionmark.circle") }
                 .help("What counts as a template and what New File makes, in the Command Guide")
+        }
+    }
+}
+
+/// Settings ▸ General ▸ Open in Editor: the apps in Finder's Open in Editor submenu, in order,
+/// each with a switch and Remove. Rows are dragged to reorder; VoiceOver gets Move Up and Move
+/// Down instead.
+private struct OpenInEditorSection: View {
+    let app: AppModel
+    /// The known editors on this Mac, in their default order.
+    let known: [String]
+    let changed: () -> Void
+    @State private var list = ConfigPublisher.editorList()
+    @State private var rows: [Row] = []
+    /// The row a dragged app would land in front of; "" for the end.
+    @State private var dropTarget: String?
+    @State private var confirmingReset = false
+
+    private struct Row: Identifiable {
+        let app: AppRef
+        let isOn: Bool
+        var id: String { app.path }
+    }
+
+    var body: some View {
+        Section {
+            Text("Finder’s Open in Editor submenu lists the apps turned on here, in this order. Drag to reorder.")
+                .foregroundStyle(Color.secondaryText)
+            ForEach(rows) { row in rowView(row) }
+            HStack {
+                Spacer()
+                Button("Reset") { confirmingReset = true }
+                    .accessibilityIdentifier("open-in-editor-reset")
+                Button("Add App…", action: add)
+                    .accessibilityIdentifier("open-in-editor-add")
+            }
+            .overlay(alignment: .top) { dropLine(for: "") }
+            .dropDestination(for: String.self) { paths, _ in drop(paths, before: nil) } isTargeted: { target("", $0) }
+        } header: {
+            Text("Open in Editor")
+        }
+        .onAppear(perform: reload)
+        .onChange(of: known) { reload() }
+        .confirmationDialog("Reset Open in Editor?", isPresented: $confirmingReset) {
+            Button("Reset", role: .destructive) {
+                list = EditorList()
+                ConfigPublisher.saveEditorList(nil)
+                applied()
+            }
+        } message: {
+            Text("The list goes back to the editors found on this Mac, all turned on, in the default order.")
+        }
+    }
+
+    private func rowView(_ row: Row) -> some View {
+        let name = row.app.name
+        return HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(Color.secondaryText)
+                .accessibilityHidden(true)
+            Image(nsImage: NSWorkspace.shared.icon(forFile: row.app.path))
+                .resizable()
+                .frame(width: 20, height: 20)
+                .accessibilityHidden(true)
+            Toggle(isOn: Binding(get: { row.isOn }, set: { on in edit { $0.setOn(on, for: row.id, known: known, exists: ConfigPublisher.appExists) } })) {
+                Text(name).foregroundStyle(row.isOn ? Color.primary : Color.secondaryText)
+            }
+            .accessibilityIdentifier("open-in-editor-\(name)")
+            .accessibilityActions {
+                Button("Move Up") { move(row, by: -1) }
+                Button("Move Down") { move(row, by: 1) }
+                Button("Remove") { remove(row) }
+            }
+            Button { remove(row) } label: {
+                Image(systemName: "minus.circle").foregroundStyle(Color.secondaryText)
+            }
+            .buttonStyle(.borderless)
+            .help("Remove \(name) from Open in Editor")
+            .accessibilityLabel("Remove \(name)")
+            .accessibilityIdentifier("open-in-editor-remove-\(name)")
+        }
+        .overlay(alignment: .top) { dropLine(for: row.id) }
+        .accessibilityIdentifier("open-in-editor-row-\(name)")
+        .draggable(row.id) { Label(name, systemImage: "line.3.horizontal").padding(4) }
+        .dropDestination(for: String.self) { paths, _ in drop(paths, before: row.id) } isTargeted: { target(row.id, $0) }
+    }
+
+    /// Where a dragged row would land.
+    @ViewBuilder private func dropLine(for id: String) -> some View {
+        if dropTarget == id {
+            Rectangle().fill(Color.accentColor).frame(height: 2).offset(y: -6).accessibilityHidden(true)
+        }
+    }
+
+    private func target(_ id: String, _ isTargeted: Bool) {
+        if isTargeted {
+            dropTarget = id
+        } else if dropTarget == id {
+            dropTarget = nil
+        }
+    }
+
+    /// Only this list's own rows can be dropped here.
+    private func drop(_ paths: [String], before target: String?) -> Bool {
+        dropTarget = nil
+        guard let path = paths.first, rows.contains(where: { $0.id == path }) else { return false }
+        edit { $0.move(path, before: target, known: known, exists: ConfigPublisher.appExists) }
+        return true
+    }
+
+    private func move(_ row: Row, by offset: Int) {
+        guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
+        let destination = index + offset
+        guard rows.indices.contains(destination) else { return }
+        // In front of the row above, or of the one after the row below.
+        let target = offset < 0 ? rows[destination].id : rows.indices.contains(destination + 1) ? rows[destination + 1].id : nil
+        edit { $0.move(row.id, before: target, known: known, exists: ConfigPublisher.appExists) }
+    }
+
+    private func remove(_ row: Row) {
+        edit { $0.remove(row.id, known: known, exists: ConfigPublisher.appExists) }
+    }
+
+    private func add() {
+        guard let chosen = ConfigPublisher.chooseApp(prompt: "Add", message: "Choose an app for Finder’s Open in Editor submenu.") else { return }
+        edit { $0.add(chosen.path, known: known, exists: ConfigPublisher.appExists) }
+    }
+
+    private func edit(_ change: (inout EditorList) -> Void) {
+        change(&list)
+        ConfigPublisher.saveEditorList(list)
+        applied()
+    }
+
+    private func applied() {
+        reload()
+        app.publisher.publish()
+        changed()
+    }
+
+    private func reload() {
+        rows = list.shown(known: known, exists: ConfigPublisher.appExists).compactMap { entry in
+            ConfigPublisher.app(at: entry.path).map { Row(app: $0, isOn: entry.isOn) }
         }
     }
 }

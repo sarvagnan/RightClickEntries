@@ -10,6 +10,7 @@ final class ConfigPublisher {
 
     nonisolated static let terminalPathKey = "terminalAppPath"
     nonisolated static let compareToolKey = "compareTool"
+    nonisolated static let editorListKey = "openInEditorList"
 
     /// Terminals offered in Settings, by bundle identifier. Settings ▸ Other… adds any other app.
     nonisolated static let knownTerminals = [
@@ -17,8 +18,8 @@ final class ConfigPublisher {
         "net.kovidgoyal.kitty", "com.github.wez.wezterm", "org.alacritty",
     ]
 
-    /// Editors added to Open in Editor when installed, with the one chosen for scripts and
-    /// templates (Settings ▸ Other… can pick any app).
+    /// Editors in Open in Editor when installed, until Settings ▸ General ▸ Open in Editor
+    /// changes the list (`EditorList`).
     nonisolated static let knownEditors = [
         "com.apple.TextEdit", "com.microsoft.VSCode", "dev.zed.Zed", "com.barebones.bbedit",
         "com.sublimetext.4", "com.panic.Nova", "com.apple.dt.Xcode",
@@ -45,13 +46,15 @@ final class ConfigPublisher {
         latestLayout = initialLayout
     }
 
-    /// The apps from `bundleIDs` on this Mac, then `chosen` (a path picked with Other…) if it's
-    /// none of them and still there.
-    nonisolated static func installedApps(_ bundleIDs: [String], including chosen: String? = nil) -> [AppRef] {
+    /// The apps from `bundleIDs` on this Mac, then those of `extra` (paths picked with Other… or
+    /// Add App…) that aren't among them and are still there.
+    nonisolated static func installedApps(_ bundleIDs: [String], including extra: [String] = []) -> [AppRef] {
         var apps = bundleIDs.compactMap { id in
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).flatMap { app(at: $0.path(percentEncoded: false)) }
         }
-        if let chosen, !apps.contains(where: { $0.path == chosen }), let app = app(at: chosen) { apps.append(app) }
+        for path in extra where !apps.contains(where: { $0.path == path }) {
+            if let app = app(at: path) { apps.append(app) }
+        }
         return apps
     }
 
@@ -62,11 +65,39 @@ final class ConfigPublisher {
     }
 
     nonisolated static func installedTerminals() -> [AppRef] {
-        installedApps(knownTerminals, including: UserDefaults.standard.string(forKey: terminalPathKey))
+        installedApps(knownTerminals, including: [UserDefaults.standard.string(forKey: terminalPathKey)].compactMap(\.self))
     }
 
+    /// The choices for editing scripts and templates: the known editors, the apps in Open in
+    /// Editor's list and the one picked with Other….
     nonisolated static func installedEditors() -> [AppRef] {
-        installedApps(knownEditors, including: UserDefaults.standard.string(forKey: Editing.editorKey))
+        let list = editorList().entries.map(\.path)
+        return installedApps(knownEditors, including: list + [UserDefaults.standard.string(forKey: Editing.editorKey)].compactMap(\.self))
+    }
+
+    // MARK: Open in Editor
+
+    nonisolated static func editorList() -> EditorList {
+        UserDefaults.standard.data(forKey: editorListKey).flatMap { try? JSONDecoder().decode(EditorList.self, from: $0) } ?? EditorList()
+    }
+
+    /// Nil goes back to the editors found on this Mac.
+    nonisolated static func saveEditorList(_ list: EditorList?) {
+        if let list, let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: editorListKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: editorListKey)
+        }
+    }
+
+    /// The known editors on this Mac, in their default order.
+    nonisolated static func knownEditorPaths() -> [String] { installedApps(knownEditors).map(\.path) }
+
+    nonisolated static func appExists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
+
+    /// What Finder's Open in Editor lists.
+    nonisolated static func openInEditorApps() -> [AppRef] {
+        editorList().menuPaths(known: knownEditorPaths(), exists: appExists).compactMap(app(at:))
     }
 
     /// Asks for any app, for Add ▸ App… and Settings' Other…. Nil if cancelled.
@@ -97,7 +128,7 @@ final class ConfigPublisher {
         let recents = (UserDefaults.standard.stringArray(forKey: AppModel.recentFoldersKey) ?? [])
             .filter { FileManager.default.fileExists(atPath: $0) }
         return MenuContext(templates: Templates.list(in: MenuConfigStore.templatesURL),
-                           openWithApps: installedEditors(),
+                           openWithApps: openInEditorApps(),
                            terminal: selectedTerminal(), recentFolders: recents,
                            sevenZip: Archiver.sevenZipPath() != nil,
                            compareTool: selectedCompareTool().flatMap { tool in tool.executable.map { AppRef(name: tool.title, path: $0) } },
