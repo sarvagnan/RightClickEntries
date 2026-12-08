@@ -35,7 +35,6 @@ import CoreGraphics
 
 @MainActor final class AppModel {{
     let windows = WindowManager()
-    static let verifyCopiesKey = "verifyCopies"
 {app_entry}
 }}
 

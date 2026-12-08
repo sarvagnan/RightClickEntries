@@ -5,8 +5,6 @@ import XCTest
 final class StagedOutputVolumeTests: XCTestCase {
     func testExFATPublish() throws { try checkPublish(on: "ExFAT") }
     func testFATPublish() throws { try checkPublish(on: "MS-DOS") }
-    func testExFATTransfer() throws { try checkTransfer(on: "ExFAT") }
-    func testFATTransfer() throws { try checkTransfer(on: "MS-DOS") }
     func testExFATSyncAndCompress() throws { try checkSyncAndCompress(on: "ExFAT") }
     func testFATSyncAndCompress() throws { try checkSyncAndCompress(on: "MS-DOS") }
     func testExFATReplacementFailureRestoresOriginal() throws { try checkReplacementFailure(on: "ExFAT") }
@@ -26,23 +24,6 @@ final class StagedOutputVolumeTests: XCTestCase {
             try FileManager.default.removeItem(at: destination)
             try output.publish(to: destination)
             XCTAssertEqual(try read(destination), "staged")
-        }
-    }
-
-    private func checkTransfer(on format: String) throws {
-        try withVolume(format) { fixture, volume in
-            for mode in [TransferMode.copy, .move] {
-                let source = try fixture.file("\(mode.rawValue).txt", "incoming")
-                let target = volume.appending(path: source.lastPathComponent)
-                try write("original data", to: target)
-                var plan = try Transfer.plan([source], into: volume, mode: mode)
-                plan.items[0].choice = .replace
-                let entry = try Transfer.apply(plan).entry
-                XCTAssertEqual(try read(target), "incoming")
-                XCTAssertEqual(FileManager.default.fileExists(atPath: source.path), mode == .copy)
-                try checkUndoAndRedo(entry, target: target)
-                XCTAssertEqual(FileManager.default.fileExists(atPath: source.path), mode == .copy)
-            }
         }
     }
 
@@ -72,18 +53,6 @@ final class StagedOutputVolumeTests: XCTestCase {
             let right = volume.appending(path: "Right", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: right, withIntermediateDirectories: false)
             let target = right.appending(path: source.lastPathComponent)
-            for mode in [TransferMode.copy, .move] {
-                try write("original data", to: target)
-                let files = RemoveStagedItemOnTrash()
-                var plan = try Transfer.plan([source], into: right, mode: mode)
-                plan.items[0].choice = .replace
-                let failure = try checkFailedReplacement(at: target) { try Transfer.apply(plan, fileManager: files).entry }
-                XCTAssertEqual(try read(source), "incoming")
-                let retry = try Transfer.apply(XCTUnwrap(failure.transferRetry))
-                XCTAssertEqual(try read(target), "incoming")
-                XCTAssertTrue(Undo.undo(retry.entry).isEmpty)
-                XCTAssertEqual(try read(target), "original data")
-            }
             try write("original data", to: target)
             let files = RemoveStagedItemOnTrash()
             let actions = FolderCompare.plan(try FolderCompare.diff(left: left, right: right), direction: .mirrorLeftToRight)

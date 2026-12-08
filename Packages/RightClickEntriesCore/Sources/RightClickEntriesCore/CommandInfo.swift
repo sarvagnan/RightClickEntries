@@ -76,8 +76,6 @@ extension BuiltIn {
         case .compareFolders: "arrow.left.arrow.right.square"
         case .showSizes: "chart.pie"
         case .compress: "archivebox"
-        case .copyTo: "doc.on.doc"
-        case .moveTo: "folder"
         case .scripts: "applescript"
         }
     }
@@ -87,7 +85,6 @@ extension BuiltIn {
         case change = "Change"
         case inspect = "Inspect and Compare"
         case archives = "Archives"
-        case transfer = "Copy and Move"
         case scripts = "Scripts"
     }
 
@@ -97,7 +94,6 @@ extension BuiltIn {
         case .rename, .dates, .permissions, .flags, .accessControl: .change
         case .checksums, .compareFiles, .compareFolders, .showSizes: .inspect
         case .compress: .archives
-        case .copyTo, .moveTo: .transfer
         case .scripts: .scripts
         }
     }
@@ -186,16 +182,6 @@ extension BuiltIn {
                 summary: "Makes an archive of the selection next to it.",
                 details: "ZIP uses ditto, like Finder’s Compress, so it keeps macOS metadata. The TAR formats use bsdtar without Mac metadata, so there are no ._ files on other systems. 7z needs 7-Zip (brew install sevenzip); with a password, file names are encrypted too.",
                 undo: "Yes: the archive goes to the Trash.", needs: "A selection.")
-        case .copyTo:
-            CommandInfo(
-                summary: "Copies the selection to a recent folder or one you choose.",
-                details: "The originals stay where they are. On the same disk, copies are APFS clones: instant, and they take no extra space until one side changes. On another disk, Verify copies (in Settings ▸ General) compares SHA-256 checksums once each file is copied. Name clashes open a window where you choose Keep Both, Replace, Replace if Newer, Skip or Merge. Replaced items go to the Trash.",
-                undo: "Yes, until RightClickEntries quits: the copies go to the Trash.", needs: "A selection.")
-        case .moveTo:
-            CommandInfo(
-                summary: "Moves the selection to a recent folder or one you choose.",
-                details: "On the same disk, a move is a rename, so it’s instant whatever the size. On another disk, it copies the items and then deletes the originals; with Verify copies on (in Settings ▸ General), only once their SHA-256 checksums match. Name clashes open the same window as Copy To: Keep Both, Replace, Replace if Newer, Skip or Merge. Replaced items go to the Trash.",
-                undo: "Yes, until RightClickEntries quits: the items move back.", needs: "A selection.")
         case .scripts:
             CommandInfo(
                 summary: "Runs one of your scripts on the selection.",

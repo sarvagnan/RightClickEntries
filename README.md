@@ -25,7 +25,6 @@ Requires macOS 27 or later.
 | **Compare Folders…** differences, then update one way, mirror, or two-way | two folders |
 | **Show Sizes…** largest first, drill down, reveal, Move to Trash | everything |
 | **Compress ▸** ZIP, TAR.GZ, TAR.BZ2, TAR.XZ, TAR, and 7z with or without a password if 7-Zip is installed | a selection |
-| **Copy To / Move To ▸** recent folders or one you choose, with conflict choices, merge and optional SHA-256 verification | a selection |
 | **Scripts ▸** one entry per script in your Scripts folder | per script |
 
 The **Command Guide** in the app explains each command: what it does, how, whether it can be undone, and when it needs an administrator.
@@ -64,11 +63,11 @@ Open RightClickEntries from Applications, Spotlight, its menu bar item or its ow
 - **Finder Menu:** the menu as a list of rules, each with an on/off switch. Conditions read as sentences, such as "Extension is any of jpg, png": kind, extension, file type, name, how many items are selected, and which Finder menu. A rule's items are built-in commands, apps, scripts, separators and submenus; drag to reorder. A live preview shows the menu Finder would show for a sample file, or for files you drop on it.
 - **Scripts:** create a shell, Python or AppleScript script, or put your own in the Scripts folder (executables, JavaScript and Automator workflows work too). Set its menu title, icon, file types and menus, and whether its output window opens always or only when it fails. A script gets the selected paths as arguments.
 - **Templates:** the files New File makes copies of. Drop files in to add them.
-- **Undo:** operations you can still undo. Renames, date and permission changes, archives, copies and moves can be undone until the app quits. Created items go to the Trash rather than being deleted, and replaced items come back out of it.
+- **Undo:** operations you can still undo. Renames, date and permission changes, archives and folder syncs can be undone until the app quits. Created items go to the Trash rather than being deleted, and replaced items come back out of it.
 - **Setup:** health checks, such as whether the Finder extension is on, with fixes.
 - **Command Guide:** the help for every command.
 
-**Settings** (⌘,) has **General** (open at login, keep in Dock, the menu bar item, terminal, compare tool, script editor, the apps in Open in Editor, copy verification, updates) and **Shortcuts** (global keyboard shortcuts).
+**Settings** (⌘,) has **General** (open at login, keep in Dock, the menu bar item, terminal, compare tool, script editor, the apps in Open in Editor, updates) and **Shortcuts** (global keyboard shortcuts).
 
 RightClickEntries also adds **Services** (Finder ▸ Services) and **Shortcuts** actions: Copy Path, Get Checksum and Compress Files.
 

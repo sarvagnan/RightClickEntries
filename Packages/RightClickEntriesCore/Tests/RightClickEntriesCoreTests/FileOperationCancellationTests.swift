@@ -4,43 +4,6 @@ import Testing
 @testable import RightClickEntriesCore
 
 struct FileOperationCancellationTests {
-    @Test func stoppingTransferVerificationPreservesCompletedWork() throws {
-        let f = try Fixture()
-        let completed = try f.file("Source/first.txt", "completed")
-        let input = try f.file("Source/Folder/payload.bin", "")
-        let data = Data(repeating: 42, count: 3 * Checksum.chunkSize)
-        try data.write(to: input)
-        try f.file("Destination/existing.txt", "original")
-        let source = input.deletingLastPathComponent()
-        let destination = f.root.appending(path: "Destination")
-        var plan = try Transfer.plan([completed, source], into: destination, mode: .copy)
-        plan.verify = true
-
-        let stop = try ChecksumStopProbe(under: destination, named: input.lastPathComponent)
-        let partial: PartialFailure
-        do {
-            _ = try Transfer.apply(plan, isCancelled: { stop.isRequested() })
-            Issue.record("Expected transfer verification to stop")
-            return
-        } catch let failure as PartialFailure {
-            partial = failure
-        }
-        #expect(stop.requested)
-        #expect(partial.underlying is CancellationError)
-        #expect(partial.entry.steps == [.created(path: PathFormat.posixPath(destination.appending(path: "first.txt")))])
-        #expect(try names(in: destination) == ["existing.txt", "first.txt"])
-        #expect(try String(contentsOf: destination.appending(path: "existing.txt"), encoding: .utf8) == "original")
-        #expect(try String(contentsOf: destination.appending(path: "first.txt"), encoding: .utf8) == "completed")
-        #expect(try Data(contentsOf: input) == data)
-
-        let pending = try #require(partial.transferRetry)
-        #expect(pending.items.map(\.source) == [plan.items[1].source])
-        let retried = try Transfer.apply(pending)
-        #expect(retried.entry.steps.count == 1)
-        #expect(try names(in: destination) == ["Folder", "existing.txt", "first.txt"])
-        #expect(try Data(contentsOf: destination.appending(path: "Folder/payload.bin")) == data)
-    }
-
     @Test func stoppingAFolderChecksumSurfacesCancellation() throws {
         let f = try Fixture()
         let left = try f.folder("Left")

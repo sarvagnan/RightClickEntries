@@ -144,10 +144,10 @@ extension MenuKind {
 // MARK: Layout
 
 /// Built-in commands the editor can place. Some expand into submenus of things the host
-/// discovers (templates, editors, recent folders, scripts).
+/// discovers (templates, editors, scripts).
 public enum BuiltIn: String, Codable, CaseIterable, Sendable {
     case copyPath, newFile, makeSymlink, openInTerminal, openWith, rename, dates, permissions, flags, checksums,
-         accessControl, compareFiles, compareFolders, showSizes, compress, copyTo, moveTo, scripts
+         accessControl, compareFiles, compareFolders, showSizes, compress, scripts
 
     public var title: String {
         switch self {
@@ -166,8 +166,6 @@ public enum BuiltIn: String, Codable, CaseIterable, Sendable {
         case .compareFolders: "Compare Folders…"
         case .showSizes: "Show Sizes…"
         case .compress: "Compress ▸"
-        case .copyTo: "Copy To ▸"
-        case .moveTo: "Move To ▸"
         case .scripts: "Scripts ▸"
         }
     }
@@ -224,7 +222,7 @@ public struct MenuLayout: Codable, Hashable, Sendable {
         .builtIn(.rename), .builtIn(.dates), .builtIn(.permissions), .builtIn(.flags), .builtIn(.checksums),
         .builtIn(.accessControl), .builtIn(.compareFiles), .builtIn(.compareFolders), .builtIn(.showSizes),
         .separator,
-        .builtIn(.compress), .builtIn(.copyTo), .builtIn(.moveTo), .builtIn(.scripts),
+        .builtIn(.compress), .builtIn(.scripts),
     ].map { LayoutEntry($0) })])
 
     public static var url: URL { MenuConfigStore.directory.appending(path: "MenuLayout.json") }
@@ -238,7 +236,7 @@ public struct MenuLayout: Codable, Hashable, Sendable {
 
     /// Built-ins that no longer exist. Saved layouts drop them, rather than failing to load and
     /// falling back to the standard menu.
-    static let retiredBuiltIns: Set<String> = ["deletePermanently", "expand"]
+    static let retiredBuiltIns: Set<String> = ["deletePermanently", "expand", "copyTo", "moveTo"]
 
     /// Removes retired built-ins from saved layout JSON, plus any separators left at the end of a list.
     static func removingRetiredBuiltIns(_ data: Data) -> Data {
@@ -279,17 +277,15 @@ public struct MenuContext: Sendable {
     public var templates: [String] = []
     public var openWithApps: [AppRef] = []
     public var terminal: AppRef = .terminal
-    public var recentFolders: [String] = []
     public var sevenZip = false
     public var compareTool: AppRef?
     public var scripts: [Script] = []
 
     public init(templates: [String] = [], openWithApps: [AppRef] = [], terminal: AppRef = .terminal,
-                recentFolders: [String] = [], sevenZip: Bool = false, compareTool: AppRef? = nil, scripts: [Script] = []) {
+                sevenZip: Bool = false, compareTool: AppRef? = nil, scripts: [Script] = []) {
         self.templates = templates
         self.openWithApps = openWithApps
         self.terminal = terminal
-        self.recentFolders = recentFolders
         self.sevenZip = sevenZip
         self.compareTool = compareTool
         self.scripts = scripts
@@ -353,7 +349,7 @@ extension MenuLayout {
 
     private static func defaultNodes(_ context: MenuContext) -> [MenuNode] {
         MenuConfig.makeDefault(templates: context.templates, openWithApps: context.openWithApps,
-                               terminal: context.terminal, recentFolders: context.recentFolders,
+                               terminal: context.terminal,
                                sevenZip: context.sevenZip, compareTool: context.compareTool, scripts: context.scripts).nodes
     }
 
@@ -373,8 +369,6 @@ extension MenuLayout {
         case .openWith: return submenu("Open in Editor")
         case .flags: return submenu("Toggle Flag")
         case .compress: return submenu("Compress")
-        case .copyTo: return submenu("Copy To")
-        case .moveTo: return submenu("Move To")
         case .scripts: return submenu("Scripts")
         case .makeSymlink: return entry { $0 == .makeSymlink }
         case .openInTerminal: return entry { if case .openInTerminal = $0 { true } else { false } }

@@ -15,9 +15,6 @@ public enum MenuAction: Codable, Hashable, Sendable {
     case editDates
     case editPermissions
     case compress(ArchiveFormat, withPassword: Bool)
-    /// `folder` nil asks where.
-    case copyTo(folder: String?)
-    case moveTo(folder: String?)
     /// `tool` is the compare tool’s executable.
     case compareFiles(tool: String)
     case compareFolders

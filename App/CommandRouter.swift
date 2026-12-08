@@ -131,12 +131,6 @@ final class CommandRouter {
             case let .compress(format, withPassword):
                 try await compress(items, format: format, withPassword: withPassword)
 
-            case let .copyTo(folder):
-                try await transfer(items, mode: .copy, to: folder)
-
-            case let .moveTo(folder):
-                try await transfer(items, mode: .move, to: folder)
-
             case let .compareFiles(tool):
                 try await compareFiles(items, tool: tool)
 
@@ -286,50 +280,6 @@ final class CommandRouter {
         }
         await app.jobs.run("Compress \(count(items, "item"))") { [password] _, cancel in
             try await Archiver.compressAsync(items, format: format, password: password, isCancelled: { cancel.isCancelled }).1
-        }
-    }
-
-    private func transfer(_ items: [URL], mode: TransferMode, to folderPath: String?) async throws {
-        let folder: URL
-        if let folderPath {
-            folder = URL(filePath: folderPath, directoryHint: .isDirectory)
-        } else {
-            guard let chosen = await app.windows.chooseFolder(prompt: mode.verb,
-                                                               message: "\(mode.verb) \(count(items, "item")) to:") else { return }
-            // Choosing it in the panel grants access; keep it for the recent-folders menu.
-            await app.fileAccess.add(chosen)
-            folder = chosen
-        }
-        guard await app.fileAccess.ensure([folder], for: "\(mode.verb.lowercased()) items to “\(folder.lastPathComponent)”") else { return }
-        var plan: TransferPlan
-        do {
-            plan = try await app.jobs.planTransfer(items, into: folder, mode: mode)
-        } catch is CancellationError {
-            return
-        }
-        plan.verify = UserDefaults.standard.bool(forKey: AppModel.verifyCopiesKey)
-        app.rememberFolder(folder)
-        if plan.conflicts.isEmpty {
-            let attempt = await app.jobs.runTransfer(plan)
-            if attempt.hasChanges, let retry = attempt.retry {
-                showTransferWindow(retry, message: attempt.outcome.interruptionMessage)
-            }
-            return
-        }
-        showTransferWindow(plan)
-    }
-
-    private func showTransferWindow(_ plan: TransferPlan, message: String? = nil) {
-        let id = "transfer-\(UUID().uuidString)"
-        let draft = DraftState()
-        app.windows.unappliedChanges[id] = { draft.question }
-        app.windows.busy[id] = { draft.busy }
-        app.windows.show(id: id, title: "\(plan.mode.verb) To: \(plan.folder.lastPathComponent)", size: CGSize(width: 580, height: 420)) {
-            TransferConflictView(plan: plan, draft: draft, message: message, onStart: { [app] plan in
-                let attempt = await app.jobs.runTransfer(plan, shownInWindow: true)
-                if attempt.outcome.succeeded { app.windows.close(id) }
-                return attempt
-            }, onCancel: { [app] in app.windows.close(id) })
         }
     }
 

@@ -293,7 +293,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         sizes.typeKey("w", modifierFlags: .command)
     }
 
-    func testG07_transferWindows() throws {
+    func testG07_syncAndUndoWindows() throws {
         let sync = both("sync", "compare-folders") {
             let pair = openFolder("\(Self.fixtures)/SyncPair")
             item(named: "SyncL", in: pair).click()
@@ -307,37 +307,6 @@ final class GradingTests: XCTestCase, FinderDriving {
         capture(XCUIScreen.main, "compare-folders-direction-menu")
         host.typeKey(.escape, modifierFlags: [])
         sync.typeKey("w", modifierFlags: .command)
-
-        // A conflict: copy into Dest, which already has the file.
-        let source = openFolder(Self.fixtures)
-        let file = item(named: "copy-me.txt", in: source)
-        file.click()
-        rightClick(file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Copy To")
-        choose("Copy To", "Choose Folder…")
-        let panel = host.sheets.firstMatch.exists ? host.sheets.firstMatch : host.windows.firstMatch
-        if panel.waitForExistence(timeout: 10) {
-            _ = host.buttons["Copy"].firstMatch.waitForExistence(timeout: 10)
-            sleep(1)
-            capture(XCUIScreen.main, "copy-to-folder-picker")
-            panel.typeKey("g", modifierFlags: [.command, .shift])
-            let path = host.textFields.matching(NSPredicate(format: "value BEGINSWITH '/' OR placeholderValue != nil")).firstMatch
-            if path.waitForExistence(timeout: 5) {
-                path.typeKey("a", modifierFlags: .command)
-                path.typeText("\(Self.fixtures)/Dest\r")
-                sleep(1)
-                host.buttons["Copy"].firstMatch.click()
-            }
-        }
-        sleep(2)
-        let conflict = both("transfer", "copy-conflict") {
-            let again = openFolder(Self.fixtures)
-            let copy = item(named: "copy-me.txt", in: again)
-            copy.click()
-            rightClick(copy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Copy To")
-            choose("Copy To", "Dest")
-            return hostWindow("Copy To: Dest")
-        }
-        conflict.typeKey(.escape, modifierFlags: [])
 
         // The Undo section with something in it.
         let main = openMain("undo")

@@ -7,8 +7,6 @@ import UserNotifications
 /// Everything the menu bar, the main window and the command windows share.
 @MainActor @Observable
 final class AppModel {
-    nonisolated static let recentFoldersKey = "recentFolders"
-    static let verifyCopiesKey = "verifyCopies"
 
     let health: HealthMonitor
     /// What the welcome window lists.
@@ -57,16 +55,6 @@ final class AppModel {
         } else {
             pendingIntentUndo.append(entry)
         }
-    }
-
-    /// Remembers a Copy To / Move To destination for the menu (newest first, five kept).
-    func rememberFolder(_ folder: URL) {
-        let path = PathFormat.posixPath(folder)
-        var recents = UserDefaults.standard.stringArray(forKey: Self.recentFoldersKey) ?? []
-        recents.removeAll { $0 == path }
-        recents.insert(path, at: 0)
-        UserDefaults.standard.set(Array(recents.prefix(5)), forKey: Self.recentFoldersKey)
-        publisher.publish()
     }
 
     /// Setup problems, shown as a warning on the menu bar icon.

@@ -66,17 +66,6 @@ final class FileAccess {
         }
     }
 
-    /// Keeps a folder the user chose, such as a Copy To destination picked in an open panel.
-    func add(_ url: URL) async {
-        guard Edition.isAppStore else { return }
-        let generation = generation
-        _ = await enqueue {
-            guard self.generation == generation else { return false }
-            await self.bookmarks.add(url)
-            return true
-        }
-    }
-
     func revokeAll() async {
         generation += 1
         activePanel?.cancel(nil)

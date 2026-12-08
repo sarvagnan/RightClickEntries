@@ -247,31 +247,6 @@ final class WindowManager: NSObject, NSWindowDelegate {
         windows[id]?.close()
     }
 
-    /// Asks for a folder. Nil if cancelled.
-    func chooseFolder(prompt: String, message: String) async -> URL? {
-        alerts += 1
-        updateActivationPolicy()
-        NSApp.activate()
-        defer {
-            alerts -= 1
-            updateActivationPolicy()
-            if wantsMenuBarOnly { leaveOnceNothingIsOpen() }
-        }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = prompt
-        panel.message = message
-        return await withCheckedContinuation { continuation in
-            panel.begin { response in
-                continuation.resume(returning: response == .OK ? panel.url : nil)
-            }
-            panel.orderFrontRegardless()
-        }
-    }
-
     /// Asks for a password (twice when `confirm` is set). `action` names the button that
     /// goes ahead, such as "Compress". Nil if cancelled.
     func askPassword(title: String, message: String, action: String, confirm: Bool) async -> String? {

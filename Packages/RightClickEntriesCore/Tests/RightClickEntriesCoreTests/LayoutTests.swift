@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 struct LayoutTests {
     let context = MenuContext(templates: ["Text File.txt"], openWithApps: [AppRef(name: "TextEdit", path: "/System/Applications/TextEdit.app")],
-                              recentFolders: ["/tmp/Backups"], compareTool: AppRef(name: "FileMerge", path: "/usr/bin/opendiff"))
+                              compareTool: AppRef(name: "FileMerge", path: "/usr/bin/opendiff"))
 
     func titles(_ nodes: [VisibleNode]) -> [String] {
         nodes.map {
@@ -23,7 +23,7 @@ struct LayoutTests {
         let selection = paths.map { URL(filePath: $0, directoryHint: $0.hasSuffix("/") ? .isDirectory : .notDirectory) }
         let compiled = MenuLayout.standard.compile(context)
         let classic = MenuConfig.makeDefault(templates: context.templates, openWithApps: context.openWithApps,
-                                             recentFolders: context.recentFolders, compareTool: context.compareTool)
+                                             compareTool: context.compareTool)
         #expect(titles(compiled.visibleTree(for: kind, selection: selection)) == titles(classic.visibleTree(for: kind, selection: selection)))
     }
 
@@ -134,8 +134,9 @@ struct LayoutTests {
                 {"id": "6F1C2D3E-0000-4000-8000-000000000003", "hideIcon": false, "item": {"separator": {}}},
                 {"id": "6F1C2D3E-0000-4000-8000-000000000004", "hideIcon": false, "item": {"builtIn": {"_0": "deletePermanently"}}},
                 {"id": "6F1C2D3E-0000-4000-8000-000000000006", "hideIcon": false, "item": {"builtIn": {"_0": "expand"}}},
+                {"id": "6F1C2D3E-0000-4000-8000-000000000007", "hideIcon": false, "item": {"builtIn": {"_0": "copyTo"}}},
                 {"id": "6F1C2D3E-0000-4000-8000-000000000005", "hideIcon": false, "item": {"submenu": {"title": "More",
-                  "items": [{"builtIn": {"_0": "deletePermanently"}}, {"builtIn": {"_0": "rename"}}]}}}
+                  "items": [{"builtIn": {"_0": "deletePermanently"}}, {"builtIn": {"_0": "rename"}}, {"builtIn": {"_0": "moveTo"}}]}}}
               ]}]}
             """
         try Data(json.utf8).write(to: url)

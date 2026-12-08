@@ -17,7 +17,7 @@ struct CommandURLTests {
 
     @Test(arguments: [MenuAction.copyPath(.hfs), .toggleFlag(.locked), .openWith(appPath: "/Applications/Ä.app"),
                       .checksums, .makeSymlink, .openInTerminal(appPath: "/x"),
-                      .rename, .compress(.tarXz, withPassword: true), .copyTo(folder: nil), .moveTo(folder: "/V/x"),
+                      .rename, .compress(.tarXz, withPassword: true),
                       .undo(id: UUID())])
     func everyActionRoundTrips(_ action: MenuAction) throws {
         let envelope = CommandEnvelope(action: action, menuKind: .toolbar, selection: [], folder: nil)
@@ -69,7 +69,7 @@ struct EnvelopeTargetTests {
         }
         #expect(needs(.checksums))
         #expect(!needs(.copyPath(.posix)) && !needs(.makeSymlink) && !needs(.openInTerminal(appPath: "/x")))
-        #expect(needs(.rename) && needs(.copyTo(folder: nil)) && !needs(.copyTo(folder: "/x")))
+        #expect(needs(.rename))
         #expect(needs(.compress(.sevenZip, withPassword: true)) && !needs(.compress(.zip, withPassword: false)))
     }
 

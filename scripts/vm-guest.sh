@@ -71,9 +71,9 @@ mkdir -p "$fixtures/Folder"
 echo a > "$fixtures/alpha.txt"
 echo b > "$fixtures/café with space.txt"
 printf abc > "$fixtures/abc.txt"
-for name in ren-a ren-b dates perms zip-me copy-me; do echo "$name" > "$fixtures/$name.txt"; done
+for name in ren-a ren-b dates perms zip-me; do echo "$name" > "$fixtures/$name.txt"; done
 chmod 644 "$fixtures/perms.txt"
-mkdir -p "$fixtures/Dest" "$fixtures/SyncPair/SyncL" "$fixtures/SyncPair/SyncR"
+mkdir -p "$fixtures/SyncPair/SyncL" "$fixtures/SyncPair/SyncR"
 echo same > "$fixtures/SyncPair/SyncL/a.txt"; cp -p "$fixtures/SyncPair/SyncL/a.txt" "$fixtures/SyncPair/SyncR/a.txt"
 echo left > "$fixtures/SyncPair/SyncL/only-left.txt"
 echo acl > "$fixtures/acl.txt"
@@ -98,10 +98,9 @@ if [ -f "$shared/run/perf" ]; then
     # Big inputs for the busy-time scenarios (UITests/PerformanceTests.swift).
     perf=/Users/Shared/RightClickEntriesPerf
     rm -rf "$perf"
-    mkdir -p "$perf/Many" "$perf/SyncL" "$perf/SyncR" "$perf/Sizes" "$perf/Dest"
+    mkdir -p "$perf/Many" "$perf/SyncL" "$perf/SyncR" "$perf/Sizes"
     for ((i = 0; i < 300; i++)); do
         echo "$i" > "$perf/Many/file-$i.txt"
-        echo "old $i" > "$perf/Dest/file-$i.txt"
     done
     for ((i = 0; i < 2000; i++)); do
         echo "left $i" > "$perf/SyncL/item-$i.txt"

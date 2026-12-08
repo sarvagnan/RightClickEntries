@@ -302,13 +302,10 @@ public enum FileAttributes {
 public struct PartialFailure: Error, Sendable {
     public var entry: JournalEntry
     public var underlying: any Error
-    /// The work a transfer still has to do, including any published copy awaiting source removal.
-    public let transferRetry: TransferPlan?
 
-    public init(entry: JournalEntry, underlying: any Error, transferRetry: TransferPlan? = nil) {
+    public init(entry: JournalEntry, underlying: any Error) {
         self.entry = entry
         self.underlying = underlying
-        self.transferRetry = transferRetry
     }
 
     public var message: String { (underlying as NSError).localizedDescription }

@@ -36,7 +36,6 @@ public struct CommandEnvelope: Codable, Equatable, Sendable {
         case .checksums, .rename, .editDates, .editPermissions, .compareFolders, .showSizes, .editACL: true
         case let .runScript(_, showsOutput): showsOutput
         case let .compress(_, withPassword): withPassword
-        case let .copyTo(folder), let .moveTo(folder): folder == nil
         default: false
         }
     }

@@ -21,7 +21,7 @@ struct MenuConfigTests {
         #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Make Symlink", "Open in Terminal", "Open in Editor ▸", "—",
                                  "Batch Rename…", "Change Dates…", "Permissions…", "Toggle Flag ▸", "Checksums…",
                                  "Access Control…", "Show Sizes…", "—",
-                                 "Compress ▸", "Copy To ▸", "Move To ▸"])
+                                 "Compress ▸"])
     }
 
     @Test func archivesGetNoExpandAndCompressOffers7zOnlyWithSevenZip() {
@@ -36,15 +36,6 @@ struct MenuConfigTests {
         }
         #expect(compressTitles(config) == ["ZIP", "TAR.GZ", "TAR.BZ2", "TAR.XZ", "TAR"])
         #expect(compressTitles(.makeDefault(sevenZip: true)).suffix(2) == ["7z", "7z with Password…"])
-    }
-
-    @Test func copyToListsRecentFoldersThenChoose() {
-        let config = MenuConfig.makeDefault(recentFolders: ["/Users/me/Backups", "/Volumes/Ext/Inbox"])
-        for case let .submenu("Copy To", _, children) in config.visibleTree(for: .items, selection: [URL(filePath: "/a")]) {
-            #expect(titles(children) == ["Backups", "Inbox", "—", "Choose Folder…"])
-            return
-        }
-        Issue.record("No Copy To submenu")
     }
 
     @Test func checksumsNeedFilesOnly() {

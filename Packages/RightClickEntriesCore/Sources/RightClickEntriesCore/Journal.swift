@@ -8,8 +8,6 @@ public enum UndoStep: Codable, Hashable, Sendable {
     case created(path: String)
     /// Undo moves `to` back to `from`.
     case moved(from: String, to: String)
-    /// A cross-volume move may have published its copy before the source could be removed.
-    case transferMove(Transfer.PublishedMove, sourceRemoved: Bool, trashedAt: String? = nil)
     /// Something the operation replaced was put in the Trash; undo puts it back.
     case trashed(original: String, trashedAt: String, requireVacant: Bool? = nil)
     /// Dates or permissions as they were before; undo restores them.
@@ -78,21 +76,6 @@ public struct Journal: Sendable {
     /// Adds an entry (ignored when it has nothing to reverse), keeping the newest `limit`.
     public mutating func append(_ entry: JournalEntry) {
         guard !entry.steps.isEmpty || !(entry.adminUndo ?? []).isEmpty else { return }
-        // A retry can complete a move whose copy was already journaled. The completed
-        // move now owns that output, so the earlier operation must not undo it too.
-        let completed = Set(entry.steps.compactMap { step -> Transfer.PublishedMove? in
-            if case let .transferMove(move, true, nil) = step { return move }
-            return nil
-        })
-        if !completed.isEmpty {
-            for index in entries.indices {
-                entries[index].steps.removeAll { step in
-                    if case let .transferMove(move, false, nil) = step { return completed.contains(move) }
-                    return false
-                }
-            }
-            entries.removeAll { $0.steps.isEmpty && ($0.adminUndo ?? []).isEmpty }
-        }
         entries = Array((entries + [entry]).suffix(Self.limit))
     }
 
@@ -127,7 +110,7 @@ public enum Undo {
 
         fileprivate init(step: UndoStep, error: Error) {
             switch step {
-            case .transferMove, .trashed(_, _, true): self.init(path: step.primaryPath, message: Undo.describe(error), recoveryStep: step)
+            case .trashed(_, _, true): self.init(path: step.primaryPath, message: Undo.describe(error), recoveryStep: step)
             default: self.init(path: step.primaryPath, message: Undo.describe(error))
             }
         }
@@ -206,8 +189,6 @@ public enum Undo {
             guard !exists(from, fileManager) else { throw UndoError.occupied(from) }
             try fileManager.moveItem(at: URL(filePath: to), to: URL(filePath: from))
             return [.moved(from: to, to: from)]
-        case let .transferMove(move, sourceRemoved, trashedAt):
-            return try move.reverse(sourceRemoved: sourceRemoved, trashedAt: trashedAt, fileManager: fileManager)
         case let .trashed(original, trashedAt, requireVacant):
             var recorded: [UndoStep] = []
             if exists(original, fileManager) {
@@ -253,8 +234,6 @@ public enum Undo {
         case let .moved(from, to):
             guard !exists(from, fileManager) else { throw UndoError.occupied(from) }
             try fileManager.moveItem(at: URL(filePath: to), to: URL(filePath: from))
-        case let .transferMove(move, sourceRemoved, trashedAt):
-            _ = try move.reverse(sourceRemoved: sourceRemoved, trashedAt: trashedAt, fileManager: fileManager)
         case let .trashed(original, trashedAt, requireVacant):
             if exists(original, fileManager) {
                 if requireVacant == true { throw UndoError.occupied(original) }
@@ -299,7 +278,6 @@ extension UndoStep {
         case let .renamed(_, to): to
         case let .created(path): path
         case let .moved(_, to): to
-        case let .transferMove(move, _, _): move.destination
         case let .trashed(original, _, _): original
         case let .attributes(path, _): path
         case let .removedEmptyFolder(path): path

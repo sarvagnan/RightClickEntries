@@ -82,31 +82,6 @@ final class PerformanceTests: XCTestCase, FinderDriving {
         try expectSelectedRows(in: table, count: 1, firstIndex: 9)
     }
 
-    /// Clicking rows and changing a choice in Copy To with 300 conflicts.
-    func testP03_copyConflicts() throws {
-        let window = open(.copyTo(folder: "\(Self.perf)/Dest"), (0..<300).map { "\(Self.perf)/Many/file-\($0).txt" }, title: "Copy To: Dest")
-        let table = window.outlines["Items already in the folder"].firstMatch
-        let rows = try visibleRows(in: table, count: 1)
-        let firstItem = try click(at: XCTUnwrap(rows[0].children.first).frame, in: window.frame)
-        try measure("copy to (300 conflicts): select 10 rows with the arrow keys", input: [firstItem] + down(9))
-        try expectSelectedRows(in: table, count: 1, firstIndex: 9)
-        // Keyboard scrolling can leave the selected row partly clipped. Use a fully visible row
-        // for this separate interaction so the click reaches its picker.
-        let snapshot = try table.snapshot()
-        let allRows = snapshot.children.filter { $0.elementType == .outlineRow }
-        let viewport = snapshot.frame.insetBy(dx: 0, dy: 32)
-        let visibleIndex = try XCTUnwrap(allRows.firstIndex { viewport.contains($0.frame) })
-        let picker = table.outlineRows.element(boundBy: visibleIndex).popUpButtons.firstMatch
-        XCTAssertTrue(waitUntilHittable(picker), "No visible row action picker")
-        picker.click()
-        let skipItems = host.menuItems.matching(identifier: "Skip")
-        let skip = try XCTUnwrap(skipItems.allElementsBoundByIndex.first { !$0.frame.isEmpty && $0.isHittable },
-                                    "The action picker did not show a Skip item")
-        // Opening and finding the picker are setup. Time choosing the visible action.
-        try measureNativeClick("copy to (300 conflicts): change one row's action") { skip.click() }
-        XCTAssertEqual(picker.value as? String, "Skip")
-    }
-
     /// Ticking boxes and typing in Permissions for 300 files.
     func testP04_permissions() throws {
         let window = open(.editPermissions, (0..<300).map { "\(Self.perf)/Many/file-\($0).txt" }, title: "Permissions: 300 Items")
@@ -154,12 +129,10 @@ final class PerformanceTests: XCTestCase, FinderDriving {
         host.typeKey(",", modifierFlags: .command)
         let window = host.windows["General"]
         XCTAssertTrue(window.waitForExistence(timeout: 10), "Settings didn't open on General")
-        let label = window.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", "Verify copies", "Verify copies")).firstMatch
-        XCTAssertTrue(label.waitForExistence(timeout: 10))
-        // SwiftUI exposes the text and the switch as siblings. Match their vertical positions.
-        let labelFrame = label.frame
-        let verify = try XCTUnwrap(window.switches.allElementsBoundByIndex.first { abs($0.frame.midY - labelFrame.midY) < 10 })
-        let toggle = try click(at: verify.frame, in: window.frame)
+        // TextEdit's switch in Open in Editor: each change also republishes Finder's menu.
+        let textEdit = window.switches["open-in-editor-TextEdit"]
+        XCTAssertTrue(textEdit.waitForExistence(timeout: 10))
+        let toggle = try click(at: textEdit.frame, in: window.frame)
         try measure("general settings: toggle a setting 6 times", input: Array(repeating: toggle, count: 6))
     }
 

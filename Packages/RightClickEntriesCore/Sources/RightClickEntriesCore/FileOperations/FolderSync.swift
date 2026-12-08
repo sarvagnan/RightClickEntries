@@ -65,11 +65,6 @@ struct FileSnapshot: Codable, Hashable, Sendable {
         guard let other else { return false }
         return device == other.device && inode == other.inode && type == other.type
     }
-
-    func matchesAfterRename(_ other: Self) -> Bool {
-        identifies(other) && size == other.size &&
-            modifiedSeconds == other.modifiedSeconds && modifiedNanoseconds == other.modifiedNanoseconds
-    }
 }
 
 private struct ComparedRoot: Equatable, Sendable {

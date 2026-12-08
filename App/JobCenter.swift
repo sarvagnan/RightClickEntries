@@ -91,50 +91,6 @@ final class JobCenter {
         var succeeded: Bool { self == .done }
         /// The failure, for a window that shows it next to its own controls.
         var failure: String? { if case let .failed(message) = self { message } else { nil } }
-        var stopMessage: String? { if case let .stoppedWithChanges(message) = self { message } else { nil } }
-        var interruptionMessage: String? { failure ?? stopMessage }
-    }
-
-    struct TransferAttempt {
-        let outcome: Outcome
-        var retry: TransferPlan?
-        var hasChanges = false
-    }
-
-    func planTransfer(_ sources: [URL], into folder: URL, mode: TransferMode) async throws -> TransferPlan {
-        let cancel = CancelFlag()
-        return try await track("Planning \(mode.verb.lowercased()) to “\(folder.lastPathComponent)”", cancel: cancel) {
-            try await withTaskCancellationHandler {
-                let result = await Task.detached(priority: .userInitiated) {
-                    try Transfer.plan(sources, into: folder, mode: mode, isCancelled: { cancel.isCancelled })
-                }.result
-                if cancel.isCancelled { throw CancellationError() }
-                return try result.get()
-            } onCancel: {
-                cancel.cancel()
-            }
-        }
-    }
-
-    func runTransfer(_ plan: TransferPlan, shownInWindow: Bool = false) async -> TransferAttempt {
-        let what = plan.items.count == 1 ? plan.items[0].source.lastPathComponent : "\(plan.items.count) items"
-        let action = plan.mode == .copy ? "Copying" : "Moving"
-        var retry: TransferPlan?
-        var hasChanges = false
-        let outcome = await runReporting("\(action) \(what)", shownInWindow: shownInWindow, onPartialFailure: { partial in
-            retry = partial.transferRetry
-            hasChanges = !partial.entry.steps.isEmpty
-            return hasChanges && retry != nil
-        }, work: { progress, cancel in
-            let isCancelled: @Sendable () -> Bool = { cancel.isCancelled }
-            let total = try Transfer.estimateCopyBytes(plan, isCancelled: isCancelled).map { Double(max($0, 1)) }
-            if isCancelled() { throw CancellationError() }
-            let result = try Transfer.apply(plan, progress: { bytes in
-                if let total { progress(Double(bytes) / total) }
-            }, isCancelled: isCancelled)
-            return result.entry
-        })
-        return TransferAttempt(outcome: outcome, retry: retry, hasChanges: hasChanges)
     }
 
     func runSizeTrash(_ nodes: [SizeNode], title: String) async -> (moved: [SizeNode], failure: String?) {
@@ -169,10 +125,8 @@ final class JobCenter {
     /// `run`, telling how it ended, so a window that stays open can say why it failed.
     /// `shownInWindow`: the caller's window shows the failure, so when notifications are off
     /// it isn't repeated in an alert.
-    /// `onPartialFailure` returns whether the caller will open a recovery window.
     @discardableResult
     func runReporting(_ title: String, shownInWindow: Bool = false, canStop: Bool = true, jobID: UUID = UUID(),
-                      onPartialFailure: ((PartialFailure) -> Bool)? = nil,
                       work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void, _ cancelled: CancelFlag) async throws -> JournalEntry?)
         async -> Outcome {
         let flag = CancelFlag()
@@ -218,20 +172,15 @@ final class JobCenter {
             }
             if let partial = error as? PartialFailure {
                 let hasChanges = !partial.entry.steps.isEmpty || !(partial.entry.adminUndo ?? []).isEmpty
-                let showsRecovery = onPartialFailure?(partial) ?? false
-                let recoveryPath = partial.transferRetry?.publishedCopyPath
-                let recovery = recoveryPath.map { " A copy was published at “\($0)”. The move is incomplete." } ?? ""
                 if hasChanges { record(partial.entry) }
                 if partial.underlying is CancellationError {
                     guard hasChanges else { return .stopped }
-                    let undo = recoveryPath == nil ? " Undo reverses them." : " See Undo History for recovery."
-                    let message = "\(title) stopped: Some changes were completed." + recovery + undo
-                    if !shownInWindow { Notifier.post(message, alertIfSilenced: !showsRecovery) }
+                    let message = "\(title) stopped: Some changes were completed. Undo reverses them."
+                    if !shownInWindow { Notifier.post(message) }
                     return .stoppedWithChanges(message)
                 }
-                let undo = recoveryPath == nil ? (hasChanges ? " Undo reverses what was done." : "") : " See Undo History for recovery."
-                let message = "\(title) failed: \(partial.message)" + recovery + undo
-                fail(message, alertIfSilenced: !shownInWindow && !showsRecovery)
+                let message = "\(title) failed: \(partial.message)" + (hasChanges ? " Undo reverses what was done." : "")
+                fail(message, alertIfSilenced: !shownInWindow)
                 return .failed(message)
             }
             guard !(error is CancellationError || (error as? Admin.Failure)?.cancelled == true) else { return .stopped }
@@ -354,7 +303,6 @@ final class JobCenter {
     private func describe(_ error: Error) -> String {
         switch error {
         case let error as ArchiveError: error.description
-        case let error as TransferError: error.description
         case let error as Admin.Failure: error.description
         case let error as ACLError: error.description
         case let error as CustomStringConvertible where !(error is NSError): error.description

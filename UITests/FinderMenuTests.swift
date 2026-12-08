@@ -298,46 +298,18 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         file.click()
         file.rightClick()
         choose("Compress", "ZIP")
+        allowFolderAccessIfAsked()
         let archive = item(named: "zip-me.txt.zip", in: window)
         archive.click()
         archive.rightClick()
-        // Finder unpacks archives itself, so the menu doesn't offer Expand.
-        _ = menuItem("Copy To")  // the menu is open
-        let expand = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == 'Expand'")
-        XCTAssertFalse(finder.menuItems.matching(expand).firstMatch.exists)
+        _ = menuItem("Compress")  // the menu is open
+        // Finder unpacks archives itself, so the menu doesn't offer Expand. Copy To and Move To
+        // were removed: the app doesn't copy or move files.
+        for removed in ["Expand", "Copy To", "Move To"] {
+            let item = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", removed)
+            XCTAssertFalse(finder.menuItems.matching(item).firstMatch.exists, "Finder’s menu offers \(removed)")
+        }
         finder.typeKey(.escape, modifierFlags: [])
-    }
-
-    func test16_copyToChosenFolderThenRecentWithConflict() throws {
-        let window = openFolder(Self.fixtures)
-        let file = item(named: "copy-me.txt", in: window)
-        file.click()
-        file.rightClick()
-        choose("Copy To", "Choose Folder…")
-        let panel = host.sheets.firstMatch.exists ? host.sheets.firstMatch : host.windows.firstMatch
-        XCTAssertTrue(panel.waitForExistence(timeout: 10), "No folder picker")
-        panel.typeKey("g", modifierFlags: [.command, .shift])
-        let path = host.textFields.matching(NSPredicate(format: "value BEGINSWITH '/' OR placeholderValue != nil")).firstMatch
-        XCTAssertTrue(path.waitForExistence(timeout: 5))
-        path.typeKey("a", modifierFlags: .command)
-        path.typeText("\(Self.fixtures)/Dest\r")
-        sleep(1)
-        host.buttons["Copy"].firstMatch.click()
-
-        let dest = openFolder("\(Self.fixtures)/Dest")
-        XCTAssertTrue(item(named: "copy-me.txt", in: dest).exists)
-
-        // Again, through the recent-folder entry: a conflict, resolved with Keep Both.
-        let source = openFolder(Self.fixtures)
-        let again = item(named: "copy-me.txt", in: source)
-        again.click()
-        again.rightClick()
-        choose("Copy To", "Dest")
-        let conflict = hostWindow("Copy To: Dest")
-        screenshot(conflict, "Conflict sheet")
-        conflict.buttons["transfer-start"].click()
-        let destAgain = openFolder("\(Self.fixtures)/Dest")
-        XCTAssertTrue(item(named: "copy-me 2.txt", in: destAgain).exists)
     }
 
     func test17_undoLastFromTheMenuBar() throws {
@@ -347,11 +319,12 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         // Search only the status item’s menu: the app menu bar has its own Edit ▸ Undo.
         let undo = statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Undo '")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "No Undo item")
-        XCTAssertEqual(undo.title, "Undo Copy copy-me.txt")
+        // test15 made the archive, the last change before this.
+        XCTAssertEqual(undo.title, "Undo Compress zip-me.txt")
         undo.click()
-        let dest = openFolder("\(Self.fixtures)/Dest")
-        XCTAssertTrue(waitForDisappearance(of: "copy-me 2.txt", in: dest))
-        XCTAssertTrue(item(named: "copy-me.txt", in: dest).exists)
+        let window = openFolder(Self.fixtures)
+        XCTAssertTrue(waitForDisappearance(of: "zip-me.txt.zip", in: window))
+        XCTAssertTrue(item(named: "zip-me.txt", in: window).exists)
     }
 
     // MARK: Phase 3
@@ -549,8 +522,11 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         commands.hover()
         commands.scroll(byDeltaX: 0, deltaY: 650)
         let firstHeading = main.descendants(matching: .any)["guide-group-Paths and Files"].firstMatch
+        let firstCommand = main.descendants(matching: .any)["guide-copyPath"].firstMatch
         XCTAssertTrue(firstHeading.waitForExistence(timeout: 5))
         XCTAssertTrue(firstHeading.isHittable)
+        let headingTop = firstHeading.frame.minY
+        let commandTop = firstCommand.frame.minY
         commands.scroll(byDeltaX: 0, deltaY: -650)
 
         let heading = main.descendants(matching: .any)["guide-group-Archives"].firstMatch
@@ -558,7 +534,11 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCTAssertTrue(command.waitForExistence(timeout: 5))
         screenshot(main, "Guide after scrolling")
         attach(main.debugDescription, named: "Scrolled guide accessibility tree")
-        XCTAssertFalse(firstHeading.isHittable, "Paths and Files still appears above unrelated commands")
+        // Headings scroll with their commands rather than staying pinned at the top.
+        let scrolled = commandTop - firstCommand.frame.minY
+        XCTAssertGreaterThan(scrolled, 0, "The command list doesn’t scroll at the Guide’s minimum size")
+        XCTAssertEqual(headingTop - firstHeading.frame.minY, scrolled, accuracy: 1,
+                       "Paths and Files stays put while its commands scroll")
         XCTAssertTrue(heading.isHittable, "The Archives heading is offscreen")
         XCTAssertTrue(command.isHittable, "Compress is offscreen")
         XCTAssertLessThan(heading.frame.maxY, command.frame.minY, "Archives should appear above Compress")
@@ -805,14 +785,14 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
                 // Undo history lasts only as long as the app, so it may be empty here.
                 XCTAssertTrue(main.buttons["Undo"].exists || main.staticTexts["Nothing to Undo"].exists, "The Undo section is blank")
             case "guide":
-                control("guide-copyTo", orLabel: "Copy To", in: main).click()
-                let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'APFS clones' OR label CONTAINS 'APFS clones'")).firstMatch
-                XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn’t say how Copy To works")
-                screenshot(main, "guide-copy")
-                control("guide-moveTo", orLabel: "Move To", in: main).click()
-                let move = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'a move is a rename' OR label CONTAINS 'a move is a rename'")).firstMatch
-                XCTAssertTrue(move.waitForExistence(timeout: 5), "The Guide doesn’t say how Move To works")
-                XCTAssertFalse(how.exists, "Move To shows Copy To’s description")
+                control("guide-compress", orLabel: "Compress", in: main).click()
+                let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'ZIP uses ditto' OR label CONTAINS 'ZIP uses ditto'")).firstMatch
+                XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn’t say how Compress works")
+                screenshot(main, "guide-compress")
+                control("guide-showSizes", orLabel: "Show Sizes", in: main).click()
+                let sizes = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'hard links once' OR label CONTAINS 'hard links once'")).firstMatch
+                XCTAssertTrue(sizes.waitForExistence(timeout: 5), "The Guide doesn’t say how Show Sizes works")
+                XCTAssertFalse(how.exists, "Show Sizes shows Compress’s description")
             default:
                 break
             }

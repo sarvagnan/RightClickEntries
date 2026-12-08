@@ -705,7 +705,6 @@ struct GeneralSettings: View {
     @AppStorage("showsMenuBarItem") private var showsMenuBarItem = true
     @AppStorage("keepsInDock") private var keepsInDock = false
     @AppStorage(ConfigPublisher.terminalPathKey) private var terminalPath = ""
-    @AppStorage(AppModel.verifyCopiesKey) private var verifyCopies = false
     @AppStorage(ConfigPublisher.compareToolKey) private var compareTool = ""
     @AppStorage(Editing.editorKey) private var editorPath = ""
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
@@ -800,12 +799,6 @@ struct GeneralSettings: View {
                 OpenInEditorSection(app: app, known: installed.knownEditors) {
                     // Apps added there are choices for editing scripts too.
                     self.installed?.editors = ConfigPublisher.installedEditors()
-                }
-            }
-            Section("Copying") {
-                Toggle(isOn: $verifyCopies) {
-                    Text("Verify copies")
-                    Text("Compare SHA-256 checksums after Copy To and Move To. Slower for big files.").foregroundStyle(Color.secondaryText)
                 }
             }
             if let installed {

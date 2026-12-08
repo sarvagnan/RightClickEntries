@@ -132,14 +132,12 @@ final class ConfigPublisher {
 
     /// What’s on this Mac right now, for expanding the layout’s built-ins.
     private nonisolated static func makeContext() -> MenuContext {
-        let recents = (UserDefaults.standard.stringArray(forKey: AppModel.recentFoldersKey) ?? [])
-            .filter { FileManager.default.fileExists(atPath: $0) }
-        return MenuContext(templates: Templates.list(in: MenuConfigStore.templatesURL),
-                           openWithApps: openInEditorApps(),
-                           terminal: selectedTerminal(), recentFolders: recents,
-                           sevenZip: Archiver.sevenZipPath() != nil,
-                           compareTool: selectedCompareTool().flatMap { tool in tool.executable.map { AppRef(name: tool.title, path: $0) } },
-                           scripts: ScriptCatalog.load())
+        MenuContext(templates: Templates.list(in: MenuConfigStore.templatesURL),
+                    openWithApps: openInEditorApps(),
+                    terminal: selectedTerminal(),
+                    sevenZip: Archiver.sevenZipPath() != nil,
+                    compareTool: selectedCompareTool().flatMap { tool in tool.executable.map { AppRef(name: tool.title, path: $0) } },
+                    scripts: ScriptCatalog.load())
     }
 
     /// The apps people added to Finder's menu themselves (Add ▸ App…), once per layout change.

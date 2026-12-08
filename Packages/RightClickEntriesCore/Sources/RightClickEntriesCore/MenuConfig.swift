@@ -196,7 +196,7 @@ extension MenuConfig {
     /// The Phase 1 menu. The host fills in templates and apps it finds; the extension uses
     /// `makeDefault()` with no arguments when the host has never written a config.
     public static func makeDefault(templates: [String] = [], openWithApps: [AppRef] = [],
-                                   terminal: AppRef = .terminal, recentFolders: [String] = [],
+                                   terminal: AppRef = .terminal,
                                    sevenZip: Bool = false, compareTool: AppRef? = nil,
                                    scripts: [Script] = []) -> MenuConfig {
         let itemMenus: Set<MenuKind> = [.items, .toolbar]
@@ -251,15 +251,6 @@ extension MenuConfig {
                                              menus: itemMenus, requires: .selection)))
         }
         nodes.append(.submenu(title: "Compress", symbolName: "archivebox", children: compress))
-        for (title, symbol, make) in [("Copy To", "doc.on.doc", { MenuAction.copyTo(folder: $0) }),
-                                      ("Move To", "folder", { MenuAction.moveTo(folder: $0) })] as [(String, String, (String?) -> MenuAction)] {
-            var children: [MenuNode] = recentFolders.map {
-                .entry(MenuEntry(($0 as NSString).lastPathComponent, action: make($0), menus: itemMenus, requires: .selection))
-            }
-            if !children.isEmpty { children.append(.separator) }
-            children.append(.entry(MenuEntry("Choose Folder…", action: make(nil), menus: itemMenus, requires: .selection)))
-            nodes.append(.submenu(title: title, symbolName: symbol, children: children))
-        }
         if !scripts.isEmpty {
             nodes.append(.submenu(title: "Scripts", symbolName: "applescript", children: scripts.map { script in
                 let manifest = script.manifest

@@ -336,7 +336,6 @@ extension BuiltIn {
         case .change: .orange
         case .inspect: .teal
         case .archives: .brown
-        case .transfer: .indigo
         case .scripts: .green
         }
     }

@@ -36,7 +36,7 @@ struct StagedOutput {
 
     /// Move the approved replacement to the Trash only when its new contents are ready.
     static func publishReplacing(from source: URL, to destination: URL, fileManager: FileManager,
-                                 steps: inout [UndoStep], didRestore: () -> Void = {}) throws {
+                                 steps: inout [UndoStep]) throws {
         var trashed: NSURL?
         let original = PathFormat.posixPath(destination)
         func undoStep(for saved: URL) -> UndoStep {
@@ -54,7 +54,6 @@ struct StagedOutput {
                 do {
                     guard try FileSnapshot.read(destination) == nil else { throw POSIXError(.EEXIST) }
                     try fileManager.moveItem(at: saved, to: destination)
-                    didRestore()
                 } catch {
                     // If the destination is occupied or inaccessible, keep the original in the
                     // Trash and let Undo retry the restore without touching a late arrival.

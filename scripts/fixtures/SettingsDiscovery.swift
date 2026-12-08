@@ -237,6 +237,8 @@ enum NSApplication { static let didBecomeActiveNotification = Notification.Name(
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 }
+// swift-format-ignore: AlwaysUseLowerCamelCase
+// Stands in for AppKit's NSApp, so it keeps that name.
 @MainActor let NSApp = ApplicationDouble()
 
 @MainActor final class NSHostingController {
@@ -301,7 +303,7 @@ struct NSUserInterfaceItemIdentifier { init(_ id: String) {} }
     static func main() async {
         saved = [
             "terminalAppPath": "/fixture/Terminal.app", "compareTool": "fileMerge",
-            "editor": "/fixture/Code.app", "verifyCopies": true,
+            "editor": "/fixture/Code.app",
         ]
         let preferences = saved as NSDictionary
         let app = AppModel()
