@@ -136,7 +136,7 @@ final class CommandRouter {
 
             case .compareFolders:
                 guard items.count == 2 else { throw Failure("Select exactly two folders to compare, then choose Compare Folders again.") }
-                showSync(left: items[0], right: items[1])
+                showCompare(left: items[0], right: items[1])
 
             case let .runScript(path, showsOutput):
                 try await runScript(at: path, envelope: envelope, showOutput: showsOutput)
@@ -315,35 +315,13 @@ final class CommandRouter {
         }
     }
 
-    private func showSync(left: URL, right: URL) {
-        let id = "sync-\(PathFormat.posixPath(left))|\(PathFormat.posixPath(right))"
-        // The same pair again brings its window forward, with its own choices.
+    private func showCompare(left: URL, right: URL) {
+        let id = "compare-folders-\(PathFormat.posixPath(left))|\(PathFormat.posixPath(right))"
+        // The same pair again brings its window forward.
         guard !app.windows.isOpen(id) else { app.windows.bringForward(id); return }
-        let model = SyncModel(left: left, right: right)
-        app.windows.busy[id] = { model.syncing }
-        // Rows left out of the sync or a changed direction are choices worth asking about on close.
-        app.windows.unappliedChanges[id] = {
-            guard model.synced == nil, !model.rows.isEmpty,
-                  model.enabledCount != model.rows.count || model.direction != .leftToRight else { return nil }
-            return "Discard your choices for this sync?"
-        }
         app.windows.show(id: id, title: "Compare Folders: \(left.lastPathComponent) and \(right.lastPathComponent)",
                          size: CGSize(width: 820, height: 560)) {
-            SyncView(model: model, onApply: { [app] model in
-                guard let (actions, left, right) = model.beginSync() else { return }
-                Task {
-                    let outcome = await app.jobs.runReporting("Sync \(left.lastPathComponent) and \(right.lastPathComponent)", shownInWindow: true) { _, cancel in
-                        try FolderCompare.apply(actions, left: left, right: right, isCancelled: { cancel.isCancelled })
-                    }
-                    model.syncing = false
-                    // Compares again to show what's left (after a failure, what still differs);
-                    // rows the person left out stay left out.
-                    await model.scan()
-                    // Says what happened, rather than an empty list that looks as if nothing did.
-                    if outcome.succeeded { model.synced = actions.count(where: \.enabled) }
-                    model.failure = outcome.failure
-                }
-            })
+            CompareFoldersView(model: CompareModel(left: left, right: right))
         }
     }
 

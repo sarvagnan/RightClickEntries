@@ -71,6 +71,21 @@ extension FinderDriving {
         if allow.waitForExistence(timeout: 8) { allow.click() }
     }
 
+    /// The App Store edition asks for each folder outside the home folder in turn. Answers the
+    /// panel that names `folder` and waits for it to close, so the next panel isn't mistaken
+    /// for this one.
+    func allowFolderAccessIfAsked(to folder: String) {
+        guard ProcessInfo.processInfo.environment["FT_EDITION"] == "appstore" else { return }
+        let message = host.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "access to “\(folder)”")).firstMatch
+        guard message.waitForExistence(timeout: 8) else { return }
+        let allow = host.buttons["Allow Access"].firstMatch
+        for _ in 0..<3 where message.exists {
+            allow.click()
+            _ = message.waitForNonExistence(timeout: 3)
+        }
+        XCTAssertFalse(message.exists, "The panel asking for \(folder) stayed open")
+    }
+
     func hostWindow(_ title: String) -> XCUIElement {
         let window = host.windows[title]
         if !window.waitForExistence(timeout: 15) {

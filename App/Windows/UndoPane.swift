@@ -63,12 +63,11 @@ struct UndoPane: View {
         switch entry.steps.first {
         case .renamed?: return "pencil"
         case .created?: return "doc.badge.plus"
-        case .moved?: return "folder"
         case .trashed?: return "trash"
         case let .attributes(_, saved)?: return saved.permissions != nil ? "lock.shield" : "calendar"
         case .acl?: return "person.2.badge.key"
         case .flag?: return "flag"
-        case .removedEmptyFolder?, nil: return "arrow.uturn.backward"
+        case nil: return "arrow.uturn.backward"
         }
     }
 }
@@ -95,10 +94,8 @@ private final class UndoSummaries {
             let kind = switch step {
             case .renamed: "renamed"
             case .created: "created"
-            case .moved: "moved"
             case .trashed: "replaced"
             case .attributes: "changed"
-            case .removedEmptyFolder: "folder removed"
             case .acl: "ACL changed"
             case .flag: "flag changed"
             }

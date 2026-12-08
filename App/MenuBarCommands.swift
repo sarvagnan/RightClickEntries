@@ -76,7 +76,7 @@ struct MenuBarCommands: Commands {
 
 /// Edit ▸ Undo and Redo (⌘Z, ⇧⌘Z). The front window comes first: typing, and changes made in
 /// the editors. When it has nothing to undo, they undo and redo the last change to files, so
-/// ⌘Z reaches a rename or a sync too. Never while a field is being edited, where one ⌘Z too
+/// ⌘Z reaches a rename too. Never while a field is being edited, where one ⌘Z too
 /// many would otherwise reverse files instead of text.
 private struct UndoCommands: View {
     let app: AppModel

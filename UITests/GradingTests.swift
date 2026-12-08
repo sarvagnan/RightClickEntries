@@ -293,8 +293,8 @@ final class GradingTests: XCTestCase, FinderDriving {
         sizes.typeKey("w", modifierFlags: .command)
     }
 
-    func testG07_syncAndUndoWindows() throws {
-        let sync = both("sync", "compare-folders") {
+    func testG07_compareAndUndoWindows() throws {
+        let compare = both("compare", "compare-folders") {
             let pair = openFolder("\(Self.fixtures)/SyncPair")
             item(named: "SyncL", in: pair).click()
             finder.typeKey("a", modifierFlags: .command)
@@ -302,11 +302,7 @@ final class GradingTests: XCTestCase, FinderDriving {
             choose("Compare Folders…")
             return hostWindow("Compare Folders: SyncL and SyncR")
         }
-        sync.descendants(matching: .any)["sync-direction"].firstMatch.click()
-        sleep(1)
-        capture(XCUIScreen.main, "compare-folders-direction-menu")
-        host.typeKey(.escape, modifierFlags: [])
-        sync.typeKey("w", modifierFlags: .command)
+        compare.typeKey("w", modifierFlags: .command)
 
         // The Undo section with something in it.
         let main = openMain("undo")
@@ -420,7 +416,7 @@ final class GradingTests: XCTestCase, FinderDriving {
         flow.save(into: self)
     }
 
-    /// Compare Folders: the comparison arrives after the window opens; then Sync.
+    /// Compare Folders: the comparison arrives after the window opens.
     func testG12_flowCompareFolders() throws {
         let flow = FlowRecorder(task: "compare-folders", appearance: appearance)
         let pair = openFolder("\(Self.fixtures)/SyncPair")
@@ -429,23 +425,18 @@ final class GradingTests: XCTestCase, FinderDriving {
         item(named: "SyncR", in: pair).rightClick()
         let started = Date()
         choose("Compare Folders…")
-        let sync = hostWindow("Compare Folders: SyncL and SyncR")
+        let compare = hostWindow("Compare Folders: SyncL and SyncR")
         flow.timing("open window", ms: Date().timeIntervalSince(started) * 1000)
-        let apply = sync.buttons["sync-apply"]
-        let core: [String: XCUIElement] = ["window": sync, "direction": sync.descendants(matching: .any)["sync-direction"].firstMatch, "sync": apply]
+        let list = compare.descendants(matching: .any)["Differences"].firstMatch
+        let core: [String: XCUIElement] = ["window": compare, "list": list]
         flow.step("open", caused: true, core, focus: focused(in: host), value: nil)
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: apply)
-        let arrived = XCTWaiter.wait(for: [ready], timeout: 20) == .completed
+        let row = compare.staticTexts.matching(NSPredicate(format: "value == 'only-left.txt' OR label == 'only-left.txt'")).firstMatch
+        let arrived = row.waitForExistence(timeout: 20)
         flow.timing("comparison ready after open", ms: Date().timeIntervalSince(started) * 1000)
         flow.step("comparison arrived", caused: false, core, focus: focused(in: host), value: nil)
-        flow.event("Sync enabled: \(arrived)")
-        capture(sync, "flow-compare-01-ready")
-        apply.click()
-        sleep(2)
-        flow.step("synced", caused: true, core, focus: focused(in: host), value: nil)
-        if sync.exists { capture(sync, "flow-compare-02-after-sync") } else { capture(XCUIScreen.main, "flow-compare-02-after-sync") }
-        flow.event("window still open after Sync: \(sync.exists)")
-        if sync.exists { sync.typeKey("w", modifierFlags: .command) }
+        flow.event("differences listed: \(arrived)")
+        capture(compare, "flow-compare-01-ready")
+        compare.typeKey("w", modifierFlags: .command)
         flow.save(into: self)
     }
 
@@ -623,7 +614,7 @@ final class GradingTests: XCTestCase, FinderDriving {
     /// window the app opens is then enlarged to its own minimum (App/WindowManager.swift).
     private func relaunchWithTinyFrames() {
         host.terminate()
-        let kinds = ["dates", "permissions", "acl", "checksums", "script", "sizes", "sync", "transfer", "rename"]
+        let kinds = ["dates", "permissions", "acl", "checksums", "script", "sizes", "compare", "rename"]
         host.launchArguments = ["-RightClickEntries.openSection", "none"]
             + kinds.flatMap { ["-NSWindow Frame RightClickEntries \($0)", "400 400 120 120 0 0 1920 1200 "] }
         host.launch()

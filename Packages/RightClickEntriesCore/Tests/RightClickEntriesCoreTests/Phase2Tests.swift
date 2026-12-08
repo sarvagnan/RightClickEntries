@@ -41,7 +41,6 @@ struct JournalTests {
     @Test func undoReversesEveryKindOfStep() throws {
         let f = try Fixture()
         let created = try f.file("created.txt")
-        let moved = try f.file("Dest/moved.txt")
         let original = try f.file("replaced.txt", "old")
         var trashedAt: NSURL?
         try f.fm.trashItem(at: original, resultingItemURL: &trashedAt)
@@ -50,24 +49,19 @@ struct JournalTests {
         let oldDate = Date(timeIntervalSince1970: 1_000_000_000)
         let entry = JournalEntry(title: "test", steps: [
             .created(path: created.path(percentEncoded: false)),
-            .moved(from: f.root.appending(path: "moved.txt").path(percentEncoded: false), to: moved.path(percentEncoded: false)),
             .trashed(original: original.path(percentEncoded: false), trashedAt: (trashedAt! as URL).path(percentEncoded: false)),
             .attributes(path: dated.path(percentEncoded: false), saved: SavedAttributes(modified: oldDate, permissions: 0o600)),
-            .removedEmptyFolder(path: f.root.appending(path: "Gone").path(percentEncoded: false)),
         ])
         #expect(Undo.undo(entry).isEmpty)
         #expect(!f.exists("created.txt"))
-        #expect(f.exists("moved.txt") && !f.exists("Dest/moved.txt"))
         #expect(f.read("replaced.txt") == "old")
         let info = try FileAttributes.read(dated)
         #expect(info.modified == oldDate && info.permissions == 0o600)
-        #expect(f.exists("Gone"))
     }
 
     @Test func redoReappliesEveryKindOfStep() throws {
         let f = try Fixture()
         let created = try f.file("created.txt", "made")
-        let moved = try f.file("Dest/moved.txt", "moved")
         let original = try f.file("replaced.txt", "old")
         var trashedAt: NSURL?
         try f.fm.trashItem(at: original, resultingItemURL: &trashedAt)
@@ -78,13 +72,12 @@ struct JournalTests {
         let oldDate = Date(timeIntervalSince1970: 1_000_000_000)
         let entry = JournalEntry(title: "test", steps: [
             .created(path: created.path(percentEncoded: false)),
-            .moved(from: f.root.appending(path: "moved.txt").path(percentEncoded: false), to: moved.path(percentEncoded: false)),
             .trashed(original: original.path(percentEncoded: false), trashedAt: (trashedAt! as URL).path(percentEncoded: false)),
             .attributes(path: dated.path(percentEncoded: false), saved: SavedAttributes(modified: oldDate, permissions: 0o600)),
         ])
         let (redo, failures) = Undo.reverse(entry)
         #expect(failures.isEmpty)
-        #expect(!f.exists("created.txt") && f.exists("moved.txt") && f.read("replaced.txt") == "old")
+        #expect(!f.exists("created.txt") && f.read("replaced.txt") == "old")
         let redone = try #require(redo)
         #expect(redone.title == "test")
 
@@ -92,7 +85,6 @@ struct JournalTests {
         let (again, redoFailures) = Undo.reverse(redone)
         #expect(redoFailures.isEmpty)
         #expect(f.read("created.txt") == "made")
-        #expect(f.read("Dest/moved.txt") == "moved" && !f.exists("moved.txt"))
         #expect(f.read("replaced.txt") == "new")
         let info = try FileAttributes.read(dated)
         #expect(info.modified == newDate && info.permissions == 0o640)
@@ -120,14 +112,16 @@ struct JournalTests {
 
     @Test func undoReportsWhatItCouldNotReverse() throws {
         let f = try Fixture()
-        try f.file("back.txt")  // occupies the place the move would return to
-        try f.file("there.txt")
+        let original = try f.file("back.txt", "old")
+        var trashedAt: NSURL?
+        try f.fm.trashItem(at: original, resultingItemURL: &trashedAt)
+        try f.file("back.txt", "new")  // occupies the place the trashed item would return to
         let entry = JournalEntry(title: "test", steps: [
-            .moved(from: f.root.appending(path: "back.txt").path(percentEncoded: false),
-                   to: f.root.appending(path: "there.txt").path(percentEncoded: false)),
+            .trashed(original: original.path(percentEncoded: false), trashedAt: (trashedAt! as URL).path(percentEncoded: false),
+                     requireVacant: true),
         ])
         #expect(Undo.undo(entry).count == 1)
-        #expect(f.exists("there.txt"))
+        #expect(f.read("back.txt") == "new")
     }
 }
 

@@ -22,7 +22,7 @@ Requires macOS 27 or later.
 | **Checksums…** MD5 to SHA-512, and checks a pasted checksum | files |
 | **Access Control…** ACL entries, inheritance, and who can do what | a selection |
 | **Compare Files** in FileMerge, Kaleidoscope, BBEdit, VS Code or Beyond Compare | two files |
-| **Compare Folders…** differences, then update one way, mirror, or two-way | two folders |
+| **Compare Folders…** what's only on one side, newer, or different; it only reads | two folders |
 | **Show Sizes…** largest first, drill down, reveal, Move to Trash | everything |
 | **Compress ▸** ZIP, TAR.GZ, TAR.BZ2, TAR.XZ, TAR, and 7z with or without a password if 7-Zip is installed | a selection |
 | **Scripts ▸** one entry per script in your Scripts folder | per script |
@@ -63,7 +63,7 @@ Open RightClickEntries from Applications, Spotlight, its menu bar item or its ow
 - **Finder Menu:** the menu as a list of rules, each with an on/off switch. Conditions read as sentences, such as "Extension is any of jpg, png": kind, extension, file type, name, how many items are selected, and which Finder menu. A rule's items are built-in commands, apps, scripts, separators and submenus; drag to reorder. A live preview shows the menu Finder would show for a sample file, or for files you drop on it.
 - **Scripts:** create a shell, Python or AppleScript script, or put your own in the Scripts folder (executables, JavaScript and Automator workflows work too). Set its menu title, icon, file types and menus, and whether its output window opens always or only when it fails. A script gets the selected paths as arguments.
 - **Templates:** the files New File makes copies of. Drop files in to add them.
-- **Undo:** operations you can still undo. Renames, date and permission changes, archives and folder syncs can be undone until the app quits. Created items go to the Trash rather than being deleted, and replaced items come back out of it.
+- **Undo:** operations you can still undo. Renames, date and permission changes and archives can be undone until the app quits. Created items go to the Trash rather than being deleted, and replaced items come back out of it.
 - **Setup:** health checks, such as whether the Finder extension is on, with fixes.
 - **Command Guide:** the help for every command.
 

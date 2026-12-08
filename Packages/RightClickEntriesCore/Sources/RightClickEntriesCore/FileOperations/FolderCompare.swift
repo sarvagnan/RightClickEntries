@@ -7,8 +7,7 @@ public struct FolderEntry: Equatable, Sendable {
     public var isDirectory: Bool
     public var size: Int64
     public var modified: Date
-    fileprivate var snapshot: FileSnapshot
-    fileprivate var descendants: [String: FileSnapshot]?
+    fileprivate var type: mode_t
 }
 
 public enum DiffKind: String, Sendable, CaseIterable {
@@ -39,7 +38,7 @@ public enum DiffKind: String, Sendable, CaseIterable {
 }
 
 // lstat preserves the identity of symbolic links and dangling links.
-struct FileSnapshot: Codable, Hashable, Sendable {
+struct FileSnapshot: Equatable, Sendable {
     let device: dev_t
     let inode: ino_t
     let type: mode_t
@@ -60,35 +59,6 @@ struct FileSnapshot: Codable, Hashable, Sendable {
                     modifiedSeconds: info.st_mtimespec.tv_sec, modifiedNanoseconds: info.st_mtimespec.tv_nsec,
                     changedSeconds: info.st_ctimespec.tv_sec, changedNanoseconds: info.st_ctimespec.tv_nsec)
     }
-
-    func identifies(_ other: Self?) -> Bool {
-        guard let other else { return false }
-        return device == other.device && inode == other.inode && type == other.type
-    }
-}
-
-private struct ComparedRoot: Equatable, Sendable {
-    let url: URL
-    let identity: FileSnapshot
-
-    init(_ root: URL) throws {
-        url = try FolderCompare.resolvedDirectory(root)
-        guard let snapshot = try FileSnapshot.read(url), snapshot.type == S_IFDIR else {
-            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: root.path])
-        }
-        identity = snapshot
-    }
-
-    func matches(_ root: URL) throws -> Bool {
-        let current: URL
-        do {
-            current = try FolderCompare.resolvedDirectory(root)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return false
-        }
-        guard current == url else { return false }
-        return try identity.identifies(FileSnapshot.read(current))
-    }
 }
 
 public struct DiffItem: Equatable, Identifiable, Sendable {
@@ -96,52 +66,7 @@ public struct DiffItem: Equatable, Identifiable, Sendable {
     public var kind: DiffKind
     public var left: FolderEntry?
     public var right: FolderEntry?
-    fileprivate let leftRoot: ComparedRoot
-    fileprivate let rightRoot: ComparedRoot
     public var id: String { path }
-}
-
-public enum SyncDirection: String, CaseIterable, Sendable {
-    /// Copy new and changed items from left to right; nothing is deleted.
-    case leftToRight
-    case rightToLeft
-    /// Make the right side match the left, including removing extras (to the Trash).
-    case mirrorLeftToRight
-    case mirrorRightToLeft
-    /// Copy new items both ways; the newer copy wins. Nothing is deleted, because without a
-    /// record of the last sync a missing file can’t be told apart from a deleted one.
-    case twoWay
-
-    public var title: String {
-        switch self {
-        case .leftToRight: "Update Right from Left"
-        case .rightToLeft: "Update Left from Right"
-        case .mirrorLeftToRight: "Mirror Left to Right"
-        case .mirrorRightToLeft: "Mirror Right to Left"
-        case .twoWay: "Two-Way (Newer Wins)"
-        }
-    }
-}
-
-public enum SyncOperation: String, Sendable {
-    case copyToRight, copyToLeft, removeFromRight, removeFromLeft
-
-    public var title: String {
-        switch self {
-        case .copyToRight: "Copy →"
-        case .copyToLeft: "← Copy"
-        case .removeFromRight: "Remove from right"
-        case .removeFromLeft: "Remove from left"
-        }
-    }
-}
-
-public struct SyncAction: Equatable, Identifiable, Sendable {
-    public var path: String
-    public var operation: SyncOperation
-    public var enabled = true
-    fileprivate let comparison: DiffItem
-    public var id: String { "\(operation.rawValue):\(path)" }
 }
 
 public struct CompareOptions: Equatable, Sendable {
@@ -165,8 +90,7 @@ public struct CompareOptions: Equatable, Sendable {
 public enum FolderCompare {
     public static func scan(_ root: URL, options: CompareOptions = .init(),
                             isCancelled: () -> Bool = { false }) throws -> [String: FolderEntry] {
-        let root = try ComparedRoot(root).url
-        return try scanResolved(root, options: options, isCancelled: isCancelled)
+        try scanResolved(comparedDirectory(root), options: options, isCancelled: isCancelled)
     }
 
     private static func scanResolved(_ root: URL, options: CompareOptions,
@@ -199,7 +123,7 @@ public enum FolderCompare {
             }
             let modified = Date(timeIntervalSince1970: Double(snapshot.modifiedSeconds) + Double(snapshot.modifiedNanoseconds) / 1e9)
             entries[relative] = FolderEntry(path: relative, isDirectory: isDirectory, size: snapshot.size,
-                                            modified: modified, snapshot: snapshot)
+                                            modified: modified, type: snapshot.type)
         }
         if let enumerationError { throw enumerationError }
         if isCancelled() { throw CancellationError() }
@@ -219,6 +143,15 @@ public enum FolderCompare {
         }
         defer { free(resolved) }
         return URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
+    }
+
+    /// The folder at `root`, resolved; an error if it's gone or isn't a folder.
+    private static func comparedDirectory(_ root: URL) throws -> URL {
+        let url = try resolvedDirectory(root)
+        guard try FileSnapshot.read(url)?.type == S_IFDIR else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: root.path])
+        }
+        return url
     }
 
     static func relativePrefix(under root: URL) -> String {
@@ -242,26 +175,10 @@ public enum FolderCompare {
     /// Compares two trees. An item only on one side is reported once, without its contents.
     public static func diff(left: URL, right: URL, options: CompareOptions = .init(),
                             isCancelled: () -> Bool = { false }) throws -> [DiffItem] {
-        let leftRoot = try ComparedRoot(left)
-        let rightRoot = try ComparedRoot(right)
-        let leftEntries = try scanResolved(leftRoot.url, options: options, isCancelled: isCancelled)
-        let rightEntries = try scanResolved(rightRoot.url, options: options, isCancelled: isCancelled)
-
-        func compared(_ entry: FolderEntry, under root: ComparedRoot) throws -> FolderEntry {
-            guard entry.isDirectory else { return entry }
-            var entry = entry
-            let url = root.url.appending(path: entry.path)
-            // Whole-folder operations also affect excluded descendants, so validate those too.
-            entry.descendants = try scanResolved(url, options: CompareOptions(excludes: []),
-                                                 isCancelled: isCancelled).mapValues(\.snapshot)
-            guard try FileSnapshot.read(url) == entry.snapshot else { throw Conflict(path: entry.path) }
-            return entry
-        }
-
-        func item(_ path: String, _ kind: DiffKind, _ l: FolderEntry?, _ r: FolderEntry?) throws -> DiffItem {
-            try DiffItem(path: path, kind: kind, left: l.map { try compared($0, under: leftRoot) },
-                         right: r.map { try compared($0, under: rightRoot) }, leftRoot: leftRoot, rightRoot: rightRoot)
-        }
+        let leftRoot = try comparedDirectory(left)
+        let rightRoot = try comparedDirectory(right)
+        let leftEntries = try scanResolved(leftRoot, options: options, isCancelled: isCancelled)
+        let rightEntries = try scanResolved(rightRoot, options: options, isCancelled: isCancelled)
         var items: [DiffItem] = []
         var skippedPrefixes: [String] = []
         for path in Set(leftEntries.keys).union(rightEntries.keys).sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
@@ -271,21 +188,21 @@ public enum FolderCompare {
             let r = rightEntries[path]
             switch (l, r) {
             case let (l?, nil):
-                items.append(try item(path, .leftOnly, l, nil))
+                items.append(DiffItem(path: path, kind: .leftOnly, left: l))
                 if l.isDirectory { skippedPrefixes.append(path) }
             case let (nil, r?):
-                items.append(try item(path, .rightOnly, nil, r))
+                items.append(DiffItem(path: path, kind: .rightOnly, right: r))
                 if r.isDirectory { skippedPrefixes.append(path) }
             case let (l?, r?):
                 if l.isDirectory, r.isDirectory { continue }  // folders themselves aren’t compared
-                if l.snapshot.type != r.snapshot.type {
-                    items.append(try item(path, .different, l, r))
+                if l.type != r.type {
+                    items.append(DiffItem(path: path, kind: .different, left: l, right: r))
                     if l.isDirectory || r.isDirectory { skippedPrefixes.append(path) }
                     continue
                 }
-                let kind = try compare(l, r, left: leftRoot.url, right: rightRoot.url, options: options,
+                let kind = try compare(l, r, left: leftRoot, right: rightRoot, options: options,
                                        isCancelled: isCancelled)
-                items.append(try item(path, kind, l, r))
+                items.append(DiffItem(path: path, kind: kind, left: l, right: r))
             case (nil, nil):
                 break
             }
@@ -296,7 +213,7 @@ public enum FolderCompare {
     static func compare(_ l: FolderEntry, _ r: FolderEntry, left: URL, right: URL, options: CompareOptions,
                         isCancelled: () -> Bool) throws -> DiffKind {
         let sameDate = abs(l.modified.timeIntervalSince(r.modified)) <= options.dateTolerance
-        if l.snapshot.type == S_IFLNK {
+        if l.type == S_IFLNK {
             let fm = FileManager.default
             let a = try fm.destinationOfSymbolicLink(atPath: left.appending(path: l.path).path)
             let b = try fm.destinationOfSymbolicLink(atPath: right.appending(path: r.path).path)
@@ -304,7 +221,7 @@ public enum FolderCompare {
         } else if l.size == r.size {
             if sameDate, !options.compareContents { return .same }
             // Only hash regular files. Reading a FIFO could block indefinitely.
-            if options.compareContents, l.snapshot.type == S_IFREG {
+            if options.compareContents, l.type == S_IFREG {
                 do {
                     let a = try Checksum.compute(left.appending(path: l.path), algorithms: [.sha256], isCancelled: isCancelled)
                     let b = try Checksum.compute(right.appending(path: r.path), algorithms: [.sha256], isCancelled: isCancelled)
@@ -316,125 +233,6 @@ public enum FolderCompare {
         }
         if sameDate { return .different }
         return l.modified > r.modified ? .leftNewer : .rightNewer
-    }
-
-    // MARK: Sync
-
-    /// What a direction would do. `.different` items (same date, different content) are left
-    /// out of two-way syncs, because neither side is clearly newer; the window lists them.
-    public static func plan(_ diff: [DiffItem], direction: SyncDirection) -> [SyncAction] {
-        diff.compactMap { item -> SyncAction? in
-            let operation: SyncOperation? = switch (direction, item.kind) {
-            case (_, .same): nil
-            case (.leftToRight, .leftOnly), (.leftToRight, .leftNewer), (.leftToRight, .different): .copyToRight
-            case (.leftToRight, _): nil
-            case (.rightToLeft, .rightOnly), (.rightToLeft, .rightNewer), (.rightToLeft, .different): .copyToLeft
-            case (.rightToLeft, _): nil
-            case (.mirrorLeftToRight, .rightOnly): .removeFromRight
-            case (.mirrorLeftToRight, _): .copyToRight
-            case (.mirrorRightToLeft, .leftOnly): .removeFromLeft
-            case (.mirrorRightToLeft, _): .copyToLeft
-            case (.twoWay, .leftOnly), (.twoWay, .leftNewer): .copyToRight
-            case (.twoWay, .rightOnly), (.twoWay, .rightNewer): .copyToLeft
-            case (.twoWay, .different): nil
-            }
-            return operation.map { SyncAction(path: item.path, operation: $0, comparison: item) }
-        }
-    }
-
-    public struct Conflict: LocalizedError {
-        public let path: String
-        public var errorDescription: String? {
-            "“\(path)” changed since the folders were compared. Review the refreshed comparison before syncing again."
-        }
-    }
-
-    private static func validate(_ action: SyncAction, left: URL, right: URL, isCancelled: () -> Bool) throws {
-        func check(_ root: URL, _ expectedRoot: ComparedRoot, _ expected: FolderEntry?) throws {
-            guard try expectedRoot.matches(root) else { throw Conflict(path: action.path) }
-            let url = expectedRoot.url.appending(path: action.path)
-            let parent = url.deletingLastPathComponent()
-            guard PathFormat.posixPath(parent) == PathFormat.posixPath(parent.resolvingSymlinksInPath()),
-                  try FileSnapshot.read(parent)?.type == S_IFDIR,
-                  try FileSnapshot.read(url) == expected?.snapshot else {
-                throw Conflict(path: action.path)
-            }
-            if let descendants = expected?.descendants {
-                let actual = try scanResolved(url, options: CompareOptions(excludes: []), isCancelled: isCancelled)
-                guard actual.mapValues(\.snapshot) == descendants,
-                      try FileSnapshot.read(url) == expected?.snapshot else {
-                    throw Conflict(path: action.path)
-                }
-            }
-        }
-        guard action.path == action.comparison.path else { throw Conflict(path: action.path) }
-        if isCancelled() { throw CancellationError() }
-        // Read the destination last so a source scan cannot delay the check before a destructive write.
-        switch action.operation {
-        case .copyToRight, .removeFromRight:
-            try check(left, action.comparison.leftRoot, action.comparison.left)
-            try check(right, action.comparison.rightRoot, action.comparison.right)
-        case .copyToLeft, .removeFromLeft:
-            try check(right, action.comparison.rightRoot, action.comparison.right)
-            try check(left, action.comparison.leftRoot, action.comparison.left)
-        }
-    }
-
-    /// Carries out the enabled actions. Anything replaced or removed goes to the Trash, so
-    /// the journal entry can undo the whole sync.
-    public static func apply(_ actions: [SyncAction], left: URL, right: URL, fileManager: FileManager = .default,
-                             isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> JournalEntry {
-        let left = URL(filePath: PathFormat.posixPath(left), directoryHint: .isDirectory)
-        let right = URL(filePath: PathFormat.posixPath(right), directoryHint: .isDirectory)
-        var steps: [UndoStep] = []
-        let title = "Sync \(left.lastPathComponent) and \(right.lastPathComponent)"
-        func trash(_ url: URL) throws {
-            var trashed: NSURL?
-            try fileManager.trashItem(at: url, resultingItemURL: &trashed)
-            if let trashed = trashed as URL? {
-                steps.append(.trashed(original: url.path(percentEncoded: false), trashedAt: trashed.path(percentEncoded: false)))
-            }
-        }
-        do {
-            for action in actions where action.enabled {
-                try validate(action, left: left, right: right, isCancelled: isCancelled)
-                let comparedLeft = action.comparison.leftRoot.url
-                let comparedRight = action.comparison.rightRoot.url
-                let (from, to, replaces): (URL?, URL, Bool) = switch action.operation {
-                case .copyToRight: (comparedLeft.appending(path: action.path), comparedRight.appending(path: action.path), action.comparison.right != nil)
-                case .copyToLeft: (comparedRight.appending(path: action.path), comparedLeft.appending(path: action.path), action.comparison.left != nil)
-                case .removeFromRight: (nil, comparedRight.appending(path: action.path), action.comparison.right != nil)
-                case .removeFromLeft: (nil, comparedLeft.appending(path: action.path), action.comparison.left != nil)
-                }
-                guard let from else {
-                    if replaces { try trash(to) }
-                    continue
-                }
-                let staged = try StagedOutput(for: to)
-                defer { staged.cleanUp(fileManager: fileManager) }
-                do {
-                    try fileManager.copyItem(at: from, to: staged.file)
-                } catch {
-                    // Prefer a comparison conflict when the copy failed because an input changed.
-                    try validate(action, left: left, right: right, isCancelled: isCancelled)
-                    throw error
-                }
-                try validate(action, left: left, right: right, isCancelled: isCancelled)
-                do {
-                    if replaces {
-                        try StagedOutput.publishReplacing(from: staged.file, to: to, fileManager: fileManager, steps: &steps)
-                    } else {
-                        try staged.publish(to: to)
-                    }
-                } catch let error as POSIXError where error.code == .EEXIST {
-                    throw Conflict(path: action.path)
-                }
-                steps.append(.created(path: to.path(percentEncoded: false)))
-            }
-        } catch {
-            throw PartialFailure(entry: JournalEntry(title: title, steps: steps), underlying: error)
-        }
-        return JournalEntry(title: title, steps: steps)
     }
 }
 

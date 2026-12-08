@@ -5,10 +5,8 @@ import XCTest
 final class StagedOutputVolumeTests: XCTestCase {
     func testExFATPublish() throws { try checkPublish(on: "ExFAT") }
     func testFATPublish() throws { try checkPublish(on: "MS-DOS") }
-    func testExFATSyncAndCompress() throws { try checkSyncAndCompress(on: "ExFAT") }
-    func testFATSyncAndCompress() throws { try checkSyncAndCompress(on: "MS-DOS") }
-    func testExFATReplacementFailureRestoresOriginal() throws { try checkReplacementFailure(on: "ExFAT") }
-    func testFATReplacementFailureRestoresOriginal() throws { try checkReplacementFailure(on: "MS-DOS") }
+    func testExFATCompress() throws { try checkCompress(on: "ExFAT") }
+    func testFATCompress() throws { try checkCompress(on: "MS-DOS") }
 
     private func checkPublish(on format: String) throws {
         try withVolume(format) { _, volume in
@@ -27,58 +25,15 @@ final class StagedOutputVolumeTests: XCTestCase {
         }
     }
 
-    private func checkSyncAndCompress(on format: String) throws {
-        try withVolume(format) { fixture, volume in
-            let left = try fixture.folder("Left")
-            let source = try fixture.file("Left/item.txt", "incoming")
-            let right = volume.appending(path: "Right", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: right, withIntermediateDirectories: false)
-            let target = right.appending(path: "item.txt")
-            try write("original data", to: target)
-            let actions = FolderCompare.plan(try FolderCompare.diff(left: left, right: right), direction: .mirrorLeftToRight)
-            let entry = try FolderCompare.apply(actions, left: left, right: right)
-            XCTAssertEqual(try read(target), "incoming")
-            try checkUndoAndRedo(entry, target: target)
+    private func checkCompress(on format: String) throws {
+        try withVolume(format) { _, volume in
+            let target = volume.appending(path: "item.txt")
+            try write("contents", to: target)
             let (archive, _) = try Archiver.compress([target], format: .zip)
             XCTAssertEqual(archive.deletingLastPathComponent().path, target.deletingLastPathComponent().path)
             let unpacked = try Unpack.archive(archive, into: "Unpacked")
-            XCTAssertEqual(try read(unpacked.appending(path: "item.txt")), try read(source))
+            XCTAssertEqual(try read(unpacked.appending(path: "item.txt")), "contents")
         }
-    }
-
-    private func checkReplacementFailure(on format: String) throws {
-        try withVolume(format) { fixture, volume in
-            let source = try fixture.file("Left/item.txt", "incoming")
-            let left = source.deletingLastPathComponent()
-            let right = volume.appending(path: "Right", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: right, withIntermediateDirectories: false)
-            let target = right.appending(path: source.lastPathComponent)
-            try write("original data", to: target)
-            let files = RemoveStagedItemOnTrash()
-            let actions = FolderCompare.plan(try FolderCompare.diff(left: left, right: right), direction: .mirrorLeftToRight)
-            _ = try checkFailedReplacement(at: target) { try FolderCompare.apply(actions, left: left, right: right, fileManager: files) }
-        }
-    }
-
-    private func checkFailedReplacement(at target: URL, apply: () throws -> JournalEntry) throws -> PartialFailure {
-        var partialFailure: PartialFailure?
-        XCTAssertThrowsError(try apply()) { error in
-            guard let failure = error as? PartialFailure else { return XCTFail("Expected PartialFailure, got \(error)") }
-            XCTAssertEqual((failure.underlying as? POSIXError)?.code, .ENOENT, "\(failure.underlying)")
-            XCTAssertTrue(failure.entry.steps.isEmpty)
-            partialFailure = failure
-        }
-        XCTAssertEqual(try read(target), "original data")
-        return try XCTUnwrap(partialFailure)
-    }
-
-    private func checkUndoAndRedo(_ entry: JournalEntry, target: URL) throws {
-        let undone = Undo.reverse(entry)
-        XCTAssertTrue(undone.failures.isEmpty, "\(undone.failures)")
-        XCTAssertEqual(try read(target), "original data")
-        let redone = Undo.reverse(try XCTUnwrap(undone.redo))
-        XCTAssertTrue(redone.failures.isEmpty, "\(redone.failures)")
-        XCTAssertEqual(try read(target), "incoming")
     }
 
     private func withVolume(_ format: String, run: (Fixture, URL) throws -> Void) throws {
@@ -125,16 +80,5 @@ final class StagedOutputVolumeTests: XCTestCase {
 
     private func read(_ url: URL) throws -> String {
         try String(contentsOf: url, encoding: .utf8)
-    }
-}
-
-private final class RemoveStagedItemOnTrash: FileManager, @unchecked Sendable {
-    override func trashItem(at url: URL, resultingItemURL: AutoreleasingUnsafeMutablePointer<NSURL?>?) throws {
-        try super.trashItem(at: url, resultingItemURL: resultingItemURL)
-        let parent = url.deletingLastPathComponent()
-        for item in try contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-            where item.lastPathComponent.hasPrefix(".ft-output-") {
-            try removeItem(at: item.appending(path: url.lastPathComponent))
-        }
     }
 }

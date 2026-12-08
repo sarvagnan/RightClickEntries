@@ -60,47 +60,6 @@ struct FolderSyncTests {
         #expect(byContent.first?.kind == .different)
     }
 
-    @Test func plansPerDirection() throws {
-        let f = try Fixture()
-        let (left, right) = try makeTrees(f)
-        let diff = try FolderCompare.diff(left: left, right: right)
-        func ops(_ direction: SyncDirection) -> [String: SyncOperation] {
-            Dictionary(uniqueKeysWithValues: FolderCompare.plan(diff, direction: direction).map { ($0.path, $0.operation) })
-        }
-        #expect(ops(.leftToRight) == ["left-only.txt": .copyToRight, "LeftDir": .copyToRight, "changed.txt": .copyToRight])
-        #expect(ops(.mirrorLeftToRight)["right-only.txt"] == .removeFromRight)
-        #expect(ops(.mirrorLeftToRight)["older.txt"] == .copyToRight)
-        #expect(ops(.twoWay) == ["left-only.txt": .copyToRight, "LeftDir": .copyToRight, "changed.txt": .copyToRight,
-                                 "right-only.txt": .copyToLeft, "older.txt": .copyToLeft])
-    }
-
-    @Test func mirrorAppliesAndUndoes() throws {
-        let f = try Fixture()
-        let (left, right) = try makeTrees(f)
-        let actions = FolderCompare.plan(try FolderCompare.diff(left: left, right: right), direction: .mirrorLeftToRight)
-        let entry = try FolderCompare.apply(actions, left: left, right: right)
-        #expect(try FolderCompare.diff(left: left, right: right).allSatisfy { $0.kind == .same })
-        #expect(f.read("Right/changed.txt") == "new left")
-        #expect(f.read("Right/LeftDir/inner.txt") == "i")
-        #expect(!f.exists("Right/right-only.txt"))
-
-        #expect(Undo.undo(entry).isEmpty)
-        #expect(f.read("Right/changed.txt") == "old")
-        #expect(f.read("Right/right-only.txt") == "R")
-        #expect(!f.exists("Right/LeftDir"))
-        #expect(!f.exists("Right/left-only.txt"))
-    }
-
-    @Test func disabledActionsAreSkipped() throws {
-        let f = try Fixture()
-        let (left, right) = try makeTrees(f)
-        var actions = FolderCompare.plan(try FolderCompare.diff(left: left, right: right), direction: .leftToRight)
-        for index in actions.indices where actions[index].path == "changed.txt" { actions[index].enabled = false }
-        _ = try FolderCompare.apply(actions, left: left, right: right)
-        #expect(f.read("Right/changed.txt") == "old")
-        #expect(f.exists("Right/left-only.txt"))
-    }
-
     @Test func excludesMatchShellPatterns() {
         #expect(FolderCompare.isExcluded("build.tmp", ["*.tmp"]))
         #expect(FolderCompare.isExcluded("node_modules", ["node_modules"]))

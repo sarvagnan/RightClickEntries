@@ -63,21 +63,13 @@ final class PerformanceTests: XCTestCase, FinderDriving {
         for _ in suffix { name.typeKey(.delete, modifierFlags: []) }
     }
 
-    /// Ticking rows in Compare Folders with 2,000 differences.
+    /// Moving through Compare Folders with 2,000 differences.
     func testP02_compareFoldersClicks() throws {
-        let sync = open(.compareFolders, ["\(Self.perf)/SyncL", "\(Self.perf)/SyncR"], title: "Compare Folders: SyncL and SyncR")
-        let apply = sync.buttons["sync-apply"]
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: apply)], timeout: 60), .completed)
-        let table = sync.outlines["Differences"].firstMatch
+        let compare = open(.compareFolders, ["\(Self.perf)/SyncL", "\(Self.perf)/SyncR"], title: "Compare Folders: SyncL and SyncR")
+        let table = compare.outlines["Differences"].firstMatch
+        XCTAssertTrue(table.waitForExistence(timeout: 60), "The comparison didn't finish")
         let rows = try visibleRows(in: table, count: 5)
-        let windowFrame = sync.frame
-        let boxes = try rows.map { row in
-            let cell = try XCTUnwrap(row.children.first)
-            let box = try XCTUnwrap(descendant(of: cell, type: .checkBox), "No checkbox in \(cell.frame)")
-            return try click(at: box.frame, in: windowFrame)
-        }
-        let firstItem = try click(at: XCTUnwrap(rows[0].children.dropFirst().first).frame, in: windowFrame)
-        try measure("compare folders (2,000 differences): untick and tick 5 rows", input: boxes + boxes)
+        let firstItem = try click(at: XCTUnwrap(rows[0].children.first).frame, in: compare.frame)
         try measure("compare folders (2,000 differences): select 10 rows with the arrow keys", input: [firstItem] + down(9))
         try expectSelectedRows(in: table, count: 1, firstIndex: 9)
     }
@@ -205,11 +197,6 @@ final class PerformanceTests: XCTestCase, FinderDriving {
         let indices = rows.indices.filter { rows[$0].isSelected }
         XCTAssertEqual(indices.count, count, "Unexpected selection in the table")
         if let firstIndex { XCTAssertEqual(indices.first, firstIndex, "Arrow keys did not reach the expected row") }
-    }
-
-    private func descendant(of snapshot: any XCUIElementSnapshot, type: XCUIElement.ElementType) -> (any XCUIElementSnapshot)? {
-        if snapshot.elementType == type { return snapshot }
-        return snapshot.children.lazy.compactMap { self.descendant(of: $0, type: type) }.first
     }
 
     private func center(of frame: CGRect) -> CGPoint { CGPoint(x: frame.midX, y: frame.midY) }

@@ -169,9 +169,9 @@ extension BuiltIn {
                 undo: "Nothing to undo.", needs: "Exactly two files.")
         case .compareFolders:
             CommandInfo(
-                summary: "Compares two folders and can sync one into the other.",
-                details: "Walks both folders and compares size and date, or contents if you turn that on. Update copies new and changed items one way and deletes nothing. Mirror also removes extras on the other side. Two-Way copies both ways and the newer copy wins. Anything replaced or removed goes to the Trash.",
-                undo: "Yes, the whole sync, until RightClickEntries quits.", needs: "Exactly two folders.")
+                summary: "Lists what differs between two folders.",
+                details: "Walks both folders and compares size and date, or contents if you turn that on, then lists items found on only one side, newer on one side, or different. It only reads: nothing in either folder changes. Show in Finder, Copy and Copy Path work on any listed item.",
+                undo: "Nothing to undo.", needs: "Exactly two folders.")
         case .showSizes:
             CommandInfo(
                 summary: "Shows what’s taking up space in a folder, biggest first.",

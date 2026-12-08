@@ -6,14 +6,10 @@ public enum UndoStep: Codable, Hashable, Sendable {
     case renamed(from: String, to: String)
     /// A new item; undo moves it to the Trash (never deletes outright).
     case created(path: String)
-    /// Undo moves `to` back to `from`.
-    case moved(from: String, to: String)
     /// Something the operation replaced was put in the Trash; undo puts it back.
     case trashed(original: String, trashedAt: String, requireVacant: Bool? = nil)
     /// Dates or permissions as they were before; undo restores them.
     case attributes(path: String, saved: SavedAttributes)
-    /// An emptied folder was removed (after merging its contents elsewhere); undo recreates it.
-    case removedEmptyFolder(path: String)
     /// The ACL before a change, as `acl_to_text` wrote it (nil: there was none).
     case acl(path: String, text: String?)
     /// A Finder flag (Hidden, Locked …) as it was before; undo sets it back.
@@ -185,10 +181,6 @@ public enum Undo {
             try fileManager.trashItem(at: URL(filePath: path), resultingItemURL: &trashed)
             guard let trashed = trashed as URL? else { return [] }
             return [.trashed(original: path, trashedAt: trashed.path(percentEncoded: false))]
-        case let .moved(from, to):
-            guard !exists(from, fileManager) else { throw UndoError.occupied(from) }
-            try fileManager.moveItem(at: URL(filePath: to), to: URL(filePath: from))
-            return [.moved(from: to, to: from)]
         case let .trashed(original, trashedAt, requireVacant):
             var recorded: [UndoStep] = []
             if exists(original, fileManager) {
@@ -210,9 +202,6 @@ public enum Undo {
                                           permissions: saved.permissions == nil ? nil : now.permissions)
             try FileAttributes.restore(saved, on: URL(filePath: path))
             return [.attributes(path: path, saved: current)]
-        case let .removedEmptyFolder(path):
-            try fileManager.createDirectory(atPath: path, withIntermediateDirectories: true)
-            return [.created(path: path)]
         case let .acl(path, text):
             let current = ACL.text(URL(filePath: path))
             try ACL.restore(text: text, on: URL(filePath: path))
@@ -231,9 +220,6 @@ public enum Undo {
         case let .created(path):
             guard exists(path, fileManager) else { return }
             try fileManager.trashItem(at: URL(filePath: path), resultingItemURL: nil)
-        case let .moved(from, to):
-            guard !exists(from, fileManager) else { throw UndoError.occupied(from) }
-            try fileManager.moveItem(at: URL(filePath: to), to: URL(filePath: from))
         case let .trashed(original, trashedAt, requireVacant):
             if exists(original, fileManager) {
                 if requireVacant == true { throw UndoError.occupied(original) }
@@ -243,8 +229,6 @@ public enum Undo {
             try fileManager.moveItem(at: URL(filePath: trashedAt), to: URL(filePath: original))
         case let .attributes(path, saved):
             try FileAttributes.restore(saved, on: URL(filePath: path))
-        case let .removedEmptyFolder(path):
-            try fileManager.createDirectory(atPath: path, withIntermediateDirectories: true)
         case let .acl(path, text):
             try ACL.restore(text: text, on: URL(filePath: path))
         case let .flag(path, flag, was):
@@ -277,10 +261,8 @@ extension UndoStep {
         switch self {
         case let .renamed(_, to): to
         case let .created(path): path
-        case let .moved(_, to): to
         case let .trashed(original, _, _): original
         case let .attributes(path, _): path
-        case let .removedEmptyFolder(path): path
         case let .acl(path, _): path
         case let .flag(path, _, _): path
         }

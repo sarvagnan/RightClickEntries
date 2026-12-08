@@ -329,22 +329,30 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
 
     // MARK: Phase 3
 
-    func test18_compareFoldersAndSync() throws {
+    func test18_compareFolders() throws {
         // The pair has a folder of its own, so Select All picks exactly the two of them.
         let window = openFolder("\(Self.fixtures)/SyncPair")
         item(named: "SyncL", in: window).click()
         finder.typeKey("a", modifierFlags: .command)
         item(named: "SyncR", in: window).rightClick()
         choose("Compare Folders…")
-        let sync = hostWindow("Compare Folders: SyncL and SyncR")
-        let apply = sync.buttons["sync-apply"]
-        XCTAssertTrue(apply.waitForExistence(timeout: 10))
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: apply)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 15), .completed, "Nothing to sync")
-        screenshot(sync, "Compare Folders")
-        apply.click()
+        allowFolderAccessIfAsked(to: "SyncL")
+        allowFolderAccessIfAsked(to: "SyncR")
+        let compare = hostWindow("Compare Folders: SyncL and SyncR")
+        let onlyLeft = compare.staticTexts.matching(NSPredicate(format: "value == 'only-left.txt' OR label == 'only-left.txt'")).firstMatch
+        XCTAssertTrue(onlyLeft.waitForExistence(timeout: 15), "only-left.txt isn’t listed")
+        let kind = compare.staticTexts.matching(NSPredicate(format: "value == 'Only on the left' OR label == 'Only on the left'")).firstMatch
+        XCTAssertTrue(kind.exists, "only-left.txt isn’t marked Only on the left")
+        // a.txt is the same on both sides, so it's counted rather than listed.
+        let footer = compare.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '1 difference, 1 item the same'")).firstMatch
+        XCTAssertTrue(footer.exists, "The footer doesn’t count 1 difference and 1 item the same")
+        screenshot(compare, "Compare Folders")
+        // Comparing only reads: nothing offers to change either folder.
+        XCTAssertFalse(compare.buttons["Sync"].exists, "Compare Folders still offers Sync")
+        compare.typeKey("w", modifierFlags: .command)
         let right = openFolder("\(Self.fixtures)/SyncPair/SyncR")
-        XCTAssertTrue(item(named: "only-left.txt", in: right).exists)
+        XCTAssertTrue(item(named: "a.txt", in: right).exists)
+        XCTAssertFalse(itemQuery(named: "only-left.txt", in: right).exists, "Comparing copied a file")
     }
 
     func test19_scriptWithOutputWindow() throws {
