@@ -25,8 +25,9 @@ final class TextEditingState {
     private(set) var windowUndo = WindowUndo()
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
-    /// Tracks focus, editing, undo checkpoints and menu openings directly instead of running on
+    /// Tracks focus, editing, undo changes and menu openings directly instead of running on
     /// every `NSApplication.didUpdateNotification` (which fired on every mouse move and keystroke).
+    /// Not `NSUndoManagerCheckpoint`: `canRedo` in `refresh()` posts it.
     func startObserving() {
         guard observers.isEmpty else { return }
         let names: [Notification.Name] = [
@@ -34,7 +35,6 @@ final class TextEditingState {
             NSWindow.didResignKeyNotification,
             NSText.didBeginEditingNotification,
             NSText.didEndEditingNotification,
-            .NSUndoManagerCheckpoint,
             .NSUndoManagerDidCloseUndoGroup,
             .NSUndoManagerDidUndoChange,
             .NSUndoManagerDidRedoChange,

@@ -39,8 +39,6 @@ final class ConfigPublisher {
     @ObservationIgnored private var latestOpenWithApps: [AppRef]?
     @ObservationIgnored private var verifySavedConfig = false
     @ObservationIgnored private var latestLayout: MenuLayout
-    /// Goes up when a full refresh changes the context. Views listing Templates or Scripts reload then.
-    private(set) var revision = 0
     /// Goes up only when `context.templates` changes.
     private(set) var templatesRevision = 0
     /// Goes up only when `context.scripts` changes.
@@ -92,27 +90,14 @@ final class ConfigPublisher {
         var apps: [AppRef] = []
         apps.reserveCapacity(bundleIDs.count + extra.count)
         for id in bundleIDs {
-            if let found = cachedApp(forBundleID: id) { apps.append(found) }
+            if let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).flatMap({ app(at: $0.path(percentEncoded: false)) }) {
+                apps.append(found)
+            }
         }
         for path in extra where !apps.contains(where: { $0.path == path }) {
             if let app = app(at: path) { apps.append(app) }
         }
         return apps
-    }
-
-    private nonisolated static let bundleAppCache = OSAllocatedUnfairLock<[String: AppRef?]>(initialState: [:])
-
-    /// Clears cached Launch Services lookups when the app becomes active again.
-    nonisolated static func invalidateAppCache() {
-        bundleAppCache.withLock { $0.removeAll(keepingCapacity: true) }
-    }
-
-    private nonisolated static func cachedApp(forBundleID id: String) -> AppRef? {
-        if let hit = bundleAppCache.withLock({ $0[id] }) { return hit }
-        let resolved = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
-            .flatMap { app(at: $0.path(percentEncoded: false)) }
-        bundleAppCache.withLock { $0[id] = resolved }
-        return resolved
     }
 
     nonisolated static func app(at path: String) -> AppRef? {
@@ -446,7 +431,6 @@ final class ConfigPublisher {
                 publishRequestGeneration &+= 1
                 await writeAsync(compilation.config, verifyOnDisk: verifyOnDisk)
             }
-            if previousContext == nil || contextChanged { revision += 1 }
         }
     }
 
@@ -474,7 +458,17 @@ final class ConfigPublisher {
         }
     }
 
-    /// Flushes any pending debounced editor, in-flight compilation, or background write before exit.
+    /// Waits for a full refresh that's running or scheduled (a Settings change, say) to write its
+    /// config, for at most `limit`, so quitting doesn't lose it.
+    func finishPublishing(within limit: Duration = .seconds(3)) async {
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        while publishTask != nil, .now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Before exit: writes a pending Open in Editor change now and waits for queued writes. A full
+    /// refresh still running isn't written here; quitting waits for it first (`finishPublishing`).
     func flushPendingWrite() {
         if nextEditorPublish != nil || editorPublishTask != nil {
             nextEditorPublish = nil
@@ -558,7 +552,7 @@ final class ConfigPublisher {
         } catch {
             writerState.withLock { $0.lastWriteFailed = true }
             let message = error.localizedDescription
-            log.error("Couldn’t publish the menu config: \(message, privacy: .public)")
+            log.error("Couldn’t publish the menu config: \(message, privacy: .private)")
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.writeGeneration == generation else { return }
@@ -576,7 +570,7 @@ final class ConfigPublisher {
 
     private func failed(_ error: Error) {
         lastError = error.localizedDescription
-        log.error("Couldn’t publish the menu config: \(error.localizedDescription, privacy: .public)")
+        log.error("Couldn’t publish the menu config: \(error.localizedDescription, privacy: .private)")
     }
 
     /// Republishes when something in a watched folder is added, removed or renamed.
