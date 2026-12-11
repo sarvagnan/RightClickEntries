@@ -334,13 +334,13 @@ private struct ChecksumFileSection: View {
                 let expected = model.matchedDigest
                 ForEach(ChecksumAlgorithm.allCases.filter(model.shown.contains), id: \.self) { algorithm in
                     let digest = row.digests[algorithm] ?? ""
-                    DigestRow(algorithm: algorithm, digest: digest, file: row.url.lastPathComponent)
+                    DigestRow(algorithm: algorithm, digest: digest, file: row.url.lastPathComponent, matches: digest == expected)
                         .listRowBackground(digest == expected ? Color.green.opacity(0.15) : nil)
                 }
             }
         } header: {
             HStack(alignment: .firstTextBaseline) {
-                Text(row.url.lastPathComponent)
+                Text(row.url.lastPathComponent).accessibilityAddTraits(.isHeader)
                 Text(ChecksumByteFormat.string(from: row.size))
                     .font(.callout).foregroundStyle(Color.secondaryText)
             }
@@ -353,6 +353,8 @@ private struct DigestRow: View {
     let digest: String
     /// Which file's checksum, so each Copy button says whose it copies.
     var file = ""
+    /// It's the pasted checksum, shown by the row's tint; VoiceOver says so in words.
+    var matches = false
 
     var body: some View {
         HStack {
@@ -365,6 +367,7 @@ private struct DigestRow: View {
                 // At larger text sizes the whole digest wraps rather than losing characters.
                 .lineLimit((AppModel.current?.textScaleStep ?? 0) > 1 ? 3 : 1)
                 .truncationMode(.middle)
+                .accessibilityValue(matches ? "Matches the expected checksum" : "")
             Spacer()
             Button {
                 NSPasteboard.general.clearContents()

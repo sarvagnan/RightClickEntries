@@ -135,24 +135,29 @@ private struct CommandPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(command == .newFile ? command.guideTitle : command.title.replacingOccurrences(of: " ▸", with: ""))
                             .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
                         Text(info.summary).font(.content()).foregroundStyle(Color.secondaryText)
                     }
                 }
                 .padding(.vertical, 4)
             }
-            Section("How it works") {
+            Section {
                 Text(info.details)
                     .font(.content())
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .padding(.vertical, 2)
+            } header: {
+                Text("How it works").accessibilityAddTraits(.isHeader)
             }
             // Scripts and templates: what each kind is, what it gets and what it gives.
             ForEach(info.topics, id: \.title) { topic in
-                Section(topic.title) {
+                Section {
                     ForEach(topic.entries, id: \.name) { entry in
                         TopicRow(entry: entry)
                     }
+                } header: {
+                    Text(topic.title).accessibilityAddTraits(.isHeader)
                 }
             }
             Section {

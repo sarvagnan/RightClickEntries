@@ -668,19 +668,21 @@ struct ScriptEditor: View {
                         }
                     }
                 } header: {
-                    Text("Shows in Finder’s menu when")
+                    Text("Shows in Finder’s menu when").accessibilityAddTraits(.isHeader)
                 } footer: {
                     if manifest.requires == nil || manifest.requires == Requirement.none {
                         Text("With nothing selected, it runs on the folder you right-clicked in.").foregroundStyle(Color.secondaryText)
                     }
                 }
-                Section("When it runs") {
+                Section {
                     Picker("Output window", selection: Binding(get: { manifest.showOutput ?? false },
                                                                set: { manifest.showOutput = $0 ? true : nil })) {
                         Text("Only on Failure").tag(false)
                         Text("Always").tag(true)
                     }
                     .pickerStyle(.segmented).tint(.accentFill)
+                } header: {
+                    Text("When it runs").accessibilityAddTraits(.isHeader)
                 }
                 Section {
                     // Stays open or closed between scripts and launches.
@@ -910,6 +912,20 @@ private struct SymbolPicker: View {
         "list.bullet", "checkmark.seal", "lock", "key", "printer", "square.and.arrow.up", "sparkles",
     ]
 
+    /// What VoiceOver calls each icon, rather than its SF Symbols name.
+    static let spokenNames = [
+        "chevron.left.forwardslash.chevron.right": "Code", "terminal": "Terminal", "applescript": "AppleScript",
+        "gearshape": "Gear", "wand.and.stars": "Magic wand", "hammer": "Hammer", "doc.text": "Document",
+        "doc.on.doc": "Two documents", "photo": "Photo", "film": "Film", "music.note": "Music note",
+        "archivebox": "Archive box", "folder": "Folder", "tray.and.arrow.down": "Tray with down arrow",
+        "arrow.triangle.2.circlepath": "Circling arrows", "arrow.up.arrow.down": "Up and down arrows",
+        "text.magnifyingglass": "Text search", "number": "Number sign", "tag": "Tag", "link": "Link",
+        "globe": "Globe", "icloud": "Cloud", "bolt": "Lightning bolt", "paperplane": "Paper plane", "trash": "Trash",
+        "scissors": "Scissors", "paintbrush": "Paintbrush", "crop": "Crop", "textformat": "Text format",
+        "list.bullet": "Bulleted list", "checkmark.seal": "Checkmark seal", "lock": "Lock", "key": "Key",
+        "printer": "Printer", "square.and.arrow.up": "Share", "sparkles": "Sparkles",
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 9), spacing: 6) {
@@ -937,7 +953,7 @@ private struct SymbolPicker: View {
                     .buttonStyle(.plain)
                     .help("Use the \(words) icon")
                     // The chosen icon reads as selected to VoiceOver, not only by its tint.
-                    .accessibilityLabel("\(words) icon")
+                    .accessibilityLabel("\(Self.spokenNames[name] ?? words) icon")
                     .accessibilityAddTraits(symbol == name ? .isSelected : [])
                 }
             }

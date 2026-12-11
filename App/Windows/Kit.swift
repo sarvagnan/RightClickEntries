@@ -509,6 +509,8 @@ struct ProgressWindow: View {
                     Button { job.cancel.cancel() } label: { Image(systemName: "xmark.circle.fill") }
                         .disabled(!job.canStop)
                         .opacity(job.canStop ? 1 : 0)
+                        // Out of VoiceOver's way while it isn't shown.
+                        .accessibilityHidden(!job.canStop)
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
                         .help("Stop \(job.title)")
@@ -1076,7 +1078,7 @@ struct NamePopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             LabeledContent(label) {
                 TextField(label, text: $name, prompt: .hint(example))
                     .labelsHidden()

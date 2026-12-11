@@ -585,7 +585,7 @@ private struct RuleEditor: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             } header: {
-                Text("Show these items when")
+                Text("Show these items when").accessibilityAddTraits(.isHeader)
             } footer: {
                 if rule.visibility.conditions.isEmpty {
                     Text("No conditions: these items always show.").foregroundStyle(Color.secondaryText)
@@ -912,7 +912,7 @@ private struct CommandPicker: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Add Command").font(.headline)
+                Text("Add Command").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 // A visible label, since the prompt disappears once something is typed.
                 Text("Search").foregroundStyle(Color.secondaryText)
@@ -925,7 +925,7 @@ private struct CommandPicker: View {
                     HStack(spacing: 10) {
                         SymbolTile(symbol: command.symbol, color: command.tint, size: 26)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(command.title)
+                            Text(command.title).accessibilityLabel(spokenTitle(command.title))
                             Text(command.info.summary).font(.caption).foregroundStyle(Color.secondaryText)
                         }
                     }
@@ -1012,6 +1012,8 @@ private struct ItemList: View {
                 .focusable()
                 .focused($focused, equals: entry.id)
                 .onTapGesture { select(entry.id) }
+                // VoiceOver's VO-Space selects it, as a click does.
+                .accessibilityAction { select(entry.id) }
                 .onMoveCommand { direction in
                     guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
                     let next = direction == .up ? index - 1 : direction == .down ? index + 1 : index
@@ -1142,7 +1144,7 @@ private struct ItemRow: View {
                     .frame(width: 18)
                     .foregroundStyle(entry.hideIcon ? .tertiary : .secondary)
                     .accessibilityHidden(true)
-                Text(title(of: entry.item)).font(.content())
+                Text(title(of: entry.item)).font(.content()).accessibilityLabel(spokenTitle(title(of: entry.item)))
                 if entry.hideIcon {
                     Image(systemName: "eye.slash")
                         .foregroundStyle(Color.secondaryText)
@@ -1169,14 +1171,14 @@ private struct ItemRow: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.secondaryText)
                 .help("Remove from the menu")
-                .accessibilityLabel("Remove \(title(of: entry.item))")
+                .accessibilityLabel("Remove \(spokenTitle(title(of: entry.item)))")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .selectionBackground(isSelected, emphasized: emphasized)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(entry.item == .separator ? "Separator" : "\(title(of: entry.item)), \(kind)")
+        .accessibilityLabel(entry.item == .separator ? "Separator" : "\(spokenTitle(title(of: entry.item))), \(kind)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button("Move Up") { move(-1) }
@@ -1216,7 +1218,7 @@ struct CommandInfoPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(command.plainTitle).font(.headline)
+            Text(command.plainTitle).font(.headline).accessibilityAddTraits(.isHeader)
             Text(command.info.summary)
             Text("Undo: \(command.info.undo)").font(.callout).foregroundStyle(Color.secondaryText)
             Button("How It Works…") { AppModel.current?.showGuide(command) }
@@ -1343,6 +1345,11 @@ func title(of item: LayoutItem) -> String {
     }
 }
 
+/// A title as VoiceOver reads it: a submenu's "▸" as a word rather than the glyph's name.
+func spokenTitle(_ title: String) -> String {
+    title.hasSuffix(" ▸") ? "\(title.dropLast(2)), submenu" : title
+}
+
 // MARK: Preview
 
 /// The menu Finder would show for a sample selection, drawn like a menu.
@@ -1355,7 +1362,7 @@ private struct MenuPreview: View {
         let snapshot = model.previewSnapshot()
         let matching = snapshot.matching
         VStack(alignment: .leading, spacing: 10) {
-            Text("Preview").font(.headline)
+            Text("Preview").font(.headline).accessibilityAddTraits(.isHeader)
             HStack(spacing: 6) {
                 Menu(sampleTitle) {
                     ForEach(MenuEditorModel.builtInSamples, id: \.self) { path in

@@ -570,7 +570,7 @@ private struct EntryEditor: View {
                 .padding(.vertical, 4)
             } header: {
                 HStack {
-                    Text("Permissions")
+                    Text("Permissions").accessibilityAddTraits(.isHeader)
                     Spacer()
                     Menu("Preset") {
                         Button("Read Only") { entry.permissions = ACLPermission.readOnly }
@@ -583,12 +583,14 @@ private struct EntryEditor: View {
                 }
             }
             if isFolder {
-                Section("Applies to") {
+                Section {
                     ForEach(ACLInheritance.allCases, id: \.self) { flag in
                         Toggle(flag.title, isOn: Binding(
                             get: { entry.inheritance.contains(flag) },
                             set: { if $0 { entry.inheritance.insert(flag) } else { entry.inheritance.remove(flag) } }))
                     }
+                } header: {
+                    Text("Applies to").accessibilityAddTraits(.isHeader)
                 }
             }
         }

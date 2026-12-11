@@ -69,6 +69,7 @@ struct SetupView: View {
                 Text(problems.isEmpty ? "RightClickEntries is set up"
                      : problems.count == 1 ? "One thing needs your attention" : "\(problems.count) things need your attention")
                     .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Text(problems.isEmpty ? "Everything is working. \(checked)" : "Everything else is working. \(checked)")
                     .foregroundStyle(Color.secondaryText)
             }

@@ -639,6 +639,7 @@ struct ShortcutsPane: View {
                                                             set: { app.hotKeys.combos[command] = $0 }),
                                              name: "Shortcut for \(command.title)")
                                 .frame(width: 170)
+                                .accessibilityValue(combos[command]?.display ?? "None")
                             // Delete while recording does the same; this makes it visible.
                             Button { app.hotKeys.combos[command] = nil } label: {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondaryText)
@@ -648,6 +649,8 @@ struct ShortcutsPane: View {
                             .opacity(combos[command] == nil ? 0 : 1)
                             .help("Remove this shortcut")
                             .accessibilityLabel("Remove the shortcut for \(command.title)")
+                            // Out of VoiceOver's way while it isn't shown.
+                            .accessibilityHidden(combos[command] == nil)
                         }
                     } label: {
                         Label {
@@ -666,16 +669,18 @@ struct ShortcutsPane: View {
                     }
                 }
             } header: {
-                Text("Work in any app. All but Open RightClickEntries act on Finder’s selection.")
+                Text("Work in any app. All but Open RightClickEntries act on Finder’s selection.").accessibilityAddTraits(.isHeader)
             } footer: {
                 Text("The first use asks for permission to control Finder.").foregroundStyle(Color.secondaryText)
             }
-            Section("Services") {
+            Section {
                 LabeledContent("RightClickEntries’ five Services can have shortcuts too") {
                     Button("Open Keyboard Settings…") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
                     }
                 }
+            } header: {
+                Text("Services").accessibilityAddTraits(.isHeader)
             }
         }
         .formStyle(.grouped)
@@ -749,16 +754,18 @@ struct GeneralSettings: View {
             }
             // Developer ID edition only, once it has an updater (AppUpdates).
             if app.updates.isAvailable {
-                Section("Updates") {
+                Section {
                     @Bindable var updates = app.updates
                     Toggle(isOn: $updates.automaticallyChecks) {
                         Text("Check for updates automatically")
                         Text("Once a day, RightClickEntries asks GitHub whether a newer version is out. The request carries only the app’s version, nothing about you or this Mac. Check for Updates… in the RightClickEntries menu checks now.").foregroundStyle(Color.secondaryText)
                     }
                     .accessibilityIdentifier("automatic-update-checks")
+                } header: {
+                    Text("Updates").accessibilityAddTraits(.isHeader)
                 }
             }
-            Section("Apps") {
+            Section {
                 if let installed {
                     Picker("Open in Terminal uses", selection: choosingOther($terminalPath, choose: chooseTerminal)) {
                         ForEach(installed.terminals, id: \.path) { terminal in
@@ -794,6 +801,8 @@ struct GeneralSettings: View {
                 } else {
                     ProgressView("Looking for installed apps…")
                 }
+            } header: {
+                Text("Apps").accessibilityAddTraits(.isHeader)
             }
             if let installed {
                 OpenInEditorSection(app: app, known: installed.knownEditors, resolvedApps: installed.editors) {
@@ -805,7 +814,7 @@ struct GeneralSettings: View {
                 }
             }
             if let installed {
-                Section("Optional tools") {
+                Section {
                     LabeledContent {
                         if let path = installed.sevenZip {
                             Text(path).foregroundStyle(Color.secondaryText)
@@ -823,6 +832,8 @@ struct GeneralSettings: View {
                         Text("7-Zip")
                         Text("Adds 7z and password-protected archives to Compress.").foregroundStyle(Color.secondaryText)
                     }
+                } header: {
+                    Text("Optional tools").accessibilityAddTraits(.isHeader)
                 }
             }
         }
@@ -953,7 +964,7 @@ private struct OpenInEditorSection: View {
             .overlay(alignment: .top) { dropLine(for: "") }
             .dropDestination(for: String.self) { paths, _ in drop(paths, before: nil) } isTargeted: { target("", $0) }
         } header: {
-            Text("Open in Editor")
+            Text("Open in Editor").accessibilityAddTraits(.isHeader)
         }
         .onAppear(perform: syncFromResolved)
         .onChange(of: known) { syncFromResolved() }

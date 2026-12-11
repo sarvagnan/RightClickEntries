@@ -47,7 +47,7 @@ struct ShortcutsReference: View {
                         }
                     }
                 } header: {
-                    Text(group.title)
+                    Text(group.title).accessibilityAddTraits(.isHeader)
                 }
             }
         }
