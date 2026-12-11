@@ -22,7 +22,7 @@ extension Fixture {
 // MARK: Journal and undo
 
 struct JournalTests {
-    @Test func appendsKeepsTheNewestAndRemoves() {
+    @Test func appendsKeepsTheNewestAndRemoves() throws {
         var journal = Journal()
         #expect(journal.entries.isEmpty)
         for index in 0..<(Journal.limit + 3) {
@@ -32,7 +32,7 @@ struct JournalTests {
         journal.append(JournalEntry(title: "Admin", steps: [], adminUndo: [Admin.chmod(0o644, path: "/a")]))  // kept
         #expect(journal.entries.count == Journal.limit)
         #expect(journal.entries.last?.title == "Admin")
-        journal.remove(journal.entries.last!.id)
+        journal.remove(try #require(journal.entries.last).id)
         #expect(journal.entries.last?.title == "op \(Journal.limit + 2)")
         journal.removeAll()
         #expect(journal.entries.isEmpty)
@@ -49,7 +49,7 @@ struct JournalTests {
         let oldDate = Date(timeIntervalSince1970: 1_000_000_000)
         let entry = JournalEntry(title: "test", steps: [
             .created(path: created.path(percentEncoded: false)),
-            .trashed(original: original.path(percentEncoded: false), trashedAt: (trashedAt! as URL).path(percentEncoded: false)),
+            .trashed(original: original.path(percentEncoded: false), trashedAt: try #require(trashedAt as URL?).path(percentEncoded: false)),
             .attributes(path: dated.path(percentEncoded: false), saved: SavedAttributes(modified: oldDate, permissions: 0o600)),
         ])
         #expect(Undo.undo(entry).isEmpty)
@@ -72,7 +72,7 @@ struct JournalTests {
         let oldDate = Date(timeIntervalSince1970: 1_000_000_000)
         let entry = JournalEntry(title: "test", steps: [
             .created(path: created.path(percentEncoded: false)),
-            .trashed(original: original.path(percentEncoded: false), trashedAt: (trashedAt! as URL).path(percentEncoded: false)),
+            .trashed(original: original.path(percentEncoded: false), trashedAt: try #require(trashedAt as URL?).path(percentEncoded: false)),
             .attributes(path: dated.path(percentEncoded: false), saved: SavedAttributes(modified: oldDate, permissions: 0o600)),
         ])
         let (redo, failures) = Undo.reverse(entry)
@@ -117,7 +117,7 @@ struct JournalTests {
         try f.fm.trashItem(at: original, resultingItemURL: &trashedAt)
         try f.file("back.txt", "new")  // occupies the place the trashed item would return to
         let entry = JournalEntry(title: "test", steps: [
-            .trashed(original: original.path(percentEncoded: false), trashedAt: (trashedAt! as URL).path(percentEncoded: false),
+            .trashed(original: original.path(percentEncoded: false), trashedAt: try #require(trashedAt as URL?).path(percentEncoded: false),
                      requireVacant: true),
         ])
         #expect(Undo.undo(entry).count == 1)
@@ -182,6 +182,27 @@ struct RenameRuleTests {
         #expect(try name("README", [.replace(find: "README", with: "README.md", caseSensitive: true, occurrence: .all, target: .both),
                                     .changeCase(.upper, target: .fileExtension)]) == "README.MD")
         #expect(try name("Folder.v2", [.insert(text: "x", at: .end)], directory: true) == "Folder.v2x")
+    }
+
+    /// The extension is what Finder (`NSString.pathExtension`) calls one.
+    @Test(arguments: ["Meeting v2.5 draft", "report.x y", "..profile", ".bashrc", "x.", "a.tar.gz", "photo.JPEG"])
+    func extensionsMatchFinder(_ file: String) throws {
+        let ext = (file as NSString).pathExtension
+        #expect(try name(file, [.setExtension("new")]) == (ext.isEmpty ? file : String(file.dropLast(ext.count + 1))) + ".new")
+    }
+
+    /// A link is read as itself: a link to a folder isn't a folder, and its dates are its own.
+    @Test func readsLinksThemselves() throws {
+        let f = try Fixture()
+        let folder = try f.folder("Folder")
+        let link = f.root.appending(path: "link")
+        try f.fm.createSymbolicLink(at: link, withDestinationURL: folder)
+        try FileAttributes.setDates(.init(modified: Date(timeIntervalSince1970: 1_000_000_000)), on: [link])
+        let input = RenameInput.read(link)
+        #expect(!input.isDirectory)
+        #expect(input.modified == Date(timeIntervalSince1970: 1_000_000_000))
+        #expect(RenameInput.read(folder).isDirectory)
+        #expect(RenameInput.read([link, folder]).map(\.isDirectory) == [false, true])
     }
 }
 
@@ -383,6 +404,28 @@ struct AttributeTests {
         #expect(try FileAttributes.read(script).permissions == 0o744)
     }
 
+    /// A link to a folder isn't offered as a folder, and a recursive change leaves what's
+    /// inside alone, so what the window shows and what's applied agree.
+    @Test func permissionsOnALinkToAFolderDoNotDescend() throws {
+        let f = try Fixture()
+        let folder = try f.folder("Folder")
+        let doc = try f.file("Folder/doc.txt")
+        try f.fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path(percentEncoded: false))
+        try f.fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: doc.path(percentEncoded: false))
+        let link = f.root.appending(path: "link")
+        try f.fm.createSymbolicLink(at: link, withDestinationURL: folder)
+
+        let info = try #require(try FileAttributes.readPermissionsSelection([link]).first)
+        #expect(!info.isDirectory && info.permissions == 0o755)
+        let change = FileAttributes.PermissionChange(mode: 0o700, recursive: true)
+        #expect(try FileAttributes.permissionTargets(change, on: [link]).count == 1)
+        let entry = try FileAttributes.setPermissions(change, on: [link])
+        #expect(try FileAttributes.readPermissionMode(folder) == 0o700)
+        #expect(try FileAttributes.readPermissionMode(doc) == 0o644)
+        #expect(Undo.undo(entry).isEmpty)
+        #expect(try FileAttributes.readPermissionMode(folder) == 0o755)
+    }
+
     @Test func symbolicAndOctal() {
         #expect(FileAttributes.symbolic(0o755) == "rwxr-xr-x")
         #expect(FileAttributes.symbolic(0o4755) == "rwsr-xr-x")
@@ -427,9 +470,17 @@ struct ArchiveTests {
         #expect(Archiver.outputURL(for: [a, a], format: .tarGz).lastPathComponent == "Archive.tar.gz")
     }
 
-    @Test(arguments: [ArchiveFormat.zip, .tarGz, .tarBz2, .tarXz, .tar, .sevenZip])
+    @Test(arguments: [ArchiveFormat.zip, .tarGz, .tarBz2, .tarXz, .tar])
     func compressesRoundTrip(_ format: ArchiveFormat) throws {
-        if format.needsSevenZip, Archiver.sevenZipPath() == nil { return }  // 7-Zip not installed
+        try checkRoundTrip(format)
+    }
+
+    @Test(.enabled(if: Archiver.sevenZipPath() != nil, "7-Zip isn’t installed"))
+    func compresses7zRoundTrip() throws {
+        try checkRoundTrip(.sevenZip)
+    }
+
+    private func checkRoundTrip(_ format: ArchiveFormat) throws {
         let f = try Fixture()
         let a = try f.file("Src/café one.txt", "hello")
         let folder = try f.folder("Src/Inner")
@@ -444,8 +495,8 @@ struct ArchiveTests {
         #expect(f.read("Src/Unpacked/Inner/deep.txt") == "deep")
     }
 
-    @Test func passwordProtected7z() throws {
-        guard Archiver.sevenZipPath() != nil else { return }
+    @Test(.enabled(if: Archiver.sevenZipPath() != nil, "7-Zip isn’t installed"))
+    func passwordProtected7z() throws {
         let f = try Fixture()
         let a = try f.file("secret.txt", "s")
         let (archive, _) = try Archiver.compress([a], format: .sevenZip, password: "pw")

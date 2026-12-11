@@ -1,4 +1,3 @@
-import CoreFoundation
 import Darwin
 import Dispatch
 import Foundation
@@ -225,24 +224,6 @@ public enum FolderCompare {
         return url
     }
 
-    static func relativePrefix(under root: URL) -> String {
-        let path = root.path(percentEncoded: false)
-        return path.hasSuffix("/") ? path : path + "/"
-    }
-
-    static func relativePath(of url: URL, prefix: String) -> String? {
-        let path = url.path(percentEncoded: false).utf8
-        guard path.starts(with: prefix.utf8) else { return nil }
-        let relative = path.dropFirst(prefix.utf8.count)
-        let name = relative.last == UInt8(ascii: "/") ? relative.dropLast() : relative
-        guard !name.isEmpty else { return nil }
-        return String(decoding: name, as: UTF8.self)
-    }
-
-    static func isExcluded(_ name: String, _ patterns: [String]) -> Bool {
-        patterns.contains { fnmatch($0, name, 0) == 0 }
-    }
-
     /// Compares two trees top-down in lockstep. An item only on one side (or mismatched between
     /// folder and non-folder) is reported once without descending into its contents.
     public static func diff(left: URL, right: URL, options: CompareOptions = .init(),
@@ -331,39 +312,8 @@ public enum FolderCompare {
             }
 
             if coordinator.checkCancelled() { throw CancellationError() }
-            return sortDiffItems(allItems, workerCount: workerCount)
+            return allItems.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
         }
-    }
-
-    static func compare(_ l: FolderEntry, _ r: FolderEntry, left: URL, right: URL, options: CompareOptions,
-                        isCancelled: () -> Bool) throws -> DiffKind {
-        let sameDate = abs(l.modified.timeIntervalSince(r.modified)) <= options.dateTolerance
-        if l.type == S_IFLNK {
-            let a = try readSymbolicLink(at: left.appending(path: l.path).path(percentEncoded: false))
-            let b = try readSymbolicLink(at: right.appending(path: r.path).path(percentEncoded: false))
-            if a == b { return .same }
-        } else if l.size == r.size {
-            if sameDate, !options.compareContents { return .same }
-            // Only read regular files. Reading a FIFO could block indefinitely.
-            if options.compareContents, l.type == S_IFREG {
-                if l.size == 0 { return .same }
-                let leftBuffer = UnsafeMutableRawPointer.allocate(byteCount: Checksum.chunkSize, alignment: 4_096)
-                let rightBuffer = UnsafeMutableRawPointer.allocate(byteCount: Checksum.chunkSize, alignment: 4_096)
-                defer {
-                    leftBuffer.deallocate()
-                    rightBuffer.deallocate()
-                }
-                let same = try filesHaveSameContents(
-                    leftPath: left.appending(path: l.path).path(percentEncoded: false),
-                    rightPath: right.appending(path: r.path).path(percentEncoded: false),
-                    expectedSize: l.size,
-                    leftBuffer: leftBuffer, rightBuffer: rightBuffer, checkCancelled: isCancelled
-                )
-                if same { return .same }
-            }
-        }
-        if sameDate { return .different }
-        return l.modified > r.modified ? .leftNewer : .rightNewer
     }
 
     // MARK: Lockstep matching and content comparison
@@ -460,7 +410,8 @@ public enum FolderCompare {
                 if sameDate, !options.compareContents {
                     items.append(DiffItem(path: l.path, kind: .same, left: l, right: r))
                 } else if options.compareContents, l.type == S_IFREG {
-                    if (leftItem.device == rightItem.device && leftItem.inode == rightItem.inode) || l.size == 0 {
+                    if (leftItem.inode != 0 && leftItem.device == rightItem.device && leftItem.inode == rightItem.inode)
+                        || l.size == 0 {
                         items.append(DiffItem(path: l.path, kind: .same, left: l, right: r))
                     } else {
                         contentJobs.append(ContentJob(
@@ -615,92 +566,6 @@ public enum FolderCompare {
         return total
     }
 
-    private static let localizedStandardOptions: CFStringCompareFlags = [
-        .compareCaseInsensitive,
-        .compareNumerically,
-        .compareWidthInsensitive,
-        .compareForcedOrdering,
-        .compareLocalized,
-    ]
-
-    private static func compareCF(_ a: CFString, _ b: CFString, locale: CFLocale?) -> CFComparisonResult {
-        CFStringCompareWithOptionsAndLocale(
-            a, b, CFRange(location: 0, length: CFStringGetLength(a)), localizedStandardOptions, locale
-        )
-    }
-
-    /// Sorts DiffItems in exact `localizedStandardCompare` order, pre-bridging each path once
-    /// and sorting chunks in parallel for large result sets.
-    private static func sortDiffItems(_ items: [DiffItem], workerCount: Int) -> [DiffItem] {
-        if items.count <= 1 { return items }
-        var entries = items.map { SortEntry(key: $0.path as CFString, item: $0) }
-        let chunkCount = items.count >= 256 && workerCount > 1 ? min(workerCount, 4) : 1
-        if chunkCount == 1 {
-            let locale = CFLocaleCopyCurrent()
-            entries.sort { compareCF($0.key, $1.key, locale: locale) == .compareLessThan }
-            return entries.map(\.item)
-        }
-
-        let chunkSize = (entries.count + chunkCount - 1) / chunkCount
-        let parts = LockedBuckets<[SortEntry]>(count: chunkCount)
-        let snapshot = entries
-        DispatchQueue.concurrentPerform(iterations: chunkCount) { index in
-            let start = index * chunkSize
-            let end = min(snapshot.count, start + chunkSize)
-            guard start < end else {
-                parts.set([], at: index)
-                return
-            }
-            let locale = CFLocaleCopyCurrent()
-            var slice = Array(snapshot[start..<end])
-            slice.sort { compareCF($0.key, $1.key, locale: locale) == .compareLessThan }
-            parts.set(slice, at: index)
-        }
-
-        var sortedRuns = parts.all().filter { !$0.isEmpty }
-        while sortedRuns.count > 1 {
-            let pairCount = (sortedRuns.count + 1) / 2
-            let merged = LockedBuckets<[SortEntry]>(count: pairCount)
-            let currentRuns = sortedRuns
-            if pairCount == 1 {
-                let locale = CFLocaleCopyCurrent()
-                merged.set(mergeSortedRuns(currentRuns[0], currentRuns[1], locale: locale), at: 0)
-            } else {
-                DispatchQueue.concurrentPerform(iterations: pairCount) { pairIndex in
-                    let leftIndex = pairIndex * 2
-                    let rightIndex = leftIndex + 1
-                    if rightIndex < currentRuns.count {
-                        let locale = CFLocaleCopyCurrent()
-                        merged.set(mergeSortedRuns(currentRuns[leftIndex], currentRuns[rightIndex], locale: locale), at: pairIndex)
-                    } else {
-                        merged.set(currentRuns[leftIndex], at: pairIndex)
-                    }
-                }
-            }
-            sortedRuns = merged.all()
-        }
-        return (sortedRuns.first ?? []).map(\.item)
-    }
-
-    private static func mergeSortedRuns(_ a: [SortEntry], _ b: [SortEntry], locale: CFLocale?) -> [SortEntry] {
-        var out: [SortEntry] = []
-        out.reserveCapacity(a.count + b.count)
-        var i = 0
-        var j = 0
-        while i < a.count && j < b.count {
-            if compareCF(a[i].key, b[j].key, locale: locale) != .compareGreaterThan {
-                out.append(a[i])
-                i += 1
-            } else {
-                out.append(b[j])
-                j += 1
-            }
-        }
-        if i < a.count { out.append(contentsOf: a[i...]) }
-        if j < b.count { out.append(contentsOf: b[j...]) }
-        return out
-    }
-
     private static func readSymbolicLink(at path: String) throws -> String {
         var capacity = Int(PATH_MAX)
         while true {
@@ -746,6 +611,7 @@ public enum FolderCompare {
             UInt32(ATTR_CMN_FLAGS) |
             UInt32(ATTR_CMN_FILEID)
         )
+        attrList.dirattr = attrgroup_t(UInt32(ATTR_DIR_DATALENGTH))
         attrList.fileattr = attrgroup_t(UInt32(ATTR_FILE_DATALENGTH))
 
         var entries: [ScannedEntry] = []
@@ -758,7 +624,7 @@ public enum FolderCompare {
             if count < 0 {
                 let code = errno
                 if code == EINTR { continue }
-                if code == ENOTSUP || code == EINVAL {
+                if code == ENOTSUP || code == EOPNOTSUPP || code == EINVAL {
                     needFallback = true
                     break
                 }
@@ -823,8 +689,10 @@ public enum FolderCompare {
                     cursor = cursor.advanced(by: MemoryLayout<UInt64>.size)
                 }
 
+                // st_size, as lstat gives it: folders and links have one too.
                 var dataLength: Int64 = 0
-                let hasDataLength = (fileAttr & UInt32(ATTR_FILE_DATALENGTH)) != 0
+                let hasDataLength = (returned.dirattr & UInt32(ATTR_DIR_DATALENGTH)) != 0
+                    || (fileAttr & UInt32(ATTR_FILE_DATALENGTH)) != 0
                 if hasDataLength {
                     dataLength = cursor.loadUnaligned(as: off_t.self)
                     cursor = cursor.advanced(by: MemoryLayout<off_t>.size)
@@ -836,10 +704,9 @@ public enum FolderCompare {
                 let inode: ino_t
 
                 let hasHidden = includeHidden || hasFlags
-                let hasSize = objType != 1 || hasDataLength
-                if hasDev, hasObjType, hasModTime, hasFileID, hasHidden, hasSize {
+                if hasDev, hasObjType, hasModTime, hasFileID, hasHidden, hasDataLength {
                     kind = modeType(for: objType)
-                    size = hasDataLength ? dataLength : 0
+                    size = dataLength
                     modified = Date(timeIntervalSince1970: Double(modTime.tv_sec) + Double(modTime.tv_nsec) / 1e9)
                     inode = ino_t(fileID)
                 } else {
@@ -988,11 +855,6 @@ private struct ContentPoolState: Sendable {
     var error: Error?
 }
 
-private struct SortEntry: @unchecked Sendable {
-    let key: CFString
-    let item: DiffItem
-}
-
 private struct ExcludeMatcher: Sendable {
     private let patterns: [[CChar]]
     private let isLiteral: [Bool]
@@ -1091,11 +953,10 @@ private final class WorkCoordinator<Work>: @unchecked Sendable {
         condition.unlock()
     }
 
+    /// Keeps the first error: once one worker fails, the others stop with CancellationError.
     func fail(_ error: Error) {
         condition.lock()
-        if storedError == nil || error is CancellationError {
-            storedError = error
-        }
+        if storedError == nil { storedError = error }
         stopped = true
         condition.broadcast()
         condition.unlock()

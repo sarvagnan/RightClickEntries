@@ -169,11 +169,12 @@ public enum SizeScanner {
         let rootNode = SizeNode(name: rootName, path: rootPath, isDirectory: true,
                                 size: Int64(rootStat.st_blocks) * 512, metadata: rootStat)
 
+        let hardLinks = HardLinks()
         let finalProgress: Progress = try withoutActuallyEscaping(progress) { escapingProgress in
             try withoutActuallyEscaping(isCancelled) { escapingIsCancelled in
-                let context = ScanContext(rootDev: rootDev, progress: escapingProgress, isCancelled: escapingIsCancelled)
-                // Scan the root directory first so flat folders skip thread dispatch and
-                // top-level hard links keep deterministic attribution before subdirectories run.
+                let context = ScanContext(rootDev: rootDev, hardLinks: hardLinks, progress: escapingProgress,
+                                          isCancelled: escapingIsCancelled)
+                // Scan the root directory first so flat folders skip thread dispatch.
                 let rootSubdirs: [SizeNode]
                 do {
                     let rootBuffer = UnsafeMutableRawPointer.allocate(byteCount: bulkBufferSize, alignment: 8)
@@ -204,6 +205,7 @@ public enum SizeScanner {
         }
 
         if isCancelled() { throw CancellationError() }
+        attributeHardLinks(rootNode, hardLinks)
         aggregateTree(rootNode)
         progress(finalProgress)
         return rootNode
@@ -273,7 +275,7 @@ public enum SizeScanner {
             if count < 0 {
                 let code = errno
                 if code == EINTR { continue }
-                if code == ENOTSUP || code == EINVAL {
+                if code == ENOTSUP || code == EOPNOTSUPP || code == EINVAL {
                     needFallback = true
                 }
                 break
@@ -384,14 +386,12 @@ public enum SizeScanner {
                         subdirs.append(child)
                     }
                 } else {
-                    if kind == S_IFREG, linkCount > 1 {
-                        if !context.claimHardLink(DevIno(dev: dev, ino: ino_t(fileID))) {
-                            size = 0
-                        }
-                    }
                     let child = SizeNode(name: name, path: path, isDirectory: false, size: size, identity: identity)
                     child.parent = dirNode
                     dirNode.children.append(child)
+                    if kind == S_IFREG, linkCount > 1 {
+                        size = context.hardLinks.add(child, DevIno(dev: dev, ino: ino_t(fileID)))
+                    }
                     localItems += 1
                     localBytes += size
                     if localItems >= 256 {
@@ -474,14 +474,12 @@ public enum SizeScanner {
                 }
             } else {
                 var size = ok ? Int64(info.st_blocks) * 512 : 0
-                if ok, kind == S_IFREG, info.st_nlink > 1 {
-                    if !context.claimHardLink(DevIno(dev: info.st_dev, ino: info.st_ino)) {
-                        size = 0
-                    }
-                }
                 let child = SizeNode(name: name, path: path, isDirectory: false, size: size, identity: identity)
                 child.parent = dirNode
                 dirNode.children.append(child)
+                if ok, kind == S_IFREG, info.st_nlink > 1 {
+                    size = context.hardLinks.add(child, DevIno(dev: info.st_dev, ino: info.st_ino))
+                }
                 localItems += 1
                 localBytes += size
                 if localItems >= 256 {
@@ -495,6 +493,19 @@ public enum SizeScanner {
             context.recordProgress(items: localItems, bytes: localBytes)
         }
         return subdirs
+    }
+
+    /// Counts each hard-linked file's bytes once, at its first path in folder order, depth
+    /// first (the order fts walked), so every scan of a tree gives the same folder sizes.
+    private static func attributeHardLinks(_ root: SizeNode, _ links: HardLinks) {
+        let keys = links.keysByNode()
+        guard !keys.isEmpty else { return }
+        var seen = Set<DevIno>()
+        var stack = [root]
+        while let node = stack.popLast() {
+            if let key = keys[ObjectIdentifier(node)], !seen.insert(key).inserted { node.size = 0 }
+            stack.append(contentsOf: node.children.reversed())
+        }
     }
 
     /// Bottom-up aggregation: sorts children largest-first and rolls up sizes and descendant counts.
@@ -545,8 +556,30 @@ private struct DevIno: Hashable, Sendable {
     let ino: ino_t
 }
 
+/// Hard-linked files seen while scanning. Which path gets the bytes is decided afterwards.
+private final class HardLinks: Sendable {
+    private struct State {
+        var claimed = Set<DevIno>()
+        var keys: [ObjectIdentifier: DevIno] = [:]
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// Records the file and returns its bytes for progress: its size the first time the
+    /// scan meets it, 0 after that.
+    func add(_ node: SizeNode, _ key: DevIno) -> Int64 {
+        state.withLock { state in
+            state.keys[ObjectIdentifier(node)] = key
+            return state.claimed.insert(key).inserted ? node.size : 0
+        }
+    }
+
+    func keysByNode() -> [ObjectIdentifier: DevIno] { state.withLock { $0.keys } }
+}
+
 private final class ScanContext: @unchecked Sendable {
     let rootDev: dev_t
+    let hardLinks: HardLinks
     private let progressHandler: (SizeScanner.Progress) -> Void
     private let cancelledHandler: () -> Bool
 
@@ -555,7 +588,6 @@ private final class ScanContext: @unchecked Sendable {
     private var inFlight = 0
     private var cancelled = false
 
-    private let linksLock = OSAllocatedUnfairLock(initialState: Set<DevIno>())
     private let callbackLock = OSAllocatedUnfairLock()
     private let progressLock = OSAllocatedUnfairLock(initialState: ProgressState())
 
@@ -566,8 +598,10 @@ private final class ScanContext: @unchecked Sendable {
         var lastReportTime: UInt64 = 0
     }
 
-    init(rootDev: dev_t, progress: @escaping (SizeScanner.Progress) -> Void, isCancelled: @escaping () -> Bool) {
+    init(rootDev: dev_t, hardLinks: HardLinks, progress: @escaping (SizeScanner.Progress) -> Void,
+         isCancelled: @escaping () -> Bool) {
         self.rootDev = rootDev
+        self.hardLinks = hardLinks
         progressHandler = progress
         cancelledHandler = isCancelled
     }
@@ -625,10 +659,6 @@ private final class ScanContext: @unchecked Sendable {
             condition.unlock()
         }
         return stopped
-    }
-
-    func claimHardLink(_ key: DevIno) -> Bool {
-        linksLock.withLock { $0.insert(key).inserted }
     }
 
     func recordProgress(items: Int, bytes: Int64) {

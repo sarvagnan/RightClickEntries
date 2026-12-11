@@ -5,7 +5,7 @@ import Testing
 struct PathFormatTests {
     static let startup = VolumeInfo(mountPath: "/", name: "Macintosh HD")
     static let external = VolumeInfo(mountPath: "/Volumes/Ext", name: "Ext")
-    static let share = VolumeInfo(mountPath: "/Volumes/team", name: "team", remoteURL: URL(string: "smb://nas.local/team")!)
+    static let share = VolumeInfo(mountPath: "/Volumes/team", name: "team", remoteURL: URL(string: "smb://nas.local/team"))
 
     let context = PathContext(homeDirectory: "/Users/me", startupVolume: startup) { path in
         if path.hasPrefix("/Volumes/Ext") { return external }
@@ -74,5 +74,31 @@ struct PathFormatTests {
     @Test func smbURL() throws {
         #expect(try format("/Volumes/team/Q3/my report.xlsx", .smbURL) == "smb://nas.local/team/Q3/my%20report.xlsx")
         #expect(throws: PathFormat.FormatError.notOnNetworkVolume("/Users/me/x")) { try format("/Users/me/x", .smbURL) }
+    }
+
+    /// A path through /private is shown the short way, like Finder: /tmp, /var, /etc.
+    @Test func posixDropsPrivatePrefixForExistingItems() throws {
+        let f = try Fixture()
+        let file = try f.file("a.txt")
+        let real = PathFormat.posixPath(file)
+        #expect(real.hasPrefix("/var/"))
+        #expect(PathFormat.posixPath(URL(filePath: "/private" + real)) == real)
+    }
+
+    /// The selection may spell a name decomposed (NFD) while the mount path is composed.
+    @Test func windowsMatchesMountsWhateverTheNormalization() throws {
+        let cafe = VolumeInfo(mountPath: "/Volumes/Caf\u{E9}", name: "Caf\u{E9}", remoteURL: URL(string: "smb://nas.local/cafe"))
+        let context = PathContext(homeDirectory: "/Users/me", startupVolume: Self.startup) { _ in cafe }
+        let url = URL(filePath: "/Volumes/Cafe\u{301}/Docs/x.txt")
+        #expect(try PathFormat.format(url, as: .windows, context: context) == #"\\nas.local\cafe\Docs\x.txt"#)
+        #expect(try PathFormat.format(url, as: .hfs, context: context) == "Caf\u{E9}:Docs:x.txt")
+    }
+
+    /// A dangling link is still on a volume.
+    @Test func liveContextFindsTheVolumeOfADanglingLink() throws {
+        let f = try Fixture()
+        let link = f.root.appending(path: "dangling")
+        try f.fm.createSymbolicLink(atPath: link.path(percentEncoded: false), withDestinationPath: "missing")
+        #expect(PathContext.live().volume(link.path(percentEncoded: false)) != nil)
     }
 }

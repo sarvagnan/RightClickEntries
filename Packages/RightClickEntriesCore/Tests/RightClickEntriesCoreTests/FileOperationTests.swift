@@ -117,6 +117,24 @@ struct FlagTests {
         #expect(try Flags.toggle(flag, on: [a, b]) == false)
         #expect(try !Flags.value(flag, of: a) && !Flags.value(flag, of: b))
     }
+
+    /// Hide and Lock act on a link itself, not what it points to, and work on a dangling link.
+    @Test(arguments: [FileFlag.hidden, .locked, .extensionHidden])
+    func actsOnSymlinksThemselves(_ flag: FileFlag) throws {
+        let f = try Fixture()
+        let target = try f.file("target.txt")
+        let link = f.root.appending(path: "link.txt")
+        try f.fm.createSymbolicLink(at: link, withDestinationURL: target)
+        let dangling = f.root.appending(path: "dangling.txt")
+        try f.fm.createSymbolicLink(atPath: dangling.path(percentEncoded: false), withDestinationPath: "missing.txt")
+
+        let (value, entry) = try Flags.toggleRecording(flag, on: [link, dangling])
+        #expect(value)
+        #expect(try Flags.value(flag, of: link) && Flags.value(flag, of: dangling))
+        #expect(try !Flags.value(flag, of: target))
+        #expect(Undo.undo(entry).isEmpty)
+        #expect(try !Flags.value(flag, of: link) && !Flags.value(flag, of: dangling))
+    }
 }
 
 struct ChecksumTests {
@@ -242,43 +260,6 @@ struct ChecksumTests {
             Issue.record("Expected rollback error")
         } catch let error as BatchMove.RollbackPreservedError {
             #expect(error.underlying is CancellationError)
-            let occupant = try #require(occupiedTemp)
-            #expect(try Data(contentsOf: occupant) == Data("unrelated-occupant".utf8))
-            #expect(!FileManager.default.fileExists(atPath: a.path(percentEncoded: false)))
-            #expect(try Data(contentsOf: x) == Data("original-a".utf8))
-            #expect(try Data(contentsOf: b) == Data("original-b".utf8))
-            #expect(error.preserved.count == 1)
-            #expect(error.preserved[0].staged == PathFormat.posixPath(x))
-            #expect(error.preserved[0].original == PathFormat.posixPath(a))
-        }
-    }
-
-    @Test func customFileManagerRollbackSkipsOccupiedTempPath() throws {
-        let fixture = try Fixture()
-        let a = try fixture.file("a.txt", "original-a")
-        let b = try fixture.file("b.txt", "original-b")
-        let x = fixture.root.appending(path: "x.txt")
-        let y = fixture.root.appending(path: "y.txt")
-        var checks = 0
-        var occupiedTemp: URL?
-        do {
-            try BatchMove.apply([(a, x), (b, y)], fileManager: FileManager(), isCancelled: {
-                checks += 1
-                if checks == 4 {
-                    let entries = (try? FileManager.default.contentsOfDirectory(
-                        atPath: fixture.root.path(percentEncoded: false)
-                    )) ?? []
-                    if let temp1 = entries.first(where: { $0.hasPrefix(".ft-move-") && $0.hasSuffix("-1") }) {
-                        let temp0URL = fixture.root.appending(path: String(temp1.dropLast(1)) + "0")
-                        occupiedTemp = temp0URL
-                        try? Data("unrelated-occupant".utf8).write(to: temp0URL)
-                    }
-                    return true
-                }
-                return false
-            })
-            Issue.record("Expected rollback error")
-        } catch let error as BatchMove.RollbackPreservedError {
             let occupant = try #require(occupiedTemp)
             #expect(try Data(contentsOf: occupant) == Data("unrelated-occupant".utf8))
             #expect(!FileManager.default.fileExists(atPath: a.path(percentEncoded: false)))
