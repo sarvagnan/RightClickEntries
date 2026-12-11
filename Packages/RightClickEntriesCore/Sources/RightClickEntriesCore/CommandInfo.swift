@@ -4,18 +4,40 @@ import Foundation
 /// the help buttons in the command windows.
 public struct CommandInfo: Sendable, Equatable {
     /// One line: what it does.
-    public var summary: String
+    public var summary: String { didSet { cachedSearchableText = nil } }
     /// A short paragraph: what it changes, where results go, which system tool it uses.
-    public var details: String
+    public var details: String { didSet { cachedSearchableText = nil } }
     /// Whether and how it can be reversed.
-    public var undo: String
+    public var undo: String { didSet { cachedSearchableText = nil } }
     /// What has to be selected for it to show.
-    public var needs: String
+    public var needs: String { didSet { cachedSearchableText = nil } }
     /// When it asks for an administrator, if ever.
-    public var administrator: String?
+    public var administrator: String? { didSet { cachedSearchableText = nil } }
     /// Reference sections below the details, for commands you extend yourself (scripts and
     /// templates): what each kind of thing is, what it gets and what it gives.
-    public var topics: [Topic] = []
+    public var topics: [Topic] = [] { didSet { cachedSearchableText = nil } }
+
+    private var cachedSearchableText: String?
+
+    init(summary: String, details: String, undo: String, needs: String, administrator: String? = nil, topics: [Topic] = []) {
+        self.summary = summary
+        self.details = details
+        self.undo = undo
+        self.needs = needs
+        self.administrator = administrator
+        self.topics = topics
+        cachedSearchableText = Self.buildSearchableText(summary: summary, details: details, undo: undo,
+                                                        needs: needs, administrator: administrator, topics: topics)
+    }
+
+    public static func == (lhs: CommandInfo, rhs: CommandInfo) -> Bool {
+        lhs.summary == rhs.summary
+            && lhs.details == rhs.details
+            && lhs.undo == rhs.undo
+            && lhs.needs == rhs.needs
+            && lhs.administrator == rhs.administrator
+            && lhs.topics == rhs.topics
+    }
 
     public struct Topic: Sendable, Equatable {
         public var title: String
@@ -41,16 +63,47 @@ public struct CommandInfo: Sendable, Equatable {
 
     /// All the text, for the Guide's search.
     public var searchableText: String {
-        ([summary, details, undo, needs, administrator ?? ""]
-            + topics.flatMap { [$0.title] + $0.entries.flatMap { [$0.name, $0.tag ?? "", $0.detail, $0.code ?? ""] } })
-            .joined(separator: "\n")
+        cachedSearchableText ?? Self.buildSearchableText(summary: summary, details: details, undo: undo,
+                                                         needs: needs, administrator: administrator, topics: topics)
+    }
+
+    private static func buildSearchableText(summary: String, details: String, undo: String,
+                                            needs: String, administrator: String?, topics: [Topic]) -> String {
+        var parts = [summary, details, undo, needs, administrator ?? ""]
+        for topic in topics {
+            parts.append(topic.title)
+            for entry in topic.entries {
+                parts.append(entry.name)
+                parts.append(entry.tag ?? "")
+                parts.append(entry.detail)
+                parts.append(entry.code ?? "")
+            }
+        }
+        return parts.joined(separator: "\n")
     }
 }
 
 extension BuiltIn {
     /// The command’s name without the submenu or dialog marker ("Copy Path", "Batch Rename").
     public var plainTitle: String {
-        title.replacingOccurrences(of: " ▸", with: "").replacingOccurrences(of: "…", with: "")
+        switch self {
+        case .copyPath: "Copy Path"
+        case .newFile: "New File"
+        case .makeSymlink: "Make Symlink"
+        case .openInTerminal: "Open in Terminal"
+        case .openWith: "Open in Editor"
+        case .rename: "Batch Rename"
+        case .dates: "Change Dates"
+        case .permissions: "Permissions"
+        case .flags: "Toggle Flag"
+        case .checksums: "Checksums"
+        case .accessControl: "Access Control"
+        case .compareFiles: "Compare Files"
+        case .compareFolders: "Compare Folders"
+        case .showSizes: "Show Sizes"
+        case .compress: "Compress"
+        case .scripts: "Scripts"
+        }
     }
 
     /// The name in the Command Guide, which also says where the things you add are explained.
@@ -98,7 +151,11 @@ extension BuiltIn {
         }
     }
 
-    public var info: CommandInfo {
+    private static let cachedInfo: [BuiltIn: CommandInfo] = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.buildInfo()) })
+
+    public var info: CommandInfo { Self.cachedInfo[self]! }
+
+    private func buildInfo() -> CommandInfo {
         switch self {
         case .copyPath:
             CommandInfo(

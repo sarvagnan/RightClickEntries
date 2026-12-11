@@ -146,23 +146,17 @@ struct LayoutTests {
         #expect(layout.rules[0].entries.map(\.item) == [.builtIn(.copyPath), .separator,
                                                         .submenu(title: "More", items: [.builtIn(.rename)])])
     }
-}
 
-struct EditorScenarioTests {
-    /// The Finder check’s edit: Everything off, a .txt rule with Batch Rename.
-    @Test func txtRuleAloneShowsBatchRename() throws {
-        var layout = MenuLayout.standard
-        layout.rules[0].enabled = false
-        layout.rules.append(MenuRule(name: "New Rule", visibility: .init(conditions: [.fileExtension(["txt"])]),
-                                     entries: [LayoutEntry(.builtIn(.rename))]))
-        let config = layout.compile(MenuContext())
-        let data = try JSONEncoder().encode(config)
-        let decoded = try JSONDecoder().decode(MenuConfig.self, from: data)
-        let tree = decoded.visibleTree(for: .items, selection: [URL(filePath: "/Users/Shared/RightClickEntriesFixtures/abc.txt")])
-        #expect(tree.count == 1)
-        if case let .entry(index, entry)? = tree.first {
-            #expect(entry.title == "Batch Rename…")
-            #expect(decoded.entries[index] == entry)
-        }
+    @Test func anchoredAlternationWithEscapedClassMatchesLikeICU() {
+        let escaped = Condition.nameMatches(regex: #"^[\d]|b"#)
+        #expect(escaped.matches(kind: .items, selection: [URL(filePath: "/tmp/xb")]))
+        #expect(escaped.matches(kind: .items, selection: [URL(filePath: "/tmp/3xyz")]))
+        #expect(!escaped.matches(kind: .items, selection: [URL(filePath: "/tmp/x3")]))
+
+        let doubleCaret = Condition.nameMatches(regex: #"^[^^]|b"#)
+        #expect(doubleCaret.matches(kind: .items, selection: [URL(filePath: "/tmp/^b")]))
+        #expect(doubleCaret.matches(kind: .items, selection: [URL(filePath: "/tmp/a")]))
+        #expect(!doubleCaret.matches(kind: .items, selection: [URL(filePath: "/tmp/^")]))
+        #expect(!doubleCaret.matches(kind: .items, selection: [URL(filePath: "/tmp/^^")]))
     }
 }

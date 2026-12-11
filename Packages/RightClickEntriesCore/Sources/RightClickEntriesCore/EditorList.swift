@@ -26,8 +26,15 @@ public struct EditorList: Codable, Equatable, Sendable {
     /// The list as Settings shows it. `known` is the paths of the known editors on this Mac,
     /// in their default order.
     public func shown(known: [String], exists: (String) -> Bool) -> [Entry] {
-        var shown = entries.filter { exists($0.path) }
-        for path in known where !entries.contains(where: { $0.path == path }) && !removed.contains(path) {
+        var existingPaths = Set<String>(minimumCapacity: entries.count)
+        var shown: [Entry] = []
+        shown.reserveCapacity(entries.count + known.count)
+        for entry in entries {
+            existingPaths.insert(entry.path)
+            if exists(entry.path) { shown.append(entry) }
+        }
+        let removedSet = Set(removed)
+        for path in known where !existingPaths.contains(path) && !removedSet.contains(path) {
             shown.append(Entry(path: path, isOn: true))
         }
         return shown
@@ -75,14 +82,57 @@ public struct EditorList: Codable, Equatable, Sendable {
 
     /// Applies `change` to the shown list and keeps the entries for apps that are gone.
     private mutating func edit(known: [String], exists: (String) -> Bool, _ change: (inout [Entry]) -> Void) {
-        var shown = shown(known: known, exists: exists)
+        var present = [Bool](repeating: false, count: entries.count)
+        var existingPaths = Set<String>(minimumCapacity: entries.count)
+        var shown: [Entry] = []
+        shown.reserveCapacity(entries.count + known.count)
+        for (index, entry) in entries.enumerated() {
+            existingPaths.insert(entry.path)
+            if exists(entry.path) {
+                present[index] = true
+                shown.append(entry)
+            }
+        }
+        let removedSet = Set(removed)
+        for path in known where !existingPaths.contains(path) && !removedSet.contains(path) {
+            shown.append(Entry(path: path, isOn: true))
+        }
+
         change(&shown)
+
         // Each missing app goes back after the app that was in front of it.
-        var result = shown
-        for (index, entry) in entries.enumerated() where !exists(entry.path) && !shown.contains(where: { $0.path == entry.path }) {
-            let before = entries[..<index].last { earlier in result.contains { $0.path == earlier.path } }
-            let at = before.flatMap { before in result.firstIndex { $0.path == before.path } }.map { $0 + 1 } ?? 0
-            result.insert(entry, at: at)
+        let shownPaths = Set(shown.map(\.path))
+        var leading: [Entry] = []
+        var afterAnchor: [String: [Entry]] = [:]
+        var currentAnchor: String?
+        var missingCount = 0
+
+        for (index, entry) in entries.enumerated() {
+            if shownPaths.contains(entry.path) {
+                currentAnchor = entry.path
+            } else if !present[index] {
+                missingCount += 1
+                if let anchor = currentAnchor {
+                    afterAnchor[anchor, default: []].append(entry)
+                } else {
+                    leading.append(entry)
+                }
+            }
+        }
+
+        if missingCount == 0 {
+            entries = shown
+            return
+        }
+
+        var result: [Entry] = []
+        result.reserveCapacity(shown.count + missingCount)
+        result.append(contentsOf: leading)
+        for entry in shown {
+            result.append(entry)
+            if let trailing = afterAnchor.removeValue(forKey: entry.path) {
+                result.append(contentsOf: trailing)
+            }
         }
         entries = result
     }

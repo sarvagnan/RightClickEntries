@@ -6,15 +6,20 @@ public struct MenuConfig: Codable, Hashable, Sendable {
 
     public var version: Int
     public var nodes: [MenuNode]
+    /// Advertised by hosts that support compressed `?z=` command URLs; older hosts omit this key.
+    public var commandProtocolVersion: Int?
 
-    public init(nodes: [MenuNode], version: Int = MenuConfig.currentVersion) {
+    public init(nodes: [MenuNode], version: Int = MenuConfig.currentVersion,
+                commandProtocolVersion: Int? = CommandEnvelope.currentProtocolVersion) {
         self.version = version
         self.nodes = nodes
+        self.commandProtocolVersion = commandProtocolVersion
     }
 
     /// Every entry in depth-first order. A menu item’s tag holds its index here.
     public var entries: [MenuEntry] {
         var result: [MenuEntry] = []
+        result.reserveCapacity(entryCount)
         func walk(_ nodes: [MenuNode]) {
             for node in nodes {
                 switch node {
@@ -28,12 +33,27 @@ public struct MenuConfig: Codable, Hashable, Sendable {
         return result
     }
 
+    /// Total number of entries in the tree, without allocating an array.
+    public var entryCount: Int { Self.countEntries(in: nodes) }
+
+    private static func countEntries(in nodes: [MenuNode]) -> Int {
+        var total = 0
+        for node in nodes {
+            switch node {
+            case .entry: total += 1
+            case let .submenu(_, _, children), let .group(_, _, children): total += countEntries(in: children)
+            case .separator: break
+            }
+        }
+        return total
+    }
+
     /// Names of the rule groups whose conditions match, for the rule test area.
     public func matchingGroups(for kind: MenuKind, selection: [URL]) -> [String] {
-        var fileTypes = SelectionFileTypes()
+        var traits = SelectionTraits(selection: selection)
         return nodes.compactMap { node in
             if case let .group(name, visibility, _) = node,
-               visibility.matches(kind: kind, selection: selection, fileTypes: &fileTypes) { return name }
+               visibility.matches(kind: kind, traits: &traits) { return name }
             return nil
         }
     }
@@ -42,33 +62,25 @@ public struct MenuConfig: Codable, Hashable, Sendable {
     /// themselves (a trailing slash marks a folder), never at the disk, because Finder
     /// waits while the extension builds the menu.
     public func visibleTree(for kind: MenuKind, selection: [URL]) -> [VisibleNode] {
-        var fileTypes = SelectionFileTypes()
+        var traits = SelectionTraits(selection: selection)
         var index = 0
-        func count(_ nodes: [MenuNode]) -> Int {
-            nodes.reduce(0) { total, node in
-                switch node {
-                case .entry: total + 1
-                case let .submenu(_, _, children), let .group(_, _, children): total + count(children)
-                case .separator: total
-                }
-            }
-        }
         func pieces(_ nodes: [MenuNode]) -> [Piece] {
             var result: [Piece] = []
+            result.reserveCapacity(nodes.count)
             for node in nodes {
                 switch node {
                 case let .group(_, visibility, children):
                     // A rule’s items appear inline when it matches, set apart from the other rules’;
                     // indices still advance when it doesn’t.
-                    if visibility.matches(kind: kind, selection: selection, fileTypes: &fileTypes) {
+                    if visibility.matches(kind: kind, traits: &traits) {
                         result.append(.gap(placed: false))
                         result.append(contentsOf: pieces(children))
                         result.append(.gap(placed: false))
                     } else {
-                        index += count(children)
+                        index += Self.countEntries(in: children)
                     }
                 case let .entry(entry):
-                    if entry.isVisible(in: kind, selection: selection) {
+                    if entry.isVisible(in: kind, traits: &traits) {
                         result.append(.node(.entry(index: index, entry)))
                     }
                     index += 1
@@ -135,7 +147,7 @@ public struct MenuEntry: Codable, Hashable, Sendable {
     public var extensions: [String]?
 
     public init(_ title: String, symbol: String? = nil, action: MenuAction,
-                menus: Set<MenuKind> = Set(MenuKind.allCases), requires: Requirement = .none, extensions: [String]? = nil) {
+                menus: Set<MenuKind> = MenuLayout.allMenus, requires: Requirement = .none, extensions: [String]? = nil) {
         self.title = title
         self.symbolName = symbol
         self.action = action
@@ -145,18 +157,24 @@ public struct MenuEntry: Codable, Hashable, Sendable {
     }
 
     public func isVisible(in kind: MenuKind, selection: [URL]) -> Bool {
+        var traits = SelectionTraits(selection: selection)
+        return isVisible(in: kind, traits: &traits)
+    }
+
+    func isVisible(in kind: MenuKind, traits: inout SelectionTraits) -> Bool {
         guard menus.contains(kind) else { return false }
         if let extensions, !extensions.isEmpty {
+            guard !traits.isEmpty else { return false }
             let allowed = Set(extensions.map { $0.lowercased() })
-            guard !selection.isEmpty, selection.allSatisfy({ allowed.contains($0.pathExtension.lowercased()) }) else { return false }
+            guard traits.distinctLowercasedExtensions.isSubset(of: allowed) else { return false }
         }
         switch requires {
         case .none: return true
-        case .selection: return !selection.isEmpty
-        case .filesOnly: return !selection.isEmpty && selection.allSatisfy { !$0.hasDirectoryPath }
-        case .archives: return !selection.isEmpty && selection.allSatisfy { !$0.hasDirectoryPath && Archiver.isArchive($0) }
-        case .exactlyTwoFiles: return selection.count == 2 && selection.allSatisfy { !$0.hasDirectoryPath }
-        case .exactlyTwoFolders: return selection.count == 2 && selection.allSatisfy(\.hasDirectoryPath)
+        case .selection: return !traits.isEmpty
+        case .filesOnly: return traits.allFiles
+        case .archives: return traits.allArchives
+        case .exactlyTwoFiles: return traits.count == 2 && traits.allFiles
+        case .exactlyTwoFolders: return traits.count == 2 && traits.allFolders
         }
     }
 }
@@ -256,7 +274,7 @@ extension MenuConfig {
                 let manifest = script.manifest
                 return .entry(MenuEntry(script.title, symbol: manifest.symbol,
                                         action: .runScript(path: script.url.path(percentEncoded: false), showsOutput: script.showsOutput),
-                                        menus: manifest.menus.map(Set.init) ?? Set(MenuKind.allCases),
+                                        menus: manifest.menus.map(Set.init) ?? MenuLayout.allMenus,
                                         requires: manifest.requires ?? .none, extensions: manifest.extensions))
             }))
         }
