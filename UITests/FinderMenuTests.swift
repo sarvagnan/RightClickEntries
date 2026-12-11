@@ -71,6 +71,28 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         try expectPasteboard("\(Self.externalVolume)/external.txt")
     }
 
+    func test04_otherPathStyles() throws {
+        let window = openFolder(Self.fixtures)
+        let folder = item(named: "Folder", in: window)
+        folder.click()
+        clearPasteboard()
+        folder.rightClick()
+        choose("Copy Path", "POSIX Path")
+        try expectPasteboard("\(Self.fixtures)/Folder")
+
+        let file = item(named: "café with space.txt", in: window)
+        file.click()
+        clearPasteboard()
+        file.rightClick()
+        choose("Copy Path", "Shell-Escaped Path")
+        try expectPasteboard(#"/Users/Shared/RightClickEntriesFixtures/café\ with\ space.txt"#)
+
+        clearPasteboard()
+        file.rightClick()
+        choose("Copy Path", "File Name")
+        try expectPasteboard("café with space.txt")
+    }
+
     /// Needs the host’s config (templates), so this also proves the extension can read it.
     func test05_newFileFromTemplate() throws {
         let window = openFolder(Self.roomy)
@@ -112,18 +134,30 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         terminal.terminate()
     }
 
-    /// Opens System Setup on a clean install with the extension enabled: every check should
-    /// be listed and none should report a problem. It uses the running app; relaunching it
-    /// makes Finder reload the extension, which sometimes takes minutes to come back.
+    /// Opens System Setup on a clean install with the extension enabled: every check of the
+    /// edition should be listed and none should report a problem. It uses the running app;
+    /// relaunching it makes Finder reload the extension, which sometimes takes minutes to come back.
     func test11_systemSetupReportsHealthyInstall() throws {
+        let isAppStore = ProcessInfo.processInfo.environment["FT_EDITION"] == "appstore"
         let window = openMain("setup")
-        let titles = ["Finder extension enabled", "Extension loaded from this copy", "App and extension from the same build",
-                      "Finder menu saved", "Full Disk Access", "Monitored volumes"]
-        for title in titles {
-            let row = window.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 15), "No \(title) check")
+        let shared = ["Finder extension enabled", "App and extension from the same build", "Finder menu saved", "Monitored volumes"]
+        // The GitHub edition isn't sandboxed, so it checks which copy pluginkit loads and Full
+        // Disk Access; the App Store edition checks the home folder it was allowed instead.
+        let developerIDOnly = ["Extension loaded from this copy", "Full Disk Access", "7-Zip"]
+        let appStoreOnly = ["Access to your files"]
+        func row(_ title: String) -> XCUIElement {
+            window.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
         }
-        let problems = window.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Problem'"))
+        for title in shared + (isAppStore ? appStoreOnly : developerIDOnly) {
+            XCTAssertTrue(row(title).waitForExistence(timeout: 15), "No \(title) check")
+        }
+        for title in isAppStore ? developerIDOnly : appStoreOnly {
+            XCTAssertFalse(row(title).exists, "The \(isAppStore ? "App Store" : "GitHub") edition shouldn't check \(title)")
+        }
+        // The VM never allows the App Store edition's home folder: the fixtures are in
+        // /Users/Shared, allowed folder by folder as the tests ask.
+        let problem = isAppStore ? "label BEGINSWITH 'Problem' AND NOT (label CONTAINS 'Access to your files')" : "label BEGINSWITH 'Problem'"
+        let problems = window.descendants(matching: .any).matching(NSPredicate(format: problem))
         if problems.count > 0 { attach(window.debugDescription, named: "setup tree") }
         XCTAssertEqual(problems.count, 0, "A Setup check failed on a clean install")
         let screenshot = XCTAttachment(screenshot: window.screenshot())
@@ -270,14 +304,24 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         perms.typeKey(.escape, modifierFlags: [])
     }
 
-    func test15_compressZIP() throws {
+    func test15_compressWithoutExpand() throws {
         let window = openFolder(Self.fixtures)
         let file = item(named: "zip-me.txt", in: window)
         file.click()
         file.rightClick()
         choose("Compress", "ZIP")
         allowFolderAccessIfAsked()
-        XCTAssertTrue(item(named: "zip-me.txt.zip", in: window).exists)
+        let archive = item(named: "zip-me.txt.zip", in: window)
+        archive.click()
+        archive.rightClick()
+        _ = menuItem("Compress")  // the menu is open
+        // Finder unpacks archives itself, so the menu doesn't offer Expand. Copy To and Move To
+        // were removed: the app doesn't copy or move files.
+        for removed in ["Expand", "Copy To", "Move To"] {
+            let item = NSPredicate(format: "identifier == 'executePlugInCommand:' AND title == %@", removed)
+            XCTAssertFalse(finder.menuItems.matching(item).firstMatch.exists, "Finder’s menu offers \(removed)")
+        }
+        finder.typeKey(.escape, modifierFlags: [])
     }
 
     func test17_undoLastFromTheMenuBar() throws {
@@ -294,10 +338,64 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         // Search only the status item’s menu: the app menu bar has its own Edit ▸ Undo.
         let undo = statusItem.descendants(matching: .menuItem).matching(NSPredicate(format: "title BEGINSWITH 'Undo '")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "No Undo item")
-        XCTAssertEqual(undo.title, "Undo Make Symlink")
+        XCTAssertEqual(undo.title, "Undo Make Symlink “dates.txt symlink”")
         undo.click()
         XCTAssertTrue(waitForDisappearance(of: "dates.txt symlink", in: window))
         XCTAssertTrue(item(named: "dates.txt", in: window).exists)
+    }
+
+    func test17b_appIconAndMenuBarIcon() throws {
+        // The menu bar item is an AppKit status item (StatusBarController) whose button VoiceOver
+        // reads as “RightClickEntries”, or “RightClickEntries needs attention” while Setup reports
+        // a problem. It's square whatever it shows, so its width proves nothing: the glyph must
+        // be drawn, in contrast with the menu bar behind it.
+        let statusItem = host.statusItems.firstMatch
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 5), "No menu bar item")
+        XCTAssertTrue(statusItem.label.hasPrefix("RightClickEntries"), "The menu bar item is labelled “\(statusItem.label)”")
+        screenshot(statusItem, "Menu bar icon")
+        XCTAssertGreaterThan(Self.brightnessRange(of: statusItem.screenshot().image), 0.3, "The menu bar item has no icon")
+
+        // The layered app icon, as the system draws it in light and dark.
+        let app = try XCTUnwrap(NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.hostID))
+        let icon = NSWorkspace.shared.icon(forFile: app.path)
+        let generic = NSWorkspace.shared.icon(for: .application)
+        func render(_ image: NSImage, _ appearance: NSAppearance.Name) -> NSBitmapImageRep {
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 256, pixelsHigh: 256, bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+                image.draw(in: NSRect(x: 0, y: 0, width: 256, height: 256))
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            return rep
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let rep = render(icon, appearance)
+            let shot = XCTAttachment(data: rep.representation(using: .png, properties: [:])!, uniformTypeIdentifier: "public.png")
+            shot.name = "App icon (\(appearance.rawValue))"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        XCTAssertNotEqual(render(icon, .aqua).bitmapData.map { Data(bytes: $0, count: 256 * 256 * 4) },
+                          render(generic, .aqua).bitmapData.map { Data(bytes: $0, count: 256 * 256 * 4) },
+                          "The app shows the generic application icon")
+    }
+
+    /// The difference between the brightest and darkest pixels, from 0 to 1.
+    private static func brightnessRange(of image: NSImage) -> Double {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return 0 }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        var (darkest, brightest) = (1.0, 0.0)
+        for x in 0..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh {
+                guard let brightness = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)?.brightnessComponent else { continue }
+                darkest = min(darkest, brightness)
+                brightest = max(brightest, brightness)
+            }
+        }
+        return max(0, brightest - darkest)
     }
 
     // MARK: Phase 3
@@ -326,6 +424,21 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let right = openFolder("\(Self.fixtures)/SyncPair/SyncR")
         XCTAssertTrue(item(named: "a.txt", in: right).exists)
         XCTAssertFalse(itemQuery(named: "only-left.txt", in: right).exists, "Comparing copied a file")
+    }
+
+    func test19_scriptWithOutputWindow() throws {
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "abc.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Scripts", "Count Lines")
+        let output = hostWindow("Count Lines")
+        let finished = output.staticTexts["Finished"]
+        XCTAssertTrue(finished.waitForExistence(timeout: 15), "The script didn’t finish")
+        let text = output.textViews.matching(NSPredicate(format: "value CONTAINS 'abc.txt'")).firstMatch
+        XCTAssertTrue(text.exists, "No output mentioning abc.txt")
+        screenshot(output, "Script output")
+        output.typeKey("w", modifierFlags: .command)
     }
 
     func test20_showSizes() throws {
@@ -451,6 +564,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         control("command-rename", orLabel: "Batch Rename…", in: picker).click()
         screenshot(picker, "Add Command")
         control("add-command", orLabel: "Add", in: picker).click()
+        // New rules start off, so this click turns it on: Batch Rename shows only if it did.
         control("rule-enabled-1", orLabel: "Use the rule New Rule in Finder’s menu", in: settings).click()
         // Turn off "Everything", the first rule.
         control("rule-enabled-0", orLabel: "Enabled", in: settings).click()
@@ -473,6 +587,86 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         control("menu-more", orLabel: "More", in: settings).click()
         settings.menuItems["Reset Finder Menu to Standard"].click()
         settings.typeKey("w", modifierFlags: .command)
+    }
+
+    func test93_guideGroupsScrollWithCommands() throws {
+        let main = openMain("guide")
+        // Quarter tiling brings the Guide to its minimum height and makes the list scroll.
+        host.menuBars.firstMatch.menuBarItems["Window"].click()
+        let tileMenu = host.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Move & Resize'")).firstMatch
+        XCTAssertTrue(tileMenu.waitForExistence(timeout: 5))
+        tileMenu.hover()
+        tileMenu.menuItems["Top Left"].click()
+
+        let commands = main.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.65))
+        commands.hover()
+        commands.scroll(byDeltaX: 0, deltaY: 650)
+        let firstHeading = main.descendants(matching: .any)["guide-group-Paths and Files"].firstMatch
+        let firstCommand = main.descendants(matching: .any)["guide-copyPath"].firstMatch
+        XCTAssertTrue(firstHeading.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstHeading.isHittable)
+        let headingTop = firstHeading.frame.minY
+        let commandTop = firstCommand.frame.minY
+        commands.scroll(byDeltaX: 0, deltaY: -650)
+
+        let heading = main.descendants(matching: .any)["guide-group-Archives"].firstMatch
+        let command = main.descendants(matching: .any)["guide-compress"].firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: 5))
+        screenshot(main, "Guide after scrolling")
+        attach(main.debugDescription, named: "Scrolled guide accessibility tree")
+        // Headings scroll with their commands rather than staying pinned at the top.
+        let scrolled = commandTop - firstCommand.frame.minY
+        XCTAssertGreaterThan(scrolled, 0, "The command list doesn’t scroll at the Guide’s minimum size")
+        XCTAssertEqual(headingTop - firstHeading.frame.minY, scrolled, accuracy: 1,
+                       "Paths and Files stays put while its commands scroll")
+        XCTAssertTrue(heading.isHittable, "The Archives heading is offscreen")
+        XCTAssertTrue(command.isHittable, "Compress is offscreen")
+        XCTAssertLessThan(heading.frame.maxY, command.frame.minY, "Archives should appear above Compress")
+        main.typeKey("r", modifierFlags: [.function, .control]) // Return to Previous Size
+        main.typeKey("w", modifierFlags: .command)
+    }
+
+    func test97_ruleNameFinishesOnReturnAndLinesUpWithItsSwitch() throws {
+        let main = openMain("menu")
+        control("add-rule", orLabel: "New Rule", in: main).click()
+        let name = main.textFields["rule-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeKey("a", modifierFlags: .command)
+        name.typeText("Renamed Rule\r")
+        // Typing after Return must not change the name: the cursor has left the field.
+        sleep(1)
+        main.typeKey("z", modifierFlags: [])
+        XCTAssertEqual(name.value as? String, "Renamed Rule", "Return left the cursor in the rule name")
+        // The rule's switch sits level with its name field.
+        let toggle = main.descendants(matching: .any)["rule-editor-enabled"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.frame.midY, name.frame.midY, accuracy: 2, "The rule's switch isn't level with its name field")
+        control("menu-more", orLabel: "More", in: main).click()
+        main.menuItems["Reset Finder Menu to Standard"].click()
+        main.typeKey("w", modifierFlags: .command)
+    }
+
+    func test95_guideNamesGeneralSettings() throws {
+        let main = openMain("guide")
+        let search = main.descendants(matching: .any)["Search Commands"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        for (query, command) in [("terminal app", "openInTerminal"), ("FileMerge", "compareFiles")] {
+            search.click()
+            search.typeKey("a", modifierFlags: .command)
+            search.typeText(query)
+            let row = main.descendants(matching: .any)["guide-\(command)"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.click()
+            let wording = main.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS %@ OR value CONTAINS %@", "Settings ▸ General", "Settings ▸ General"
+            )).firstMatch
+            XCTAssertTrue(wording.waitForExistence(timeout: 5), "The Guide should give the full settings path for \(command)")
+        }
+        search.click()
+        search.typeKey("a", modifierFlags: .command)
+        search.typeKey(.delete, modifierFlags: [])
+        main.typeKey("w", modifierFlags: .command)
     }
 
     /// Settings ▸ General: Other… picks any app for Open in Terminal and for editing scripts, and
@@ -628,8 +822,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
-    /// A script set up in the main window appears in Finder’s menu for the right files, and
-    /// opening the app again brings the window back.
+    /// The main window: every section opens, a script set up there appears in Finder’s
+    /// menu for the right files, and opening the app again brings the window back.
     func test91_mainWindowSetsUpAScript() throws {
         let main = openMain("scripts")
         XCTAssertTrue(main.staticTexts["Count Lines"].waitForExistence(timeout: 5), "The example script isn’t listed")
@@ -641,9 +835,37 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         // The field shows the current title (the file name); replace it.
         title.typeKey("a", modifierFlags: .command)
         title.typeText("Hello From Test\r")
+        sleep(1)
+        main.typeKey("z", modifierFlags: [])
+        XCTAssertEqual(title.value as? String, "Hello From Test", "Return left the cursor in the script title")
         let extensions = main.textFields["script-extensions"]
         extensions.click()
-        extensions.typeText("txt\r")
+        extensions.typeText("txt")
+        screenshot(main, "Scripts")
+        for section in ["templates", "undo", "setup", "guide", "menu"] {
+            selectSection(section, in: main)
+            sleep(1)
+            screenshot(main, section)
+            switch section {
+            case "templates":
+                XCTAssertTrue(main.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Text File'")).firstMatch.exists,
+                              "The Text File template isn’t listed")
+            case "undo":
+                // Undo history lasts only as long as the app, so it may be empty here.
+                XCTAssertTrue(main.buttons["Undo"].exists || main.staticTexts["Nothing to Undo"].exists, "The Undo section is blank")
+            case "guide":
+                control("guide-compress", orLabel: "Compress", in: main).click()
+                let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'ZIP uses ditto' OR label CONTAINS 'ZIP uses ditto'")).firstMatch
+                XCTAssertTrue(how.waitForExistence(timeout: 5), "The Guide doesn’t say how Compress works")
+                screenshot(main, "guide-compress")
+                control("guide-showSizes", orLabel: "Show Sizes", in: main).click()
+                let sizes = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'hard links once' OR label CONTAINS 'hard links once'")).firstMatch
+                XCTAssertTrue(sizes.waitForExistence(timeout: 5), "The Guide doesn’t say how Show Sizes works")
+                XCTAssertFalse(how.exists, "Show Sizes shows Compress’s description")
+            default:
+                break
+            }
+        }
         main.typeKey("w", modifierFlags: .command)
 
         let window = openFolder(Self.fixtures)

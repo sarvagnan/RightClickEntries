@@ -144,19 +144,22 @@ scripts/release.sh 1.0.0      # sets the version, commits, builds, notarizes, ta
 scripts/release.sh --trial    # the same for the current version, without a commit or tag
 ```
 
+A trial writes to `build.noindex/release/<version>-trial`, so it never replaces the shipped release's stapled app, archive and dSYMs in `build.noindex/release/<version>`.
+
 It archives a Release build signed with Developer ID (hardened runtime, secure timestamp), checks the signatures, notarizes and staples the app, then builds `build.noindex/release/<version>/RightClickEntries-<version>.dmg` (the app and an Applications link), signs, notarizes and staples that, and asks Gatekeeper (`spctl`) to assess both. It needs the Developer ID Application certificate in the keychain and a notarytool profile:
 
 ```sh
 xcrun notarytool store-credentials RightClickEntries-notary --apple-id <Apple ID> --team-id KWC2STWM87
 ```
 
-It refuses to start if `SPARKLE_PUBLIC_ED_KEY` is empty or doesn't match the key in your keychain, and checks the built app's key, feed and helper signatures. After stapling, it signs the disk image for Sparkle (`sign_update`) and writes `appcast.xml` for this version; `--notes notes.md` (or `.html`, `.txt`) adds release notes to it. It also writes the disk image's SHA-256 to `RightClickEntries-<version>.dmg.sha256`.
+It refuses to start if `SPARKLE_PUBLIC_ED_KEY` is empty or doesn't match the key in your keychain, and checks the built app's key, feed and helper signatures. After stapling, it signs the disk image for Sparkle (`sign_update`) and writes `appcast.xml` for this version; `--notes notes.md` (or `.html`, `.txt`) adds release notes to it. It also writes the disk image's SHA-256 to `RightClickEntries-<version>.dmg.sha256`. Each `--delta-from <old>.app` (a previous release's app; repeatable) adds a signed Sparkle binary delta, `RightClickEntries<build>-<old build>.delta`, that the appcast offers to that build. The script checks these before it builds: no two may be the same build, nor the build being released.
 
-To publish, push the tag and attach all three files to a GitHub release. Don't mark it as a pre-release: the update feed reads `releases/latest`.
+To publish, push the tag and attach the disk image, its `.sha256`, `appcast.xml` and any `.delta` files to a GitHub release (the appcast points at the deltas there). Don't mark it as a pre-release: the update feed reads `releases/latest`.
 
 ```sh
 v=1.0.0; d=build.noindex/release/$v
 git push origin main "v$v"
 gh release create "v$v" --verify-tag --title "RightClickEntries $v" --notes-file <notes.md> \
-  "$d/RightClickEntries-$v.dmg" "$d/RightClickEntries-$v.dmg.sha256" "$d/appcast.xml"
+  "$d/RightClickEntries-$v.dmg" "$d/RightClickEntries-$v.dmg.sha256" "$d/appcast.xml" \
+  $(find "$d" -maxdepth 1 -name '*.delta')
 ```
