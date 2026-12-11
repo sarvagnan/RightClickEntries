@@ -7,9 +7,6 @@ enum RightClickEntriesMain {
     @MainActor
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        if arguments == [FinderSelection.workerArgument] {
-            exit(FinderSelection.writeWorkerReply())
-        }
         if let status = Admin.handleACLCommand(arguments) {
             exit(status)
         }
@@ -37,7 +34,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var launchTask: Task<Void, Never>?
     @ObservationIgnored private var pendingRequests: [LaunchRequest] = []
     @ObservationIgnored private var refreshTimer: Timer?
-    @ObservationIgnored private var activeObserver: NSObjectProtocol?
     @ObservationIgnored private lazy var services = ServiceProvider { [weak self] in self?.route(.service($0)) }
 
     /// Registered before launch finishes so the URL that launched the app isn’t missed.
@@ -66,12 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         if UserDefaults.standard.string(forKey: "dynamicServicesBuild") != build {
             UserDefaults.standard.set(build, forKey: "dynamicServicesBuild")
-            DispatchQueue.global(qos: .utility).async { NSUpdateDynamicServices() }
-        }
-        activeObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
-        ) { _ in
-            ConfigPublisher.invalidateAppCache()
+            NSUpdateDynamicServices()
         }
         // A launch from a Finder menu command isn’t a "default" launch, and neither is one at
         // login; don’t put a window over Finder then.
@@ -273,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
+        await app.publisher.finishPublishing()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -542,8 +534,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         finderSelectionMenu.removeAllItems()
         finderSelectionActions.removeAll(keepingCapacity: true)
 
-        let terminal = app.publisher.currentContext().terminal
-        let shortcuts = app.hotKeys.appKitShortcuts(terminal: terminal)
+        let shortcuts = app.hotKeys.appKitShortcuts(terminal: ConfigPublisher.selectedTerminal())
         let groups = app.publisher.flatFinderSelectionGroups()
 
         for (index, groupItems) in groups.enumerated() {

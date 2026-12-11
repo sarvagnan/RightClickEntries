@@ -256,8 +256,7 @@ final class HotKeyCenter {
             app.showMain()
             return
         }
-        let terminal = app.publisher.currentContext().terminal
-        app.runOnFinderSelection(command.action(terminal: terminal), title: command.title)
+        app.runOnFinderSelection(command.action(terminal: ConfigPublisher.selectedTerminal()), title: command.title)
     }
 }
 

@@ -412,26 +412,30 @@ private actor Bookmarks {
             let fresh = stale ? try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) : nil
             return .granted(url: url, basePath: basePath, bookmarkData: fresh ?? data, refreshed: fresh != nil)
         } catch {
-            if isUnmountedOrMissing(error) { return .deferred(data) }
-            return .invalid
+            return volumeIsUnmounted(data) ? .deferred(data) : .invalid
         }
     }
 
-    private nonisolated static func isUnmountedOrMissing(_ error: Error) -> Bool {
-        let ns = error as NSError
-        if ns.domain == NSCocoaErrorDomain,
-           ns.code == NSFileNoSuchFileError || ns.code == NSFileReadNoSuchFileError || ns.code == NSFileReadUnknownError {
-            return true
+    /// Whether the bookmark was made on a volume other than the startup disk that isn't mounted
+    /// now. Its folder can't be resolved then, as when it's been deleted, but it's kept for when
+    /// the volume comes back.
+    private nonisolated static func volumeIsUnmounted(_ data: Data) -> Bool {
+        func trimmed(_ path: String) -> String {
+            path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
         }
-        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
-            if underlying.domain == NSOSStatusErrorDomain, underlying.code == Int(nsvErr) || underlying.code == Int(fnfErr) {
-                return true
-            }
-            if underlying.domain == NSPOSIXErrorDomain, underlying.code == Int(ENOENT) || underlying.code == Int(ENXIO) {
-                return true
-            }
+        guard let values = URL.resourceValues(forKeys: [.volumeURLKey, .pathKey], fromBookmarkData: data) else { return false }
+        let volume: String
+        if let url = values.volume {
+            volume = trimmed(url.path(percentEncoded: false))
+        } else if let components = values.path.map({ $0.split(separator: "/", omittingEmptySubsequences: true) }),
+                  components.count >= 2, components[0] == "Volumes" {
+            volume = "/Volumes/\(components[1])"
+        } else {
+            return false
         }
-        return false
+        guard volume != "/" else { return false }
+        let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? []
+        return !mounted.contains { trimmed($0.path(percentEncoded: false)) == volume }
     }
 
     /// Outside the home folder: the volume for another disk, else the item's folder.
