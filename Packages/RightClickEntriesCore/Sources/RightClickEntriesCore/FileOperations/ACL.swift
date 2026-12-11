@@ -1,4 +1,5 @@
 import CMembership
+import Darwin
 import Foundation
 import Synchronization
 
@@ -165,6 +166,7 @@ public enum ACL {
 
     private static func readEntries(_ acl: acl_t) -> [ACLEntry] {
         var entries: [ACLEntry] = []
+        var resolvedPrincipals: [String: ACLPrincipal] = [:]
         var entry: acl_entry_t?
         var which = ACL_FIRST_ENTRY.rawValue
         while acl_get_entry(acl, which, &entry) == 0, let current = entry {
@@ -175,7 +177,16 @@ public enum ACL {
                   let qualifier = acl_get_qualifier(current) else { continue }
             let uuid = qualifier.assumingMemoryBound(to: uuid_t.self).pointee
             acl_free(qualifier)
-            guard let principal = principal(for: uuid) else { continue }
+            let key = uuidString(uuid)
+            let principal: ACLPrincipal
+            if let cached = resolvedPrincipals[key] {
+                principal = cached
+            } else if let resolved = self.principal(for: uuid, uuidText: key) {
+                resolvedPrincipals[key] = resolved
+                principal = resolved
+            } else {
+                continue
+            }
 
             var permset: acl_permset_t?
             acl_get_permset(current, &permset)
@@ -306,78 +317,227 @@ public enum ACL {
     // MARK: Principals
 
     static func principal(for uuid: uuid_t) -> ACLPrincipal? {
+        principal(for: uuid, uuidText: uuidString(uuid))
+    }
+
+    private static func principal(for uuid: uuid_t, uuidText: String) -> ACLPrincipal? {
         var copy = uuid
         var id: id_t = 0
         var type: Int32 = 0
         guard mbr_uuid_to_id(&copy, &id, &type) == 0 else { return nil }
-        let text = uuidString(uuid)
-        if type == ID_TYPE_UID, let user = getpwuid(id) {
-            return ACLPrincipal(name: String(cString: user.pointee.pw_name), isGroup: false, uuid: text)
+        if type == ID_TYPE_UID, let name = POSIXIdentityCache.userName(for: id) {
+            return ACLPrincipal(name: name, isGroup: false, uuid: uuidText)
         }
-        if type == ID_TYPE_GID, let group = getgrgid(id) {
-            return ACLPrincipal(name: String(cString: group.pointee.gr_name), isGroup: true, uuid: text)
+        if type == ID_TYPE_GID, let name = POSIXIdentityCache.groupName(for: id) {
+            return ACLPrincipal(name: name, isGroup: true, uuid: uuidText)
         }
-        return ACLPrincipal(name: text, isGroup: type == ID_TYPE_GID, uuid: text)
+        return ACLPrincipal(name: uuidText, isGroup: type == ID_TYPE_GID, uuid: uuidText)
     }
 
     static func uuid(of principal: ACLPrincipal) -> uuid_t? {
+        parseUUID(principal.uuid)
+    }
+
+    private static func parseUUID(_ text: String) -> uuid_t? {
         var uuid: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-        guard uuid_parse(principal.uuid, &uuid.0) == 0 else { return nil }
+        let status = withUnsafeMutableBytes(of: &uuid) { raw in
+            uuid_parse(text, raw.baseAddress!.assumingMemoryBound(to: UInt8.self))
+        }
+        guard status == 0 else { return nil }
         return uuid
     }
 
     static func uuidString(_ uuid: uuid_t) -> String {
         var copy = uuid
         var buffer = [CChar](repeating: 0, count: 37)
-        uuid_unparse_upper(&copy.0, &buffer)
+        withUnsafeBytes(of: &copy) { raw in
+            uuid_unparse_upper(raw.baseAddress!.assumingMemoryBound(to: UInt8.self), &buffer)
+        }
         return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     public static func user(named name: String) -> ACLPrincipal? {
-        guard let entry = getpwnam(name) else { return nil }
-        var uuid: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-        guard mbr_uid_to_uuid(entry.pointee.pw_uid, &uuid.0) == 0 else { return nil }
-        return ACLPrincipal(name: name, isGroup: false, uuid: uuidString(uuid))
+        guard let uid = POSIXIdentityCache.userID(for: name) else { return nil }
+        return userPrincipal(name: name, uid: uid)
     }
 
     public static func group(named name: String) -> ACLPrincipal? {
-        guard let entry = getgrnam(name) else { return nil }
+        guard let gid = POSIXIdentityCache.groupID(for: name) else { return nil }
+        return groupPrincipal(name: name, gid: gid)
+    }
+
+    private static func userPrincipal(name: String, uid: uid_t) -> ACLPrincipal? {
         var uuid: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-        guard mbr_gid_to_uuid(entry.pointee.gr_gid, &uuid.0) == 0 else { return nil }
+        let status = withUnsafeMutableBytes(of: &uuid) { raw in
+            mbr_uid_to_uuid(uid, raw.baseAddress!.assumingMemoryBound(to: UInt8.self))
+        }
+        guard status == 0 else { return nil }
+        return ACLPrincipal(name: name, isGroup: false, uuid: uuidString(uuid))
+    }
+
+    private static func groupPrincipal(name: String, gid: gid_t) -> ACLPrincipal? {
+        var uuid: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        let status = withUnsafeMutableBytes(of: &uuid) { raw in
+            mbr_gid_to_uuid(gid, raw.baseAddress!.assumingMemoryBound(to: UInt8.self))
+        }
+        guard status == 0 else { return nil }
         return ACLPrincipal(name: name, isGroup: true, uuid: uuidString(uuid))
+    }
+
+    private static func checkMembership(userUUID: uuid_t, groupUUID: uuid_t) -> Bool {
+        var uCopy = userUUID
+        var gCopy = groupUUID
+        var member: Int32 = 0
+        let status = withUnsafeBytes(of: &uCopy) { uRaw in
+            withUnsafeBytes(of: &gCopy) { gRaw in
+                mbr_check_membership(uRaw.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                                     gRaw.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                                     &member)
+            }
+        }
+        return status == 0 && member == 1
+    }
+
+    private struct CachedPrincipals: Sendable {
+        var at: Date
+        var rawUsers: [(name: String, uid: uid_t)]
+        var rawGroups: [(name: String, gid: gid_t)]
+        var nonSystem: [ACLPrincipal]?
+        var all: [ACLPrincipal]?
     }
 
     /// Local users and groups for the picker. Names starting with "_" are system accounts and
     /// are left out unless asked for.
     /// The last listing, kept for five minutes: reading the directory takes long enough to
     /// delay a window, and the Permissions and Access Control windows each ask for it.
-    private static let principalCache = Mutex<[Bool: (at: Date, list: [ACLPrincipal])]>([:])
+    private static let principalCache = Mutex<CachedPrincipals?>(nil)
+
+    private static func isNonSystemAccount(_ name: String) -> Bool {
+        !name.hasPrefix("_") && name != "nobody" && name != "nogroup"
+    }
 
     public static func principals(includeSystem: Bool = false) -> [ACLPrincipal] {
         principalCache.withLock { cache in
-            if let cached = cache[includeSystem], Date().timeIntervalSince(cached.at) < 300 {
-                return cached.list
+            let now = Date()
+            if var existing = cache, now.timeIntervalSince(existing.at) < 300 {
+                if includeSystem, let all = existing.all { return all }
+                if !includeSystem, let nonSystem = existing.nonSystem { return nonSystem }
+                if includeSystem {
+                    let reused = Dictionary(uniqueKeysWithValues: (existing.nonSystem ?? []).map {
+                        (($0.isGroup ? "g:" : "u:") + $0.name, $0)
+                    })
+                    let list = resolvePrincipals(users: existing.rawUsers, groups: existing.rawGroups,
+                                                 includeSystem: true, existing: reused)
+                    existing.all = list
+                    cache = existing
+                    return list
+                } else if let all = existing.all {
+                    let list = all.filter { isNonSystemAccount($0.name) }
+                    existing.nonSystem = list
+                    cache = existing
+                    return list
+                }
             }
             // Startup and multiple windows can request a cold listing at the same time.
-            let list = listPrincipals(includeSystem: includeSystem)
-            cache[includeSystem] = (Date(), list)
+            let (rawUsers, rawGroups) = scanDirectoryAccounts()
+            let list = resolvePrincipals(users: rawUsers, groups: rawGroups, includeSystem: includeSystem, existing: [:])
+            if includeSystem {
+                let filtered = list.filter { isNonSystemAccount($0.name) }
+                cache = CachedPrincipals(at: now, rawUsers: rawUsers, rawGroups: rawGroups,
+                                         nonSystem: filtered, all: list)
+            } else {
+                cache = CachedPrincipals(at: now, rawUsers: rawUsers, rawGroups: rawGroups,
+                                         nonSystem: list, all: nil)
+            }
             return list
         }
     }
 
-    private static func listPrincipals(includeSystem: Bool) -> [ACLPrincipal] {
-        var users: Set<String> = []
-        setpwent()
-        while let entry = getpwent() { users.insert(String(cString: entry.pointee.pw_name)) }
-        endpwent()
-        var groups: Set<String> = []
-        setgrent()
-        while let entry = getgrent() { groups.insert(String(cString: entry.pointee.gr_name)) }
-        endgrent()
-        func keep(_ name: String) -> Bool { includeSystem || (!name.hasPrefix("_") && name != "nobody" && name != "nogroup") }
+    private static func scanDirectoryAccounts() -> (users: [(name: String, uid: uid_t)], groups: [(name: String, gid: gid_t)]) {
         let sorted: (String, String) -> Bool = { $0.localizedStandardCompare($1) == .orderedAscending }
-        return users.filter(keep).sorted(by: sorted).compactMap(user(named:))
-            + groups.filter(keep).sorted(by: sorted).compactMap(group(named:))
+        var seenUsers: [String: uid_t] = [:]
+        setpwent()
+        while let entry = getpwent() {
+            let name = String(cString: entry.pointee.pw_name)
+            if seenUsers[name] == nil { seenUsers[name] = entry.pointee.pw_uid }
+        }
+        endpwent()
+
+        var seenGroups: [String: gid_t] = [:]
+        setgrent()
+        while let entry = getgrent() {
+            let name = String(cString: entry.pointee.gr_name)
+            if seenGroups[name] == nil { seenGroups[name] = entry.pointee.gr_gid }
+        }
+        endgrent()
+
+        let users = seenUsers.keys.sorted(by: sorted).compactMap { name in
+            seenUsers[name].map { (name: name, uid: $0) }
+        }
+        let groups = seenGroups.keys.sorted(by: sorted).compactMap { name in
+            seenGroups[name].map { (name: name, gid: $0) }
+        }
+        return (users, groups)
+    }
+
+    private static func resolvePrincipals(users: [(name: String, uid: uid_t)], groups: [(name: String, gid: gid_t)],
+                                          includeSystem: Bool, existing: [String: ACLPrincipal]) -> [ACLPrincipal] {
+        enum Pending: Sendable {
+            case user(name: String, uid: uid_t)
+            case group(name: String, gid: gid_t)
+            case cached(ACLPrincipal)
+        }
+        var work: [Pending] = []
+        work.reserveCapacity(users.count + groups.count)
+        var uncachedCount = 0
+        for user in users where includeSystem || isNonSystemAccount(user.name) {
+            if let cached = existing["u:" + user.name] {
+                work.append(.cached(cached))
+            } else {
+                work.append(.user(name: user.name, uid: user.uid))
+                uncachedCount += 1
+            }
+        }
+        for group in groups where includeSystem || isNonSystemAccount(group.name) {
+            if let cached = existing["g:" + group.name] {
+                work.append(.cached(cached))
+            } else {
+                work.append(.group(name: group.name, gid: group.gid))
+                uncachedCount += 1
+            }
+        }
+        guard uncachedCount > 32 else {
+            return work.compactMap { item in
+                switch item {
+                case let .cached(principal): principal
+                case let .user(name, uid): userPrincipal(name: name, uid: uid)
+                case let .group(name, gid): groupPrincipal(name: name, gid: gid)
+                }
+            }
+        }
+        let items = work
+        let workers = ParallelWork.workerCount(for: items.count)
+        let slices = Mutex<[[ACLPrincipal]]>(Array(repeating: [], count: workers))
+        ParallelWork.runChunks(count: items.count) { worker, range in
+            var local: [ACLPrincipal] = []
+            local.reserveCapacity(range.count)
+            for index in range {
+                switch items[index] {
+                case let .cached(principal): local.append(principal)
+                case let .user(name, uid):
+                    if let principal = userPrincipal(name: name, uid: uid) { local.append(principal) }
+                case let .group(name, gid):
+                    if let principal = groupPrincipal(name: name, gid: gid) { local.append(principal) }
+                }
+            }
+            slices.withLock { $0[worker] = local }
+        }
+        var result: [ACLPrincipal] = []
+        result.reserveCapacity(work.count)
+        slices.withLock { all in
+            for slice in all { result.append(contentsOf: slice) }
+        }
+        return result
     }
 
     // MARK: Effective access
@@ -399,78 +559,166 @@ public enum ACL {
 
     /// `includeDelete: false` skips the parent-folder check, which would otherwise recurse to /.
     static func effectiveAccess(for user: ACLPrincipal, on url: URL, includeDelete: Bool) throws -> [Access] {
-        guard !user.isGroup, let account = getpwnam(user.name) else { throw ACLError("\(user.name) isn’t a user.") }
-        let uid = account.pointee.pw_uid
-        let entries = try read(url)
-        let info = try FileAttributes.read(url)
-        let attributes = try FileManager.default.attributesOfItem(atPath: PathFormat.posixPath(url))
-        let ownerID = (attributes[.ownerAccountID] as? NSNumber)?.uint32Value ?? .max
-        let groupID = (attributes[.groupOwnerAccountID] as? NSNumber)?.uint32Value ?? .max
-        let isOwner = uid == ownerID
-        let inGroup = isMember(user, gid: groupID)
-
-        func posixBit(_ bit: Int) -> (Bool, String) {
-            let (shift, who) = isOwner ? (6, "owner") : inGroup ? (3, "group") : (0, "everyone")
-            return ((info.permissions >> shift) & bit != 0, "POSIX \(who) bits (\(FileAttributes.symbolic(info.permissions)))")
+        guard !user.isGroup, let uid = POSIXIdentityCache.userID(for: user.name) else {
+            throw ACLError("\(user.name) isn’t a user.")
+        }
+        let path = PathFormat.posixPath(url)
+        var st = stat()
+        guard lstat(path, &st) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if uid == 0 {
+            return ACLPermission.allCases
+                .filter { includeDelete || $0 != .delete }
+                .map { Access(permission: $0, allowed: true, reason: "root") }
         }
 
-        func aclDecision(_ permission: ACLPermission, entries: [ACLEntry]) -> Access? {
-            for entry in entries where !entry.inheritance.contains(.onlyInherit) && entry.permissions.contains(permission) {
-                let matches = entry.principal.isGroup ? isMember(user, groupUUID: entry.principal.uuid) : entry.principal.uuid == user.uuid
-                if matches {
-                    return Access(permission: permission, allowed: entry.allow,
-                                  reason: "ACL: \(entry.allow ? "allow" : "deny") \(entry.principal.displayName)")
-                }
+        let entries = try read(url)
+        let permissions = Int(st.st_mode & 0o7777)
+        let isDirectory = (st.st_mode & S_IFMT) == S_IFDIR
+        let ownerID = st.st_uid
+        let groupID = st.st_gid
+        let isOwner = uid == ownerID
+
+        let userUUID = uuid(of: user)
+        var groupMembershipCache: [String: Bool] = [:]
+
+        func isMemberOfGroupUUID(_ groupUUIDText: String) -> Bool {
+            if let cached = groupMembershipCache[groupUUIDText] { return cached }
+            let result: Bool
+            if let uUUID = userUUID, let gUUID = parseUUID(groupUUIDText) {
+                result = checkMembership(userUUID: uUUID, groupUUID: gUUID)
+            } else {
+                result = false
+            }
+            groupMembershipCache[groupUUIDText] = result
+            return result
+        }
+
+        func isMemberOfGID(_ gid: gid_t) -> Bool {
+            guard let uUUID = userUUID else { return false }
+            var gUUID: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            let status = withUnsafeMutableBytes(of: &gUUID) { raw in
+                mbr_gid_to_uuid(gid, raw.baseAddress!.assumingMemoryBound(to: UInt8.self))
+            }
+            guard status == 0 else { return false }
+            return checkMembership(userUUID: uUUID, groupUUID: gUUID)
+        }
+
+        let relevantEntries = entries.filter { entry in
+            guard !entry.inheritance.contains(.onlyInherit) else { return false }
+            return entry.principal.isGroup ? isMemberOfGroupUUID(entry.principal.uuid) : entry.principal.uuid == user.uuid
+        }
+
+        var cachedInGroup: Bool?
+        func userInGroup() -> Bool {
+            if let cached = cachedInGroup { return cached }
+            let value = isMemberOfGID(groupID)
+            cachedInGroup = value
+            return value
+        }
+
+        var cachedSymbolic: String?
+        func posixBit(_ bit: Int) -> (Bool, String) {
+            let (shift, who) = isOwner ? (6, "owner") : userInGroup() ? (3, "group") : (0, "everyone")
+            let sym = cachedSymbolic ?? {
+                let s = FileAttributes.symbolic(permissions)
+                cachedSymbolic = s
+                return s
+            }()
+            return ((permissions >> shift) & bit != 0, "POSIX \(who) bits (\(sym))")
+        }
+
+        func aclDecision(_ permission: ACLPermission) -> Access? {
+            for entry in relevantEntries where entry.permissions.contains(permission) {
+                return Access(permission: permission, allowed: entry.allow,
+                              reason: "ACL: \(entry.allow ? "allow" : "deny") \(entry.principal.displayName)")
             }
             return nil
         }
 
+        func evaluateDeleteAccess() throws -> (Bool, String) {
+            let parent = URL(filePath: path).deletingLastPathComponent()
+            let parentPath = PathFormat.posixPath(parent)
+            var parentStat = stat()
+            guard lstat(parentPath, &parentStat) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            let parentEntries = try read(parent)
+            let parentPerms = Int(parentStat.st_mode & 0o7777)
+            let parentIsDir = (parentStat.st_mode & S_IFMT) == S_IFDIR
+            let parentIsOwner = uid == parentStat.st_uid
+            var parentInGroupCached: Bool?
+            func parentPosixAllowed(_ bit: Int) -> Bool {
+                let shift: Int
+                if parentIsOwner {
+                    shift = 6
+                } else {
+                    let inParentGroup = parentInGroupCached ?? {
+                        let v = isMemberOfGID(parentStat.st_gid)
+                        parentInGroupCached = v
+                        return v
+                    }()
+                    shift = inParentGroup ? 3 : 0
+                }
+                return (parentPerms >> shift) & bit != 0
+            }
+
+            var deleteChildAllowed: Bool?
+            var executeAllowed: Bool?
+            for entry in parentEntries where !entry.inheritance.contains(.onlyInherit) {
+                let wantsDeleteChild = deleteChildAllowed == nil && entry.permissions.contains(.deleteChild)
+                let wantsExecute = executeAllowed == nil && entry.permissions.contains(.execute)
+                guard wantsDeleteChild || wantsExecute else { continue }
+                let matches = entry.principal.isGroup
+                    ? isMemberOfGroupUUID(entry.principal.uuid)
+                    : entry.principal.uuid == user.uuid
+                guard matches else { continue }
+                if wantsDeleteChild { deleteChildAllowed = entry.allow }
+                if wantsExecute { executeAllowed = entry.allow }
+                if deleteChildAllowed != nil, executeAllowed != nil { break }
+            }
+
+            let canDeleteChild = deleteChildAllowed ?? (parentIsDir ? parentPosixAllowed(2) : false)
+            let canSearch = executeAllowed ?? parentPosixAllowed(1)
+            let parentName = parent.lastPathComponent
+            guard canDeleteChild, canSearch else {
+                return (false, "The folder \(parentName) doesn’t allow it")
+            }
+            if parentPerms & 0o1000 != 0, uid != ownerID, uid != parentStat.st_uid {
+                return (false, "Sticky folder: only the owner may delete")
+            }
+            return (true, "Allowed by the folder \(parentName)")
+        }
+
         return try ACLPermission.allCases.filter { includeDelete || $0 != .delete }.map { permission in
-            if uid == 0 { return Access(permission: permission, allowed: true, reason: "root") }
-            if let decision = aclDecision(permission, entries: entries) { return decision }
+            if let decision = aclDecision(permission) { return decision }
             let (allowed, reason): (Bool, String) = switch permission {
             case .readData: posixBit(4)
             case .writeData, .appendData, .writeAttributes, .writeExtAttributes: posixBit(2)
             case .execute: posixBit(1)
-            case .deleteChild: info.isDirectory ? posixBit(2) : (false, "Only applies to folders")
+            case .deleteChild: isDirectory ? posixBit(2) : (false, "Only applies to folders")
             case .readAttributes, .readExtAttributes, .readSecurity: (true, "Anyone who can reach the item")
             case .writeSecurity: (isOwner, isOwner ? "Owner" : "Only the owner")
             case .changeOwner: (false, "Only an administrator (root)")
-            case .delete: try deleteAccess(for: user, uid: uid, url: url)
+            case .delete: try evaluateDeleteAccess()
             }
             return Access(permission: permission, allowed: allowed, reason: reason)
         }
     }
 
-    /// Deleting needs "delete items inside" on the parent (via ACL, or write + search bits);
-    /// in a sticky folder, only the owner of the item or of the folder may delete.
-    private static func deleteAccess(for user: ACLPrincipal, uid: uid_t, url: URL) throws -> (Bool, String) {
-        let parent = URL(filePath: PathFormat.posixPath(url)).deletingLastPathComponent()
-        let parentAccess = try effectiveAccess(for: user, on: parent, includeDelete: false)
-        let canDeleteChild = parentAccess.first { $0.permission == .deleteChild }
-        let canSearch = parentAccess.first { $0.permission == .execute }?.allowed ?? false
-        guard let canDeleteChild, canDeleteChild.allowed, canSearch else {
-            return (false, "The folder \(parent.lastPathComponent) doesn’t allow it")
-        }
-        let parentInfo = try FileAttributes.read(parent)
-        if parentInfo.permissions & 0o1000 != 0 {
-            let itemOwner = (try FileManager.default.attributesOfItem(atPath: PathFormat.posixPath(url))[.ownerAccountID] as? NSNumber)?.uint32Value
-            let folderOwner = (try FileManager.default.attributesOfItem(atPath: PathFormat.posixPath(parent))[.ownerAccountID] as? NSNumber)?.uint32Value
-            if uid != itemOwner, uid != folderOwner { return (false, "Sticky folder: only the owner may delete") }
-        }
-        return (true, "Allowed by the folder \(parent.lastPathComponent)")
-    }
-
     static func isMember(_ user: ACLPrincipal, gid: gid_t) -> Bool {
+        guard let userUUID = uuid(of: user) else { return false }
         var groupUUID: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-        guard mbr_gid_to_uuid(gid, &groupUUID.0) == 0 else { return false }
-        return isMember(user, groupUUID: uuidString(groupUUID))
+        let status = withUnsafeMutableBytes(of: &groupUUID) { raw in
+            mbr_gid_to_uuid(gid, raw.baseAddress!.assumingMemoryBound(to: UInt8.self))
+        }
+        guard status == 0 else { return false }
+        return checkMembership(userUUID: userUUID, groupUUID: groupUUID)
     }
 
     static func isMember(_ user: ACLPrincipal, groupUUID: String) -> Bool {
-        guard var userUUID = uuid(of: user),
-              var group = uuid(of: ACLPrincipal(name: "", isGroup: true, uuid: groupUUID)) else { return false }
-        var member: Int32 = 0
-        return mbr_check_membership(&userUUID.0, &group.0, &member) == 0 && member == 1
+        guard let userUUID = uuid(of: user), let group = parseUUID(groupUUID) else { return false }
+        return checkMembership(userUUID: userUUID, groupUUID: group)
     }
 }

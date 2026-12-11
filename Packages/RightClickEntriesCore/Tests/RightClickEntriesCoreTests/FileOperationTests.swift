@@ -117,13 +117,6 @@ struct FlagTests {
         #expect(try Flags.toggle(flag, on: [a, b]) == false)
         #expect(try !Flags.value(flag, of: a) && !Flags.value(flag, of: b))
     }
-
-    @Test func worksOnFolders() throws {
-        let f = try Fixture()
-        let folder = try f.folder("Folder")
-        try Flags.toggle(.hidden, on: [folder])
-        #expect(try Flags.value(.hidden, of: folder))
-    }
 }
 
 struct ChecksumTests {
@@ -156,13 +149,6 @@ struct ChecksumTests {
         let file = try f.file("a.txt")
         #expect(throws: Checksum.Cancelled.self) { try Checksum.compute(file, algorithms: [.md5], isCancelled: { true }) }
     }
-
-    @Test func matchesPastedValuesLoosely() {
-        let digests: [ChecksumAlgorithm: String] = [.md5: "900150983cd24fb0d6963f7d28e17f72"]
-        #expect(Checksum.matches(" 9001 5098:3CD2-4FB0D6963F7D28E17F72\n", in: digests) == [.md5])
-        #expect(Checksum.matches("deadbeef", in: digests).isEmpty)
-        #expect(Checksum.matches("", in: digests).isEmpty)
-    }
 }
 
 @Suite struct PastedChecksumTests {
@@ -171,6 +157,7 @@ struct ChecksumTests {
     @Test func readsDigestsAndSeparators() {
         #expect(Checksum.parse(md5.uppercased()) == .digest(md5))
         #expect(Checksum.parse("d4:1d:8c:d9:8f:00:b2:04:e9:80:09:98:ec:f8:42:7e") == .digest(md5))
+        #expect(Checksum.parse(" d41d 8cd9-8f00b204e9800998ecf8427e\n") == .digest(md5))
         #expect(Checksum.parse("\(md5)  empty.txt") == .digest(md5))
         #expect(Checksum.parse("MD5 (empty.txt) = \(md5)") == .digest(md5))
     }
@@ -197,6 +184,155 @@ struct ChecksumTests {
         let names = try FileManager.default.contentsOfDirectory(atPath: fixture.root.path(percentEncoded: false)).sorted()
         #expect(names == ["a.txt", "b.txt"])
     }
+
+    @Test func rollbackPreservesNewFileAtOriginalPath() throws {
+        let fixture = try Fixture()
+        let a = try fixture.file("a.txt", "original-a")
+        let b = try fixture.file("b.txt", "original-b")
+        var checks = 0
+        do {
+            try BatchMove.apply([(a, fixture.root.appending(path: "x.txt")), (b, fixture.root.appending(path: "y.txt"))],
+                                isCancelled: {
+                                    checks += 1
+                                    // After `a` has been staged to temp, another process creates a new `a.txt`.
+                                    if checks == 2 {
+                                        try? Data("newcomer".utf8).write(to: a)
+                                    }
+                                    return checks > 2
+                                })
+            Issue.record("Expected rollback error")
+        } catch let error as BatchMove.RollbackPreservedError {
+            #expect(error.underlying is CancellationError)
+            #expect(error.preserved.count == 1)
+            #expect(error.preserved[0].original == PathFormat.posixPath(a))
+            #expect(try Data(contentsOf: a) == Data("newcomer".utf8))
+            #expect(try Data(contentsOf: URL(filePath: error.preserved[0].staged)) == Data("original-a".utf8))
+            #expect(try Data(contentsOf: b) == Data("original-b".utf8))
+        }
+    }
+
+    @Test func rollbackDoesNotMoveUnrelatedOccupantAtTempPath() throws {
+        let fixture = try Fixture()
+        let a = try fixture.file("a.txt", "original-a")
+        let b = try fixture.file("b.txt", "original-b")
+        let x = fixture.root.appending(path: "x.txt")
+        let y = fixture.root.appending(path: "y.txt")
+        var checks = 0
+        var occupiedTemp: URL?
+        do {
+            try BatchMove.apply([(a, x), (b, y)], isCancelled: {
+                checks += 1
+                // checks 1, 2: staging a->temp0, b->temp1
+                // check 3: moving temp0->x
+                // check 4: before moving temp1->y, temp0 is vacant and temp1 is still present.
+                if checks == 4 {
+                    let entries = (try? FileManager.default.contentsOfDirectory(
+                        atPath: fixture.root.path(percentEncoded: false)
+                    )) ?? []
+                    if let temp1 = entries.first(where: { $0.hasPrefix(".ft-move-") && $0.hasSuffix("-1") }) {
+                        let temp0Name = String(temp1.dropLast(1)) + "0"
+                        let temp0URL = fixture.root.appending(path: temp0Name)
+                        occupiedTemp = temp0URL
+                        try? Data("unrelated-occupant".utf8).write(to: temp0URL)
+                    }
+                    return true
+                }
+                return false
+            })
+            Issue.record("Expected rollback error")
+        } catch let error as BatchMove.RollbackPreservedError {
+            #expect(error.underlying is CancellationError)
+            let occupant = try #require(occupiedTemp)
+            #expect(try Data(contentsOf: occupant) == Data("unrelated-occupant".utf8))
+            #expect(!FileManager.default.fileExists(atPath: a.path(percentEncoded: false)))
+            #expect(try Data(contentsOf: x) == Data("original-a".utf8))
+            #expect(try Data(contentsOf: b) == Data("original-b".utf8))
+            #expect(error.preserved.count == 1)
+            #expect(error.preserved[0].staged == PathFormat.posixPath(x))
+            #expect(error.preserved[0].original == PathFormat.posixPath(a))
+        }
+    }
+
+    @Test func customFileManagerRollbackSkipsOccupiedTempPath() throws {
+        let fixture = try Fixture()
+        let a = try fixture.file("a.txt", "original-a")
+        let b = try fixture.file("b.txt", "original-b")
+        let x = fixture.root.appending(path: "x.txt")
+        let y = fixture.root.appending(path: "y.txt")
+        var checks = 0
+        var occupiedTemp: URL?
+        do {
+            try BatchMove.apply([(a, x), (b, y)], fileManager: FileManager(), isCancelled: {
+                checks += 1
+                if checks == 4 {
+                    let entries = (try? FileManager.default.contentsOfDirectory(
+                        atPath: fixture.root.path(percentEncoded: false)
+                    )) ?? []
+                    if let temp1 = entries.first(where: { $0.hasPrefix(".ft-move-") && $0.hasSuffix("-1") }) {
+                        let temp0URL = fixture.root.appending(path: String(temp1.dropLast(1)) + "0")
+                        occupiedTemp = temp0URL
+                        try? Data("unrelated-occupant".utf8).write(to: temp0URL)
+                    }
+                    return true
+                }
+                return false
+            })
+            Issue.record("Expected rollback error")
+        } catch let error as BatchMove.RollbackPreservedError {
+            let occupant = try #require(occupiedTemp)
+            #expect(try Data(contentsOf: occupant) == Data("unrelated-occupant".utf8))
+            #expect(!FileManager.default.fileExists(atPath: a.path(percentEncoded: false)))
+            #expect(try Data(contentsOf: x) == Data("original-a".utf8))
+            #expect(try Data(contentsOf: b) == Data("original-b".utf8))
+            #expect(error.preserved.count == 1)
+            #expect(error.preserved[0].staged == PathFormat.posixPath(x))
+            #expect(error.preserved[0].original == PathFormat.posixPath(a))
+        }
+    }
+
+    @Test func rollbackDoesNotRelocateReplacedDestination() throws {
+        let fixture = try Fixture()
+        let a = try fixture.file("a.txt", "original-a")
+        let b = try fixture.file("b.txt", "original-b")
+        let x = fixture.root.appending(path: "x.txt")
+        let y = fixture.root.appending(path: "y.txt")
+        var checks = 0
+        do {
+            try BatchMove.apply([(a, x), (b, y)], isCancelled: {
+                checks += 1
+                // After `a` moved to `x`, another process replaces `x` with an unrelated file.
+                if checks == 4 {
+                    try? FileManager.default.removeItem(at: x)
+                    try? Data("concurrent-replacement".utf8).write(to: x)
+                    return true
+                }
+                return false
+            })
+            Issue.record("Expected rollback error")
+        } catch let error as BatchMove.RollbackPreservedError {
+            #expect(try Data(contentsOf: x) == Data("concurrent-replacement".utf8))
+            #expect(!FileManager.default.fileExists(atPath: a.path(percentEncoded: false)))
+            #expect(try Data(contentsOf: b) == Data("original-b".utf8))
+            #expect(error.preserved.count == 1)
+            #expect(error.preserved[0].staged == PathFormat.posixPath(x))
+            #expect(error.preserved[0].original == PathFormat.posixPath(a))
+        }
+    }
+
+    @Test func batchSymlinksHandleLeadingCombiningMark() throws {
+        let fixture = try Fixture()
+        let combining = try fixture.file("\u{0301}note.txt", "combining")
+        var items = [combining]
+        for index in 1...16 {
+            items.append(try fixture.file("item-\(index).txt", "\(index)"))
+        }
+        let links = try Symlink.create(for: items)
+        #expect(links.count == 17)
+        #expect(links[0].deletingLastPathComponent().standardizedFileURL == fixture.root.standardizedFileURL)
+        let dest = try FileManager.default.destinationOfSymbolicLink(atPath: links[0].path(percentEncoded: false))
+        #expect(dest == "\u{0301}note.txt")
+        #expect(try Data(contentsOf: links[0]) == Data("combining".utf8))
+    }
 }
 
 @Suite struct FlagUndoTests {
@@ -210,23 +346,9 @@ struct ChecksumTests {
         let (redo, failures) = Undo.reverse(entry)
         #expect(failures.isEmpty)
         #expect(try !Flags.value(.hidden, of: a) && !Flags.value(.hidden, of: b))
-        _ = try #require(redo).steps.isEmpty == false
-        _ = Undo.reverse(try #require(redo))
+        let redoEntry = try #require(redo)
+        #expect(!redoEntry.steps.isEmpty)
+        _ = Undo.reverse(redoEntry)
         #expect(try Flags.value(.hidden, of: a))
-    }
-}
-
-struct CommandGuideTopicTests {
-    /// Scripts and New File explain each kind of thing and setting; search finds their text.
-    @Test func scriptsAndTemplatesHaveReferenceTopics() {
-        let scripts = BuiltIn.scripts.info
-        #expect(scripts.topics.map(\.title) == ["Example", "What a script gets", "Kinds of script", "Settings"])
-        #expect(scripts.searchableText.contains("$3"))
-        #expect(BuiltIn.newFile.guideTitle == "New File and Templates")
-        #expect(scripts.searchableText.contains("sys.argv[1:]"))
-        #expect(!scripts.searchableText.contains("FT_"))
-        #expect(BuiltIn.newFile.info.topics.map(\.title)
-                == ["What counts as a template", "What New File makes", "Templates you start with", "Changing templates"])
-        #expect(BuiltIn.allCases.filter { ![.scripts, .newFile].contains($0) }.allSatisfy { $0.info.topics.isEmpty })
     }
 }

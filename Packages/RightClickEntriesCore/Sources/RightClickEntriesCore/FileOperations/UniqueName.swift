@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public enum UniqueName {
@@ -18,7 +19,15 @@ public enum UniqueName {
     /// A free name for a new item in `folder`.
     public static func make(_ name: String, in folder: URL, keepExtension: Bool = true,
                             fileManager: FileManager = .default) -> String {
-        make(name, keepExtension: keepExtension) { candidate in
+        if fileManager === FileManager.default {
+            let folderPath = folder.path(percentEncoded: false)
+            let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
+            return make(name, keepExtension: keepExtension) { candidate in
+                var info = stat()
+                return lstat(prefix + candidate, &info) == 0
+            }
+        }
+        return make(name, keepExtension: keepExtension) { candidate in
             // fileExists follows symlinks; a dangling link still occupies the name.
             let path = folder.appending(path: candidate).path(percentEncoded: false)
             return fileManager.fileExists(atPath: path)

@@ -1,5 +1,7 @@
 import CommonCrypto
 import CryptoKit
+import Darwin
+import Dispatch
 import Foundation
 
 public enum ChecksumAlgorithm: String, CaseIterable, Codable, Sendable {
@@ -33,23 +35,57 @@ public enum Checksum {
     public struct Cancelled: Error {}
 
     static let chunkSize = 1 << 20
+    private static let parallelThreshold = 65_536
+    private static let validHexLengths = Set(ChecksumAlgorithm.allCases.map(\.hexLength))
 
     /// Hashes the file once, in 1 MB chunks, for every requested algorithm.
     /// `progress` gets the bytes read so far; return `true` from `isCancelled` to stop.
     public static func compute(_ url: URL, algorithms: [ChecksumAlgorithm],
                                progress: (Int64) -> Void = { _ in },
                                isCancelled: () -> Bool = { false }) throws -> [ChecksumAlgorithm: String] {
-        let handle = try FileHandle(forReadingFrom: URL(filePath: PathFormat.posixPath(url)))
-        defer { try? handle.close() }
-        var hashers = algorithms.map { ($0, Hasher($0)) }
-        var read: Int64 = 0
+        let path = PathFormat.posixPath(url)
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: path])
+        }
+        defer { close(fd) }
+        _ = fcntl(fd, F_RDAHEAD, 1)
+
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 4_096)
+        defer { buffer.deallocate() }
+        let baseAddress = buffer.baseAddress!
+
+        let hashers = algorithms.map { ($0, makeHasher($0)) }
+        var totalRead: Int64 = 0
         while true {
             if isCancelled() { throw Cancelled() }
-            let chunk = try autoreleasepool { try handle.read(upToCount: chunkSize) } ?? Data()
-            if chunk.isEmpty { break }
-            for index in hashers.indices { hashers[index].1.update(chunk) }
-            read += Int64(chunk.count)
-            progress(read)
+            var chunkRead = 0
+            while chunkRead < chunkSize {
+                let count = Darwin.read(fd, baseAddress.advanced(by: chunkRead), chunkSize - chunkRead)
+                if count > 0 {
+                    chunkRead += count
+                } else if count == 0 {
+                    break
+                } else {
+                    let code = errno
+                    if code == EINTR { continue }
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: path])
+                }
+            }
+            if chunkRead == 0 { break }
+            let slice = UnsafeRawBufferPointer(start: baseAddress, count: chunkRead)
+            if hashers.count > 1, chunkRead >= parallelThreshold {
+                let sendableSlice = SendableBuffer(buffer: slice)
+                DispatchQueue.concurrentPerform(iterations: hashers.count) { index in
+                    hashers[index].1.update(sendableSlice.buffer)
+                }
+            } else {
+                for index in hashers.indices {
+                    hashers[index].1.update(slice)
+                }
+            }
+            totalRead += Int64(chunkRead)
+            progress(totalRead)
         }
         return Dictionary(uniqueKeysWithValues: hashers.map { ($0.0, $0.1.finalize()) })
     }
@@ -73,14 +109,13 @@ public enum Checksum {
     /// Reads a pasted checksum. Spaces, colons and dashes between digits are ignored; a digest
     /// inside other text (`sha256sum` output, "SHA256 (file) = …") is found.
     public static func parse(_ pasted: String) -> Pasted {
-        let lengths = Set(ChecksumAlgorithm.allCases.map(\.hexLength))
         let compact = pasted.lowercased().filter { !$0.isWhitespace && $0 != ":" && $0 != "-" }
         if compact.isEmpty { return .empty }
         if compact.allSatisfy(\.isHexDigit) {
-            return lengths.contains(compact.count) ? .digest(compact) : .wrongLength(compact.count)
+            return validHexLengths.contains(compact.count) ? .digest(compact) : .wrongLength(compact.count)
         }
         let tokens = pasted.lowercased().split { !$0.isHexDigit }
-        if let token = tokens.first(where: { lengths.contains($0.count) }) { return .digest(String(token)) }
+        if let token = tokens.first(where: { validHexLengths.contains($0.count) }) { return .digest(String(token)) }
         return .notHex
     }
 
@@ -91,61 +126,89 @@ public enum Checksum {
     }
 }
 
-/// One running hash. CryptoKit covers everything except SHA-224, which uses CommonCrypto.
-private struct Hasher {
-    private enum State {
-        case md5(Insecure.MD5)
-        case sha1(Insecure.SHA1)
-        case sha224(CC_SHA256_CTX)
-        case sha256(SHA256)
-        case sha384(SHA384)
-        case sha512(SHA512)
+private struct SendableBuffer: @unchecked Sendable {
+    let buffer: UnsafeRawBufferPointer
+}
+
+/// Reference-backed running hashers so each algorithm mutates in place without enum copying
+/// and can be updated concurrently on separate threads.
+private class HasherBase: @unchecked Sendable {
+    func update(_ buffer: UnsafeRawBufferPointer) {}
+    func finalize() -> String { "" }
+}
+
+private final class MD5Hasher: HasherBase, @unchecked Sendable {
+    private var state = Insecure.MD5()
+    override func update(_ buffer: UnsafeRawBufferPointer) { state.update(bufferPointer: buffer) }
+    override func finalize() -> String { hexString(state.finalize()) }
+}
+
+private final class SHA1Hasher: HasherBase, @unchecked Sendable {
+    private var state = Insecure.SHA1()
+    override func update(_ buffer: UnsafeRawBufferPointer) { state.update(bufferPointer: buffer) }
+    override func finalize() -> String { hexString(state.finalize()) }
+}
+
+private final class SHA224Hasher: HasherBase, @unchecked Sendable {
+    private var context = CC_SHA256_CTX()
+
+    override init() {
+        super.init()
+        CC_SHA224_Init(&context)
     }
 
-    private var state: State
+    override func update(_ buffer: UnsafeRawBufferPointer) {
+        _ = CC_SHA224_Update(&context, buffer.baseAddress, CC_LONG(buffer.count))
+    }
 
-    init(_ algorithm: ChecksumAlgorithm) {
-        switch algorithm {
-        case .md5: state = .md5(Insecure.MD5())
-        case .sha1: state = .sha1(Insecure.SHA1())
-        case .sha224:
-            var context = CC_SHA256_CTX()
-            CC_SHA224_Init(&context)
-            state = .sha224(context)
-        case .sha256: state = .sha256(SHA256())
-        case .sha384: state = .sha384(SHA384())
-        case .sha512: state = .sha512(SHA512())
+    override func finalize() -> String {
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA224_DIGEST_LENGTH))
+        CC_SHA224_Final(&digest, &context)
+        return hexString(digest)
+    }
+}
+
+private final class SHA256Hasher: HasherBase, @unchecked Sendable {
+    private var state = SHA256()
+    override func update(_ buffer: UnsafeRawBufferPointer) { state.update(bufferPointer: buffer) }
+    override func finalize() -> String { hexString(state.finalize()) }
+}
+
+private final class SHA384Hasher: HasherBase, @unchecked Sendable {
+    private var state = SHA384()
+    override func update(_ buffer: UnsafeRawBufferPointer) { state.update(bufferPointer: buffer) }
+    override func finalize() -> String { hexString(state.finalize()) }
+}
+
+private final class SHA512Hasher: HasherBase, @unchecked Sendable {
+    private var state = SHA512()
+    override func update(_ buffer: UnsafeRawBufferPointer) { state.update(bufferPointer: buffer) }
+    override func finalize() -> String { hexString(state.finalize()) }
+}
+
+private func makeHasher(_ algorithm: ChecksumAlgorithm) -> HasherBase {
+    switch algorithm {
+    case .md5: MD5Hasher()
+    case .sha1: SHA1Hasher()
+    case .sha224: SHA224Hasher()
+    case .sha256: SHA256Hasher()
+    case .sha384: SHA384Hasher()
+    case .sha512: SHA512Hasher()
+    }
+}
+
+private let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+private func hexString<D: ContiguousBytes>(_ bytes: D) -> String {
+    bytes.withUnsafeBytes { raw in
+        String(unsafeUninitializedCapacity: raw.count * 2) { buffer in
+            var index = 0
+            for byte in raw {
+                buffer[index] = hexDigits[Int(byte >> 4)]
+                buffer[index + 1] = hexDigits[Int(byte & 0x0F)]
+                index += 2
+            }
+            return index
         }
-    }
-
-    mutating func update(_ data: Data) {
-        switch state {
-        case var .md5(h): h.update(data: data); state = .md5(h)
-        case var .sha1(h): h.update(data: data); state = .sha1(h)
-        case var .sha224(context):
-            data.withUnsafeBytes { _ = CC_SHA224_Update(&context, $0.baseAddress, CC_LONG($0.count)) }
-            state = .sha224(context)
-        case var .sha256(h): h.update(data: data); state = .sha256(h)
-        case var .sha384(h): h.update(data: data); state = .sha384(h)
-        case var .sha512(h): h.update(data: data); state = .sha512(h)
-        }
-    }
-
-    func finalize() -> String {
-        switch state {
-        case let .md5(h): return hex(h.finalize())
-        case let .sha1(h): return hex(h.finalize())
-        case var .sha224(context):
-            var digest = [UInt8](repeating: 0, count: Int(CC_SHA224_DIGEST_LENGTH))
-            CC_SHA224_Final(&digest, &context)
-            return hex(digest)
-        case let .sha256(h): return hex(h.finalize())
-        case let .sha384(h): return hex(h.finalize())
-        case let .sha512(h): return hex(h.finalize())
-        }
-    }
-
-    private func hex<D: Sequence>(_ bytes: D) -> String where D.Element == UInt8 {
-        bytes.map { String(format: "%02x", $0) }.joined()
     }
 }

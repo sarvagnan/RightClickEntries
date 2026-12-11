@@ -158,4 +158,35 @@ struct AdminTests {
         let (same, _) = try FileAttributes.adminPermissionCommands(nil, owner: me.owner, group: me.group, on: [file])
         #expect(same.isEmpty)  // nothing changes, nothing to run
     }
+
+    @Test func scriptPrefixFactoringUsesExactUTF8Bytes() {
+        let nfcDir = "/tmp/shared-dir-caf\u{00E9}"
+        let nfdDir = "/tmp/shared-dir-cafe\u{0301}"
+        #expect(nfcDir == nfdDir) // Swift canonical String equality equates them
+        #expect(Array(nfcDir.utf8) != Array(nfdDir.utf8))
+
+        let cmd1 = Admin.chmod(0o644, paths: (1...4).map { "\(nfcDir)/file\($0).txt" })
+        let cmd2 = Admin.chmod(0o644, paths: (1...4).map { "\(nfdDir)/file\($0).txt" })
+        let script = Admin.script([cmd1, cmd2])
+        // Both distinct byte spellings must be assigned separately to `d=`, never conflated.
+        let dLines = script.split(separator: "\n").filter { $0.hasPrefix("d=") }.map(String.init)
+        #expect(dLines.count == 2)
+        #expect(Array(dLines[0].utf8) != Array(dLines[1].utf8))
+
+        // Mixing NFC and NFD in a single command must NOT substitute NFC bytes into NFD paths.
+        let mixed = Admin.chmod(0o644, paths: ["\(nfcDir)/a.txt", "\(nfcDir)/b.txt", "\(nfdDir)/c.txt", "\(nfdDir)/d.txt"])
+        let mixedScript = Admin.script([mixed])
+        #expect(Array(mixedScript.utf8).containsSlice(Array(nfcDir.utf8)))
+        #expect(Array(mixedScript.utf8).containsSlice(Array(nfdDir.utf8)))
+    }
+}
+
+extension Array where Element == UInt8 {
+    fileprivate func containsSlice(_ needle: [UInt8]) -> Bool {
+        guard !needle.isEmpty, count >= needle.count else { return false }
+        for start in 0...(count - needle.count) where self[start..<(start + needle.count)].elementsEqual(needle) {
+            return true
+        }
+        return false
+    }
 }
