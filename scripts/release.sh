@@ -2,11 +2,13 @@
 # Builds a signed, notarized RightClickEntries-<version>.dmg in build.noindex/release/<version>, and the
 # Sparkle appcast.xml that offers it as an update.
 #
-#   scripts/release.sh 1.0.0 [--notes notes.md]   # sets the version, commits, builds, notarizes, tags v1.0.0
-#   scripts/release.sh --trial [--notes notes.md] # builds and notarizes the current version; no commit or tag
+#   scripts/release.sh 1.0.0 [--notes notes.md] [--delta-from old.app]...   # sets the version, commits, builds, notarizes, tags v1.0.0
+#   scripts/release.sh --trial [--notes notes.md] [--delta-from old.app]... # builds and notarizes the current version; no commit or tag
 #
 # --notes adds release notes to the appcast, which Sparkle shows above its Install button: Markdown
 # (.md), HTML (.html) or plain text.
+# --delta-from (repeatable) generates and signs a Sparkle binary delta from a previous release's
+# .app bundle and adds it to the appcast's <sparkle:deltas>.
 #
 # Needs the "Developer ID Application" certificate for team KWC2STWM87 in the keychain, and a
 # notarytool keychain profile (RELEASE_NOTARY_PROFILE, default RightClickEntries-notary):
@@ -23,7 +25,7 @@ TEAM=KWC2STWM87
 PROFILE=${RELEASE_NOTARY_PROFILE:-RightClickEntries-notary}
 APP_NAME=RightClickEntries
 
-usage() { echo "usage: scripts/release.sh <x.y.z> | --trial [--notes <file>]" >&2; exit 2; }
+usage() { echo "usage: scripts/release.sh <x.y.z> | --trial [--notes <file>] [--delta-from <old.app>]..." >&2; exit 2; }
 case "${1:-}" in
   --trial) version=""; trial=1 ;;
   [0-9]*.[0-9]*.[0-9]*) version=$1; trial=0 ;;
@@ -31,12 +33,21 @@ case "${1:-}" in
 esac
 shift
 notes=""
-case "${1:-}" in
-  "") ;;
-  --notes) [ $# -eq 2 ] && [ -f "$2" ] || { echo "--notes needs a readable file" >&2; exit 2; }
-           notes=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
-  *) usage ;;
-esac
+delta_froms=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --notes)
+      [ $# -ge 2 ] && [ -f "$2" ] || { echo "--notes needs a readable file" >&2; exit 2; }
+      notes=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+      shift 2 ;;
+    --delta-from)
+      [ $# -ge 2 ] && [ -d "$2" ] && [ -f "$2/Contents/Info.plist" ] \
+        || { echo "--delta-from needs an existing .app bundle" >&2; exit 2; }
+      delta_froms+=("$(cd "$(dirname "$2")" && pwd)/$(basename "$2")")
+      shift 2 ;;
+    *) usage ;;
+  esac
+done
 
 # Sparkle's public EdDSA key, from project.yml. Without it the app has no updater, and users of
 # this release would never be offered the next one.
@@ -59,6 +70,9 @@ sparkle_bin=$derived/SourcePackages/artifacts/sparkle/Sparkle/bin
 for tool in sign_update generate_keys; do
   [ -x "$sparkle_bin/$tool" ] || { echo "Sparkle's $tool isn't at $sparkle_bin/$tool; did package resolution fail? See $derived.log" >&2; exit 1; }
 done
+if [ "${#delta_froms[@]}" -gt 0 ]; then
+  [ -x "$sparkle_bin/BinaryDelta" ] || { echo "Sparkle's BinaryDelta isn't at $sparkle_bin/BinaryDelta; did package resolution fail? See $derived.log" >&2; exit 1; }
+fi
 # generate_keys -p only prints the public half of the key in the login keychain (macOS may ask to
 # let it read the keychain item).
 keychain_key=$("$sparkle_bin/generate_keys" -p 2>/dev/null | tail -1 | tr -d '[:space:]') || keychain_key=""
@@ -141,7 +155,7 @@ stage=$out/dmg
 mkdir "$stage"
 ditto "$app" "$stage/$APP_NAME.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "$APP_NAME $version" -srcfolder "$stage" -format UDZO -ov "$dmg"
+hdiutil create -quiet -volname "$APP_NAME $version" -srcfolder "$stage" -format ULMO -ov "$dmg"
 rm -rf "$stage"
 codesign --sign "$identity" --timestamp "$dmg"
 notarize "$dmg"
@@ -168,10 +182,44 @@ appcast_args=(--short-version "$version" --version "$build"
   --url "https://github.com/sarvagnan/$APP_NAME/releases/download/v$version/$(basename "$dmg")"
   --length "$(stat -f %z "$dmg")" --ed-signature "$signature" --output "$out/appcast.xml")
 [ -z "$notes" ] || appcast_args+=(--notes "$notes")
+delta_files=()
+if [ "${#delta_froms[@]}" -gt 0 ]; then
+  echo "Generating and signing Sparkle binary deltas…"
+  seen_delta_builds=""
+  for old_app in "${delta_froms[@]}"; do
+    old_build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$old_app/Contents/Info.plist")
+    [ -n "$old_build" ] || { echo "No CFBundleVersion in $old_app" >&2; exit 1; }
+    [ "$old_build" != "$build" ] || { echo "--delta-from $old_app has the same build ($build) as this release" >&2; exit 1; }
+    case " $seen_delta_builds " in
+      *" $old_build "*) echo "Duplicate --delta-from build ($old_build): $old_app" >&2; exit 1 ;;
+    esac
+    seen_delta_builds="$seen_delta_builds $old_build"
+  done
+  for old_app in "${delta_froms[@]}"; do
+    old_build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$old_app/Contents/Info.plist")
+    delta_name="${APP_NAME}${build}-${old_build}.delta"
+    delta_path="$out/$delta_name"
+    "$sparkle_bin/BinaryDelta" create --version 4 --compression lzma "$old_app" "$app" "$delta_path"
+    delta_sig=$("$sparkle_bin/sign_update" -p "$delta_path")
+    "$sparkle_bin/sign_update" --verify "$delta_path" "$delta_sig" > /dev/null \
+      || { echo "sign_update couldn't verify its own signature of $delta_path" >&2; exit 1; }
+    delta_spec="${old_build},https://github.com/sarvagnan/$APP_NAME/releases/download/v$version/$delta_name,$(stat -f %z "$delta_path"),$delta_sig"
+    old_sparkle_bin="$old_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+    if [ -f "$old_sparkle_bin" ]; then
+      delta_spec+=",$(stat -f %z "$old_sparkle_bin")"
+    fi
+    appcast_args+=(--delta "$delta_spec")
+    delta_files+=("$delta_path")
+  done
+fi
 "$make_appcast" "${appcast_args[@]}"
 
 if [ "$trial" = 0 ]; then
   git tag -a "v$version" -m "$APP_NAME $version (build $build)"
   echo "Tagged v$version."
 fi
-echo "Done: $dmg, $dmg.sha256 and $out/appcast.xml"
+if [ "${#delta_files[@]}" -gt 0 ]; then
+  echo "Done: $dmg, $dmg.sha256, $out/appcast.xml and ${#delta_files[@]} delta(s): ${delta_files[*]}"
+else
+  echo "Done: $dmg, $dmg.sha256 and $out/appcast.xml"
+fi

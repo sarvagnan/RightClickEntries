@@ -69,6 +69,20 @@ fi
 # SUEnableDownloaderService stay off).
 rm -rf "$framework/Versions/B/XPCServices" "$framework/XPCServices"
 
+# Thin universal Sparkle binaries to arm64 when building arm64-only (saves ~1 MB uncompressed).
+if [ "${ARCHS:-}" = "arm64" ]; then
+    for macho in "$framework/Versions/B/Sparkle" \
+                 "$framework/Versions/B/Autoupdate" \
+                 "$framework/Versions/B/Updater.app/Contents/MacOS/Updater"; do
+        [ -f "$macho" ] || continue
+        archs=" $(lipo -archs "$macho" 2>/dev/null || true) "
+        if [[ $archs == *" arm64 "* && $archs == *" x86_64 "* ]]; then
+            lipo -thin arm64 "$macho" -output "$macho.arm64"
+            mv "$macho.arm64" "$macho"
+        fi
+    done
+fi
+
 if [ "${CODE_SIGNING_ALLOWED:-NO}" != YES ] || [ -z "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
     exit 0
 fi

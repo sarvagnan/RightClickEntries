@@ -41,6 +41,12 @@ settings:
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     GCC_TREAT_WARNINGS_AS_ERRORS: YES
   configs:
+    Release:
+      DEAD_CODE_STRIPPING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      STRIP_SWIFT_SYMBOLS: YES
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      LLVM_LTO: YES_THIN
     AppStore Debug:
       RCE_APP_GROUP: KWC2STWM87.com.sarvagnan.RightClickEntries
     AppStore Release:
@@ -50,6 +56,11 @@ settings:
       # with Apple's cloud-managed distribution certificate. The app group uses the team-ID form,
       # which macOS doesn't need registered. Everything else stays manually signed.
       CODE_SIGN_STYLE: Automatic
+      DEAD_CODE_STRIPPING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      STRIP_SWIFT_SYMBOLS: YES
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      LLVM_LTO: YES_THIN
 
 packages:
   RightClickEntriesCore:
@@ -77,6 +88,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleName: RightClickEntries
         RightClickEntriesAppGroup: $(RCE_APP_GROUP)
+        RightClickEntriesCommandProtocolVersion: 5
         # App Store Connect requires a category; standard encryption only (HTTPS through the
         # system), so uploads skip the export-compliance question.
         LSApplicationCategoryType: public.app-category.utilities
@@ -133,6 +145,7 @@ targets:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RCE_SPARKLE
         Release:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RCE_SPARKLE
+          OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs
         # Package products link in every configuration. With no Sparkle code compiled, this drops
         # the unused load command, and scripts/edition-build-phase.sh deletes the embedded
         # framework, then fails the build if anything of Sparkle's is left.
@@ -177,10 +190,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sarvagnan.RightClickEntries.Extension
         CODE_SIGN_ENTITLEMENTS: Entitlements/DeveloperID-Extension.entitlements
       configs:
+        Release:
+          OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs
         AppStore Debug:
           CODE_SIGN_ENTITLEMENTS: Entitlements/AppStore-Extension.entitlements
         AppStore Release:
           CODE_SIGN_ENTITLEMENTS: Entitlements/AppStore-Extension.entitlements
+          OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs
 
   # Drives the real Finder. Run only in the VM: scripts/vm-check.sh
   RightClickEntriesUITests:

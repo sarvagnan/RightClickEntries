@@ -31,6 +31,8 @@ public struct AppcastItem: Equatable, Sendable {
     public var edSignature: String
     public var publishedAt: Date
     public var notes: Notes?
+    /// Binary deltas from previous builds (`<sparkle:deltas>`), each dramatically smaller than the full disk image.
+    public var deltas: [Delta]
 
     /// Release notes, which Sparkle shows above the Install button.
     public struct Notes: Equatable, Sendable {
@@ -43,8 +45,34 @@ public struct AppcastItem: Equatable, Sendable {
         }
     }
 
+    /// A Sparkle binary delta update from an earlier build (`CFBundleVersion`).
+    public struct Delta: Equatable, Sendable {
+        /// The earlier release's build number (`CFBundleVersion`) this delta updates from.
+        public var deltaFrom: String
+        public var url: URL
+        /// The delta archive's size in bytes.
+        public var length: Int64
+        /// The delta archive's EdDSA signature, from Sparkle's `sign_update -p`.
+        public var edSignature: String
+        /// Optional expected byte size of the earlier release's `Sparkle` executable.
+        public var deltaFromSparkleExecutableSize: Int64?
+        /// Optional comma-separated locales expected in the earlier release's `Sparkle.framework`.
+        public var deltaFromSparkleLocales: String?
+
+        public init(deltaFrom: String, url: URL, length: Int64, edSignature: String,
+                    deltaFromSparkleExecutableSize: Int64? = nil, deltaFromSparkleLocales: String? = nil) {
+            self.deltaFrom = deltaFrom
+            self.url = url
+            self.length = length
+            self.edSignature = edSignature
+            self.deltaFromSparkleExecutableSize = deltaFromSparkleExecutableSize
+            self.deltaFromSparkleLocales = deltaFromSparkleLocales
+        }
+    }
+
     public init(shortVersion: String, version: String, minimumSystemVersion: String, enclosureURL: URL,
-                length: Int64, edSignature: String, publishedAt: Date, notes: Notes? = nil) {
+                length: Int64, edSignature: String, publishedAt: Date, notes: Notes? = nil,
+                deltas: [Delta] = []) {
         self.shortVersion = shortVersion
         self.version = version
         self.minimumSystemVersion = minimumSystemVersion
@@ -53,6 +81,7 @@ public struct AppcastItem: Equatable, Sendable {
         self.edSignature = edSignature
         self.publishedAt = publishedAt
         self.notes = notes
+        self.deltas = deltas
     }
 
     public enum ValidationError: Error, Equatable, CustomStringConvertible {
@@ -73,20 +102,38 @@ public struct AppcastItem: Equatable, Sendable {
         }
     }
 
+    private static func validateDottedNumber(_ value: String, field: String) throws {
+        if value.isEmpty { throw ValidationError.empty(field) }
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.contains(where: { $0.isEmpty || !$0.allSatisfy(\.isASCII) || !$0.allSatisfy(\.isNumber) }) {
+            throw ValidationError.notANumber(field)
+        }
+    }
+
+    private static func validateEnclosure(url: URL, length: Int64, edSignature: String,
+                                          allowingLoopbackHTTP: Bool) throws {
+        let loopback = allowingLoopbackHTTP && url.scheme == "http" && url.host == "127.0.0.1"
+        guard url.scheme == "https" || loopback else { throw ValidationError.notHTTPS(url) }
+        guard length > 0 else { throw ValidationError.badLength(length) }
+        guard Data(base64Encoded: edSignature)?.count == 64 else { throw ValidationError.badSignature }
+    }
+
     /// Checks what Sparkle would otherwise reject silently, or a typo would make unreachable.
     /// `allowingLoopbackHTTP` lets the VM's update test serve the disk image from 127.0.0.1.
     public func validate(allowingLoopbackHTTP: Bool = false) throws {
         for (field, value) in [("shortVersion", shortVersion), ("version", version), ("minimumSystemVersion", minimumSystemVersion)] {
-            if value.isEmpty { throw ValidationError.empty(field) }
-            let parts = value.split(separator: ".", omittingEmptySubsequences: false)
-            if parts.contains(where: { $0.isEmpty || !$0.allSatisfy(\.isASCII) || !$0.allSatisfy(\.isNumber) }) {
-                throw ValidationError.notANumber(field)
+            try Self.validateDottedNumber(value, field: field)
+        }
+        try Self.validateEnclosure(url: enclosureURL, length: length, edSignature: edSignature,
+                                   allowingLoopbackHTTP: allowingLoopbackHTTP)
+        for delta in deltas {
+            try Self.validateDottedNumber(delta.deltaFrom, field: "deltaFrom")
+            try Self.validateEnclosure(url: delta.url, length: delta.length, edSignature: delta.edSignature,
+                                       allowingLoopbackHTTP: allowingLoopbackHTTP)
+            if let size = delta.deltaFromSparkleExecutableSize, size <= 0 {
+                throw ValidationError.badLength(size)
             }
         }
-        let loopback = allowingLoopbackHTTP && enclosureURL.scheme == "http" && enclosureURL.host == "127.0.0.1"
-        guard enclosureURL.scheme == "https" || loopback else { throw ValidationError.notHTTPS(enclosureURL) }
-        guard length > 0 else { throw ValidationError.badLength(length) }
-        guard Data(base64Encoded: edSignature)?.count == 64 else { throw ValidationError.badSignature }
     }
 }
 
@@ -96,7 +143,7 @@ public enum Appcast {
         try item.validate(allowingLoopbackHTTP: allowingLoopbackHTTP)
         var lines = [
             #"<?xml version="1.0" encoding="utf-8"?>"#,
-            #"<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">"#,
+            #"<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">"#,
             "  <channel>",
             "    <title>\(escape(title))</title>",
             "    <link>\(escape(link.absoluteString))</link>",
@@ -111,8 +158,28 @@ public enum Appcast {
         if let notes = item.notes, !notes.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append(#"      <description sparkle:format="\#(notes.format.rawValue)">\#(cdata(notes.text))</description>"#)
         }
+        lines.append(#"      <enclosure url="\#(escape(item.enclosureURL.absoluteString))" length="\#(item.length)" type="application/octet-stream" sparkle:edSignature="\#(escape(item.edSignature))"/>"#)
+        if !item.deltas.isEmpty {
+            lines.append("      <sparkle:deltas>")
+            for delta in item.deltas {
+                var attributes = [
+                    #"url="\#(escape(delta.url.absoluteString))""#,
+                    #"sparkle:deltaFrom="\#(escape(delta.deltaFrom))""#,
+                    #"length="\#(delta.length)""#,
+                    #"type="application/octet-stream""#,
+                    #"sparkle:edSignature="\#(escape(delta.edSignature))""#,
+                ]
+                if let size = delta.deltaFromSparkleExecutableSize {
+                    attributes.append(#"sparkle:deltaFromSparkleExecutableSize="\#(size)""#)
+                }
+                if let locales = delta.deltaFromSparkleLocales, !locales.isEmpty {
+                    attributes.append(#"sparkle:deltaFromSparkleLocales="\#(escape(locales))""#)
+                }
+                lines.append("        <enclosure \(attributes.joined(separator: " "))/>")
+            }
+            lines.append("      </sparkle:deltas>")
+        }
         lines += [
-            #"      <enclosure url="\#(escape(item.enclosureURL.absoluteString))" length="\#(item.length)" type="application/octet-stream" sparkle:edSignature="\#(escape(item.edSignature))"/>"#,
             "    </item>",
             "  </channel>",
             "</rss>",
