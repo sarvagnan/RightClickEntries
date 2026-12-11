@@ -133,6 +133,8 @@ private struct OutputTextView: NSViewRepresentable {
     final class Coordinator {
         var generation: Int?
         var shown = 0
+        var fontScale: CGFloat?
+        var font: NSFont?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -155,9 +157,16 @@ private struct OutputTextView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NSTextView else { return }
-        let font = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize * scale, weight: .regular)
-        if view.font != font { view.font = font }
         let shown = context.coordinator
+        let font: NSFont
+        if shown.fontScale == scale, let cached = shown.font {
+            font = cached
+        } else {
+            font = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize * scale, weight: .regular)
+            shown.fontScale = scale
+            shown.font = font
+            view.font = font
+        }
         let length = text.utf8.count
         guard shown.generation != generation || shown.shown != length else { return }
         // Follow new output only when already at the end, so reading earlier lines isn't interrupted.
@@ -166,7 +175,9 @@ private struct OutputTextView: NSViewRepresentable {
             let bytes = text.utf8
             let start = bytes.index(bytes.startIndex, offsetBy: shown.shown)
             let added = String(decoding: bytes[start...], as: UTF8.self)
+            storage.beginEditing()
             storage.append(NSAttributedString(string: added, attributes: [.font: font, .foregroundColor: NSColor.textColor]))
+            storage.endEditing()
         } else {
             view.string = text
             view.font = font

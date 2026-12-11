@@ -51,12 +51,13 @@ enum ExtensionRefresher {
 
     private nonisolated static func stopStaleExtensionProcesses(named name: String) {
         guard let appStarted = startTime(of: getpid()) else { return }
-        let stale = ExtensionRefresh.staleExtensionProcesses(runningProcesses(), executableName: name,
-                                                             userID: getuid(), appStarted: appStarted)
+        let uid = getuid()
+        let stale = ExtensionRefresh.staleExtensionProcesses(runningProcesses(forUser: uid), executableName: name,
+                                                             userID: uid, appStarted: appStarted)
         for pid in stale { kill(pid, SIGTERM) }
     }
 
-    private nonisolated static func runningProcesses() -> [ExtensionRefresh.RunningProcess] {
+    private nonisolated static func runningProcesses(forUser userID: uid_t) -> [ExtensionRefresh.RunningProcess] {
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { return [] }
         // Room for processes started between the two calls.
@@ -64,7 +65,7 @@ enum ExtensionRefresher {
         let filled = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
         guard filled > 0 else { return [] }
         return pids.prefix(Int(filled)).compactMap { pid in
-            guard pid > 0, let info = bsdInfo(pid) else { return nil }
+            guard pid > 0, let info = bsdInfo(pid), info.pbi_uid == userID else { return nil }
             var name = [CChar](repeating: 0, count: 2 * Int(MAXCOMLEN) + 1)
             guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return nil }
             let started = Date(timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000)

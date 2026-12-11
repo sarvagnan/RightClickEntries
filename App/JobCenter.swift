@@ -7,12 +7,23 @@ import os
 /// fails, and undo for everything that can be reversed. Undo history is kept in memory only.
 @MainActor @Observable
 final class JobCenter {
-    @Observable
+    @MainActor @Observable
     final class Job: Identifiable {
         let id: UUID
         let title: String
         /// 0…1, or nil while the size is unknown.
-        var fraction: Double?
+        var fraction: Double? {
+            didSet {
+                let next = fraction.map { Int($0 * 100) }
+                if percent != next {
+                    percent = next
+                    onPercentChange?()
+                }
+            }
+        }
+        /// Quantized integer percentage (0…100) for menus, avoiding updates on sub-percent ticks.
+        private(set) var percent: Int?
+        @ObservationIgnored var onPercentChange: (() -> Void)?
         let cancel: CancelFlag
         /// False for work that can't be interrupted (an administrator command, a single
         /// attribute change), so no Stop is offered for it.
@@ -26,16 +37,29 @@ final class JobCenter {
         }
     }
 
-    private(set) var jobs: [Job] = []
+    private(set) var jobs: [Job] = [] {
+        didSet {
+            let busy = !jobs.isEmpty
+            if isBusy != busy { isBusy = busy }
+            menuRevision += 1
+        }
+    }
+    /// True while at least one job is running; observed by the status bar icon.
+    private(set) var isBusy = false
+    /// Bumped whenever running jobs, displayed percentages, or undo/redo state change.
+    @ObservationIgnored private(set) var menuRevision = 0
     /// Called when a job is still running after a second, to show the progress window.
     @ObservationIgnored var onLongJob: (() -> Void)?
     private var journal = Journal() {
         didSet {
+            menuRevision += 1
             if journal.entries.last?.id != oldValue.entries.last?.id { announceUndo() }
         }
     }
     /// Operations just undone, newest last, each as the entry that re-applies it.
-    private var redoStack: [JournalEntry] = []
+    private var redoStack: [JournalEntry] = [] {
+        didSet { menuRevision += 1 }
+    }
     @ObservationIgnored private let log = Logger(subsystem: "com.sarvagnan.RightClickEntries", category: "JobCenter")
 
     @ObservationIgnored private var undoRequests: NSObjectProtocol?
@@ -69,6 +93,13 @@ final class JobCenter {
                 continuation.resume()
             }
         }
+    }
+
+    /// Restores Undo announcements if a quit is cancelled after withdrawal began.
+    func resumeUndo() {
+        guard withdrawingUndo else { return }
+        withdrawingUndo = false
+        announceUndo()
     }
 
     private nonisolated static func postUndo(_ payload: String) {
@@ -131,11 +162,16 @@ final class JobCenter {
         async -> Outcome {
         let flag = CancelFlag()
         let job = Job(id: jobID, title: title, cancel: flag, canStop: canStop)
+        job.onPercentChange = { [weak self] in self?.menuRevision += 1 }
         jobs.append(job)
-        defer { jobs.removeAll { $0.id == job.id } }
-        Task { [weak self] in
+        let longJobTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             if self?.jobs.contains(where: { $0.id == job.id }) == true { self?.onLongJob?() }
+        }
+        defer {
+            longJobTimer.cancel()
+            jobs.removeAll { $0.id == job.id }
         }
         let progress = OSAllocatedUnfairLock(initialState: Optional<Double>.none)
         let progressUpdates = Task {
@@ -208,7 +244,12 @@ final class JobCenter {
 
     /// An undo or redo is running: Undo and Redo wait for it, so the same change isn't
     /// reversed twice.
-    private(set) var undoing = false
+    private(set) var undoing = false {
+        didSet {
+            guard undoing != oldValue else { return }
+            menuRevision += 1
+        }
+    }
 
     /// Work that runs outside `runReporting` (a script, an undo or redo, a template copy) but
     /// should still show in progress, offer Stop when it can (`cancel`), and make Quit ask.
@@ -217,13 +258,14 @@ final class JobCenter {
                   _ work: () async throws -> T) async rethrows -> T {
         let job = Job(title: title, cancel: cancel ?? CancelFlag(), canStop: cancel != nil)
         jobs.append(job)
-        defer { jobs.removeAll { $0.id == job.id } }
-        // Like other operations: still running after a second, the progress window comes up.
-        if showsProgress {
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
-                if self?.jobs.contains(where: { $0.id == job.id }) == true { self?.onLongJob?() }
-            }
+        let longJobTimer: Task<Void, Never>? = showsProgress ? Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            if self?.jobs.contains(where: { $0.id == job.id }) == true { self?.onLongJob?() }
+        } : nil
+        defer {
+            longJobTimer?.cancel()
+            jobs.removeAll { $0.id == job.id }
         }
         return try await work()
     }

@@ -1,3 +1,4 @@
+import AppKit
 import Observation
 import RightClickEntriesCore
 import SwiftUI
@@ -93,26 +94,43 @@ struct EditableRule: Identifiable, Equatable {
 @MainActor @Observable
 final class RenameModel {
     static let presetsKey = "renamePresets"
+    private static let defaultRule = EditableRule(kind: .replace).rule
 
     private let planner: RenamePreviewPlanner
     @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var spinnerTask: Task<Void, Never>?
     @ObservationIgnored private var folderNamesRevision = 0
+    @ObservationIgnored private var latestPlanGeneration = 0
+    @ObservationIgnored private var completedPlanGeneration = 0
+    @ObservationIgnored private var pendingTextFlushers: [ObjectIdentifier: @MainActor () -> Bool] = [:]
+    @ObservationIgnored private var immediatePlanUpdate = false
     private var preview: RenamePreview?
-    private(set) var isPreviewPending = true
+    private(set) var previewGeneration = 0
+    private(set) var showPendingSpinner = false
+
+    var isPreviewPending: Bool { completedPlanGeneration != latestPlanGeneration }
 
     var rules: [EditableRule] = [EditableRule(kind: .replace)] {
         didSet {
-            updatePlan(after: .milliseconds(120))
+            let sameShape = Self.sameShape(oldValue, rules)
+            updatePlan(after: immediatePlanUpdate ? .zero : .milliseconds(380))
             // Adding, removing, moving or changing a step's kind is undoable; typing in a
             // step's fields has the fields' own Undo. Undoing registers the Redo the same way.
-            let shape: ([EditableRule]) -> [String] = { $0.map { "\($0.id) \($0.kind)" } }
-            guard shape(oldValue) != shape(rules), let undoManager else { return }
+            guard !sameShape, let undoManager else { return }
             let previous = oldValue
             undoManager.registerUndo(withTarget: UndoBox.shared) { [weak self] _ in
                 MainActor.assumeIsolated { self?.rules = previous }
             }
             undoManager.setActionName(Self.stepsChange(from: previous, to: rules))
         }
+    }
+
+    private static func sameShape(_ lhs: [EditableRule], _ rhs: [EditableRule]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for index in lhs.indices where lhs[index].id != rhs[index].id || lhs[index].kind != rhs[index].kind {
+            return false
+        }
+        return true
     }
     /// What a change to the steps did, for Edit ▸ Undo's name.
     static func stepsChange(from old: [EditableRule], to new: [EditableRule]) -> String {
@@ -132,7 +150,20 @@ final class RenameModel {
         rules.firstIndex { $0.id == selectedStep } ?? (rules.isEmpty ? nil : rules.count - 1)
     }
 
+    func addStep(_ kind: EditableRule.Kind) {
+        flushPendingTextEdits()
+        rules.append(EditableRule(kind: kind))
+    }
+
+    func moveStep(_ id: UUID, by offset: Int) {
+        flushPendingTextEdits()
+        guard let index = rules.firstIndex(where: { $0.id == id }),
+              rules.indices.contains(index + offset) else { return }
+        rules.swapAt(index, index + offset)
+    }
+
     func moveCurrentStep(by offset: Int) {
+        flushPendingTextEdits()
         guard let index = currentStepIndex, rules.indices.contains(index + offset) else { return }
         rules.swapAt(index, index + offset)
     }
@@ -147,9 +178,42 @@ final class RenameModel {
 
     /// Removes a step; Edit ▸ Undo puts it back where it was (see `rules`).
     func removeStep(_ id: UUID) {
+        flushPendingTextEdits()
         guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
         rules.remove(at: index)
         if selectedStep == id { selectedStep = nil }
+    }
+
+    func registerTextFlusher(id: ObjectIdentifier, flush: @escaping @MainActor () -> Bool) {
+        pendingTextFlushers[id] = flush
+    }
+
+    func unregisterTextFlusher(id: ObjectIdentifier) {
+        pendingTextFlushers.removeValue(forKey: id)
+    }
+
+    @discardableResult
+    func flushPendingTextEdits() -> Bool {
+        var flushed = false
+        for flush in Array(pendingTextFlushers.values) where flush() {
+            flushed = true
+        }
+        return flushed
+    }
+
+    func commitTextEdit(for id: UUID, keyPath: WritableKeyPath<EditableRule, String>, value: String) {
+        guard let index = rules.firstIndex(where: { $0.id == id }), rules[index][keyPath: keyPath] != value else { return }
+        immediatePlanUpdate = true
+        rules[index][keyPath: keyPath] = value
+        immediatePlanUpdate = false
+    }
+
+    func planAfterFlushingEdits() async -> RenamePlan? {
+        _ = flushPendingTextEdits()
+        if isPreviewPending, let task = previewTask {
+            await task.value
+        }
+        return planForRename
     }
     /// Every Batch Rename window shares one list, so saving in one never drops another's preset.
     var presets: [RenamePreset] {
@@ -176,7 +240,10 @@ final class RenameModel {
         updatePlan()
     }
 
-    deinit { previewTask?.cancel() }
+    deinit {
+        previewTask?.cancel()
+        spinnerTask?.cancel()
+    }
 
     func refreshPlanAfterRename() {
         // A rule edit can supersede this replan, so later requests also carry the new revision.
@@ -186,38 +253,71 @@ final class RenameModel {
 
     private func updatePlan(after delay: Duration = .zero) {
         previewTask?.cancel()
-        isPreviewPending = true
+        spinnerTask?.cancel()
+        spinnerTask = nil
+        if showPendingSpinner { showPendingSpinner = false }
+        latestPlanGeneration += 1
+        let generation = latestPlanGeneration
         let rules = rules.map(\.rule)
         previewTask = Task { [weak self, planner, folderNamesRevision] in
             if delay > .zero {
                 do { try await Task.sleep(for: delay) } catch { return }
             }
+            guard !Task.isCancelled, let self else { return }
+            let spinner = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                guard let self, self.latestPlanGeneration == generation,
+                      self.completedPlanGeneration != generation else { return }
+                self.showPendingSpinner = true
+            }
+            self.spinnerTask = spinner
             let start = Measure.now()
             // A task canceled by a newer edit can never publish its result.
-            guard let result = try? await planner.makePreview(rules: rules, folderNamesRevision: folderNamesRevision),
-                  !Task.isCancelled, let self else { return }
-            preview = result
-            isPreviewPending = false
+            let result = try? await planner.makePreview(rules: rules, folderNamesRevision: folderNamesRevision)
+            spinner.cancel()
+            guard let result, !Task.isCancelled else { return }
+            self.spinnerTask = nil
+            self.completedPlanGeneration = generation
+            self.preview = result
+            self.previewGeneration += 1
+            if self.showPendingSpinner { self.showPendingSpinner = false }
             Measure.recordAfterDisplay("rename preview update (\(result.rows.count) items)", since: start)
         }
     }
 
     var previewRows: [RenamePreviewRow] { preview?.rows ?? [] }
-    var previewChangeCount: Int { isPreviewPending ? 0 : preview?.changeCount ?? 0 }
+    var previewChangeCount: Int {
+        _ = previewGeneration
+        return isPreviewPending ? 0 : preview?.changeCount ?? 0
+    }
+
+    var hasValidPreview: Bool {
+        _ = previewGeneration
+        guard let preview else { return false }
+        return preview.changeCount > 0 && preview.problemCount == 0
+    }
 
     var planForRename: RenamePlan? {
+        _ = previewGeneration
         guard !isPreviewPending, !isRenaming, let preview,
               preview.changeCount > 0, preview.problemCount == 0 else { return nil }
         return preview.plan
     }
 
-    func apply(preset: RenamePreset) { rules = preset.rules.map(EditableRule.init) }
+    func apply(preset: RenamePreset) {
+        flushPendingTextEdits()
+        rules = preset.rules.map(EditableRule.init)
+    }
 
     /// The steps differ from the window's starting single empty Replace, whether or not
     /// they rename anything yet.
-    var stepsEdited: Bool { rules.map(\.rule) != [EditableRule(kind: .replace).rule] }
+    var stepsEdited: Bool {
+        guard rules.count == 1 else { return true }
+        return rules[0].rule != Self.defaultRule
+    }
 
     func savePreset(named name: String) {
+        flushPendingTextEdits()
         presets.removeAll { $0.name == name }
         presets.append(RenamePreset(name: name, rules: rules.map(\.rule)))
         presets.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -226,7 +326,7 @@ final class RenameModel {
     var summary: String {
         let problems = preview?.problemCount ?? 0
         if problems > 0 { return "\(problems) name\(problems == 1 ? " has a" : "s have") problem\(problems == 1 ? "" : "s")" }
-        return "\(previewChangeCount) of \(previewRows.count) will be renamed"
+        return "\(preview?.changeCount ?? 0) of \(preview?.rows.count ?? 0) will be renamed"
     }
 }
 
@@ -234,7 +334,7 @@ final class RenameModel {
 private actor RenamePreviewPlanner {
     private let files: [URL]
     // Read the selection once, even if an edit arrives while the initial read is in flight.
-    private lazy var inputs = files.map(RenameInput.read)
+    private lazy var inputs = RenameInput.read(files)
     private lazy var caseSensitive = files.first.flatMap {
         try? $0.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
     }?.volumeSupportsCaseSensitiveNames ?? false
@@ -317,6 +417,7 @@ struct RenameView: View {
     let onStop: (UUID) -> Void
     let onCancel: () -> Void
     @State private var showingSavePreset = false
+    @State private var awaitingPlanForRename = false
     @Environment(\.undoManager) private var undoManager
 
     /// Deletes a saved preset; Edit ▸ Undo puts it back where it was.
@@ -381,54 +482,10 @@ struct RenameView: View {
             if let jobID { onStop(jobID) }
         }
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(Array($model.rules.enumerated()), id: \.element.id) { index, $rule in
-                        StepRow(number: index + 1, rule: $rule, focusOnAppear: index == 0,
-                                select: { model.selectedStep = rule.id },
-                                canMoveUp: index > 0,
-                                canMoveDown: index < model.rules.count - 1,
-                                move: { offset in move(rule.id, by: offset) },
-                                remove: { model.removeStep(rule.id) },
-                                optionsRequested: model.optionsRequest == rule.id,
-                                optionsShown: { model.optionsRequest = nil })
-                    }
-                    if model.rules.isEmpty {
-                        Text("Add a step to start.").foregroundStyle(Color.secondaryText).padding()
-                    }
-                }
-                .padding(14)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Rename steps")
-            // The steps can't change while the rename they describe is running.
-            .disabled(model.isRenaming)
-            // Hug the steps and scroll past four.
-            .frame(height: min(CGFloat(max(model.rules.count, 1)) * 74 + 20, 316))
+            RenameStepsSection(model: model, move: model.moveStep, onSubmit: rename)
 
             Divider()
-            Table(model.previewRows) {
-                TableColumn("Original") { row in
-                    Text(row.names.old).font(.content()).lineLimit(1).truncationMode(.middle)
-                }
-                TableColumn("New Name") { row in
-                    HStack(spacing: 4) {
-                        if let issue = row.item.issue {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.dangerText)
-                                .help(issue.description)
-                                .accessibilityLabel(issue.description)
-                        }
-                        Text(row.names.new).font(.content())
-                            .lineLimit(1).truncationMode(.middle)
-                            .foregroundStyle(row.item.issue != nil ? Color.dangerText : (row.item.isChange ? Color.primary : Color.secondaryText))
-                    }
-                    .help(row.item.issue?.description ?? "")
-                }
-            }
-            .alternatingRowBackgrounds(.disabled)
-            .frame(minHeight: 160)
-            .accessibilityLabel("Preview of the new names")
-            .accessibilityIdentifier("rename-preview")
+            RenamePreviewSection(model: model)
 
             WindowFooter(command: .rename) {
                 if model.isRenaming {
@@ -441,7 +498,7 @@ struct RenameView: View {
                     if let failure = model.failure {
                         FailureNote(failure)
                     }
-                    if model.isPreviewPending {
+                    if model.showPendingSpinner {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
                             Text("Updating preview…")
@@ -449,7 +506,7 @@ struct RenameView: View {
                     } else if model.failure == nil {
                         // Red only for a real problem: before any step is filled in, "0 of 2" is just
                         // the starting state.
-                        Text(model.summary).foregroundStyle(model.planForRename != nil || !model.stepsEdited ? Color.secondaryText : Color.dangerText)
+                        Text(model.summary).foregroundStyle(model.hasValidPreview || !model.stepsEdited ? Color.secondaryText : Color.dangerText)
                     }
                 }
             } buttons: {
@@ -501,19 +558,31 @@ struct RenameView: View {
     }
 
     private func rename() {
-        guard let plan = model.planForRename else { return }
-        onRename(plan)
+        guard !model.isRenaming, !awaitingPlanForRename else { return }
+        if !model.flushPendingTextEdits(), let plan = model.planForRename {
+            onRename(plan)
+            return
+        }
+        awaitingPlanForRename = true
+        Task {
+            defer { awaitingPlanForRename = false }
+            guard let plan = await model.planAfterFlushingEdits() else { return }
+            onRename(plan)
+        }
     }
 
     private var renameMenu: [WindowMenu.Item] {
         [
             .menu("Add Step", EditableRule.Kind.allCases.map { kind in
-                .button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
+                .button(kind.title) { model.addStep(kind) }
             }),
             // The current step's kind picker.
             .menu("Change Step To", enabled: model.currentStepIndex != nil, EditableRule.Kind.allCases.map { kind in
                 .toggle(kind.title, isOn: model.currentStepIndex.map { model.rules[$0].kind == kind } ?? false) {
-                    if let index = model.currentStepIndex { model.rules[index].kind = kind }
+                    if let index = model.currentStepIndex {
+                        model.flushPendingTextEdits()
+                        model.rules[index].kind = kind
+                    }
                 }
             }),
             // The current step's own pickers (Position, Case, Date), dimmed for steps without them.
@@ -532,7 +601,10 @@ struct RenameView: View {
             // One submenu level each, rather than Delete Preset inside Presets.
             .menu("Use Preset", enabled: !model.presets.isEmpty,
                   model.presets.map { preset in .button(preset.name) { model.apply(preset: preset) } }),
-            .button("Save Steps as Preset…", enabled: !model.rules.isEmpty) { showingSavePreset = true },
+            .button("Save Steps as Preset…", enabled: !model.rules.isEmpty) {
+                model.flushPendingTextEdits()
+                showingSavePreset = true
+            },
             .menu("Delete Preset", enabled: !model.presets.isEmpty, model.presets.map { preset in
                 .button(preset.name) { deletePreset(preset) }
             }),
@@ -552,7 +624,10 @@ struct RenameView: View {
                 }
             }
             Divider()
-            Button("Save Steps as Preset…") { showingSavePreset = true }
+            Button("Save Steps as Preset…") {
+                model.flushPendingTextEdits()
+                showingSavePreset = true
+            }
                 .disabled(model.rules.isEmpty)
             Menu("Delete Preset") {
                 ForEach(model.presets) { preset in
@@ -586,7 +661,7 @@ struct RenameView: View {
     private var addStepMenu: some View {
         Menu {
             ForEach(EditableRule.Kind.allCases) { kind in
-                Button(kind.title) { model.rules.append(EditableRule(kind: kind)) }
+                Button(kind.title) { model.addStep(kind) }
             }
         } label: {
             Label("Add Step", systemImage: "plus")
@@ -594,45 +669,509 @@ struct RenameView: View {
         .labelStyle(.titleAndIcon)
         .disabled(model.isRenaming)
     }
+}
 
-    private func move(_ id: UUID, by offset: Int) {
-        guard let index = model.rules.firstIndex(where: { $0.id == id }),
-              model.rules.indices.contains(index + offset) else { return }
-        model.rules.swapAt(index, index + offset)
+/// Observes only `model.rules`, `model.isRenaming`, and `model.optionsRequest` so preview
+/// completions never re-evaluate the step editors.
+private struct RenameStepsSection: View {
+    @Bindable var model: RenameModel
+    let move: @MainActor (UUID, Int) -> Void
+    let onSubmit: @MainActor () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                ForEach($model.rules) { $rule in
+                    stepRow(for: $rule)
+                }
+                if model.rules.isEmpty {
+                    Text("Add a step to start.").foregroundStyle(Color.secondaryText).padding()
+                }
+            }
+            .padding(14)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Rename steps")
+        // The steps can't change while the rename they describe is running.
+        .disabled(model.isRenaming)
+        // Hug the steps and scroll past four.
+        .frame(height: min(CGFloat(max(model.rules.count, 1)) * 74 + 20, 316))
+    }
+
+    private func stepRow(for rule: Binding<EditableRule>) -> some View {
+        let id = rule.wrappedValue.id
+        let index = model.rules.firstIndex(where: { $0.id == id }) ?? 0
+        return StepRow(number: index + 1, rule: rule, model: model, focusOnAppear: index == 0,
+                       select: { if model.selectedStep != id { model.selectedStep = id } },
+                       canMoveUp: index > 0,
+                       canMoveDown: index < model.rules.count - 1,
+                       move: { offset in move(id, offset) },
+                       remove: { model.removeStep(id) },
+                       onSubmit: onSubmit,
+                       optionsRequested: model.optionsRequest == id,
+                       optionsShown: { model.optionsRequest = nil })
+    }
+}
+
+/// Observes only `model.previewGeneration` and `model.previewRows` (never `model.rules`), so
+/// typing in a step never touches the preview table until a new preview finishes.
+private struct RenamePreviewSection: View {
+    let model: RenameModel
+
+    var body: some View {
+        RenamePreviewTable(rows: model.previewRows,
+                           generation: model.previewGeneration,
+                           textScale: AppModel.current?.textScale ?? 1)
+            .frame(minHeight: 160)
+    }
+}
+
+/// Fast AppKit outline view for the rename preview: reuses cells and computes attributed diffs
+/// lazily only for visible rows.
+private struct RenamePreviewTable: NSViewRepresentable {
+    let rows: [RenamePreviewRow]
+    let generation: Int
+    let textScale: CGFloat
+
+    private static let originalID = NSUserInterfaceItemIdentifier("original")
+    private static let newNameID = NSUserInterfaceItemIdentifier("newName")
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = .controlBackgroundColor
+
+        let outline = NSOutlineView()
+        outline.headerView = NSTableHeaderView()
+        outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        outline.usesAlternatingRowBackgroundColors = false
+        outline.allowsEmptySelection = true
+        outline.allowsMultipleSelection = false
+        outline.selectionHighlightStyle = .none
+        outline.indentationPerLevel = 0
+        outline.intercellSpacing = NSSize(width: 8, height: 2)
+        outline.setAccessibilityIdentifier("rename-preview")
+        outline.setAccessibilityLabel("Preview of the new names")
+
+        let originalColumn = NSTableColumn(identifier: Self.originalID)
+        originalColumn.title = "Original"
+        originalColumn.minWidth = 140
+        originalColumn.width = 320
+        originalColumn.resizingMask = [.autoresizingMask, .userResizingMask]
+
+        let newNameColumn = NSTableColumn(identifier: Self.newNameID)
+        newNameColumn.title = "New Name"
+        newNameColumn.minWidth = 140
+        newNameColumn.width = 320
+        newNameColumn.resizingMask = [.autoresizingMask, .userResizingMask]
+
+        outline.addTableColumn(originalColumn)
+        outline.addTableColumn(newNameColumn)
+        outline.outlineTableColumn = nil
+
+        let coordinator = context.coordinator
+        coordinator.updateScale(textScale, on: outline)
+        coordinator.rows = rows
+        coordinator.generation = generation
+        outline.dataSource = coordinator
+        outline.delegate = coordinator
+        scrollView.documentView = outline
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let outline = scrollView.documentView as? NSOutlineView else { return }
+        let coordinator = context.coordinator
+        guard coordinator.generation != generation || coordinator.textScale != textScale else { return }
+        if coordinator.textScale != textScale {
+            coordinator.updateScale(textScale, on: outline)
+        }
+        coordinator.rows = rows
+        coordinator.generation = generation
+        outline.reloadData()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+        var rows: [RenamePreviewRow] = []
+        var generation = -1
+        var textScale: CGFloat = 0
+        var font: NSFont = NSFont.preferredFont(forTextStyle: .body)
+        var boldFont: NSFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .semibold)
+
+        func updateScale(_ scale: CGFloat, on outline: NSOutlineView) {
+            textScale = scale
+            let size = NSFont.preferredFont(forTextStyle: .body).pointSize * scale
+            font = NSFont.systemFont(ofSize: size, weight: .regular)
+            boldFont = NSFont.systemFont(ofSize: size, weight: .semibold)
+            outline.rowHeight = max(22, ceil(size * 1.45) + 4)
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+            item == nil ? rows.count : 0
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+            rows[index]
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+            false
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+            false
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+            guard let row = item as? RenamePreviewRow, let identifier = tableColumn?.identifier else { return nil }
+            let names = row.attributedNames(scale: textScale, font: font, boldFont: boldFont)
+            if identifier == RenamePreviewTable.originalID {
+                let cell = (outlineView.makeView(withIdentifier: identifier, owner: nil) as? RenameTextCellView)
+                    ?? RenameTextCellView(identifier: identifier)
+                cell.label.attributedStringValue = names.old
+                return cell
+            }
+            let cell = (outlineView.makeView(withIdentifier: identifier, owner: nil) as? RenameNewNameCellView)
+                ?? RenameNewNameCellView(identifier: identifier)
+            cell.configure(newName: names.new, issue: row.item.issue)
+            return cell
+        }
+    }
+}
+
+private final class RenameTextCellView: NSTableCellView {
+    let label: NSTextField
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        label = NSTextField(labelWithString: "")
+        super.init(frame: .zero)
+        self.identifier = identifier
+        label.lineBreakMode = .byTruncatingMiddle
+        label.maximumNumberOfLines = 1
+        label.usesSingleLineMode = true
+        label.cell?.truncatesLastVisibleLine = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        textField = label
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+private final class RenameNewNameCellView: NSTableCellView {
+    private let warningIcon: NSImageView
+    private let label: NSTextField
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        warningIcon = NSImageView()
+        label = NSTextField(labelWithString: "")
+        super.init(frame: .zero)
+        self.identifier = identifier
+
+        warningIcon.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        warningIcon.contentTintColor = RenamePreviewRow.dangerColor
+        warningIcon.setAccessibilityRole(.image)
+        warningIcon.setContentHuggingPriority(.required, for: .horizontal)
+        warningIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        label.lineBreakMode = .byTruncatingMiddle
+        label.maximumNumberOfLines = 1
+        label.usesSingleLineMode = true
+        label.cell?.truncatesLastVisibleLine = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let stack = NSStackView(views: [warningIcon, label])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        textField = label
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(newName: NSAttributedString, issue: RenameIssue?) {
+        label.attributedStringValue = newName
+        if let issue {
+            let description = issue.description
+            warningIcon.isHidden = false
+            warningIcon.setAccessibilityElement(true)
+            warningIcon.setAccessibilityLabel(description)
+            warningIcon.toolTip = description
+            toolTip = description
+        } else {
+            warningIcon.isHidden = true
+            warningIcon.setAccessibilityElement(false)
+            warningIcon.setAccessibilityLabel(nil)
+            warningIcon.toolTip = nil
+            toolTip = nil
+        }
     }
 }
 
 /// Both table columns share the same lazily formatted names for each preview row.
 @MainActor
 final class RenamePreviewRow: Identifiable {
+    fileprivate static let dangerColor = NSColor(Color.dangerText)
+    private static let successColor = NSColor(Color.successText)
+
     let item: RenamePlan.Item
     nonisolated var id: Int { item.id }
-    private(set) lazy var names = Self.diff(item)
+    private var cachedScale: CGFloat?
+    private var cachedAttributed: (old: NSAttributedString, new: NSAttributedString)?
 
     nonisolated init(_ item: RenamePlan.Item) { self.item = item }
 
+    func attributedNames(scale: CGFloat, font: NSFont, boldFont: NSFont) -> (old: NSAttributedString, new: NSAttributedString) {
+        if cachedScale == scale, let cachedAttributed { return cachedAttributed }
+        let result = Self.diff(item, font: font, boldFont: boldFont)
+        cachedScale = scale
+        cachedAttributed = result
+        return result
+    }
+
     /// The old and new names with the part that changes marked: struck through in red in the
     /// old name, green in the new one. Only the middle differs; the shared start and end don’t.
-    private static func diff(_ item: RenamePlan.Item) -> (old: AttributedString, new: AttributedString) {
+    private static func diff(_ item: RenamePlan.Item, font: NSFont, boldFont: NSFont) -> (old: NSAttributedString, new: NSAttributedString) {
         let old = item.source.lastPathComponent
         let new = item.newName
-        guard old != new, item.issue == nil else { return (AttributedString(old), AttributedString(new)) }
+        let baseAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        guard old != new, item.issue == nil else {
+            let newColor: NSColor = item.issue != nil ? dangerColor : (item.isChange ? .labelColor : .readableSecondary)
+            return (NSAttributedString(string: old, attributes: baseAttributes),
+                    NSAttributedString(string: new, attributes: [.font: font, .foregroundColor: newColor]))
+        }
         let oldChars = Array(old), newChars = Array(new)
         var prefix = 0
         while prefix < min(oldChars.count, newChars.count), oldChars[prefix] == newChars[prefix] { prefix += 1 }
         var suffix = 0
         while suffix < min(oldChars.count, newChars.count) - prefix,
               oldChars[oldChars.count - 1 - suffix] == newChars[newChars.count - 1 - suffix] { suffix += 1 }
-        func mark(_ chars: [Character], removed: Bool) -> AttributedString {
-            var head = AttributedString(String(chars[..<prefix]))
-            var middle = AttributedString(String(chars[prefix..<(chars.count - suffix)]))
-            middle.foregroundColor = removed ? .dangerText : .successText
-            if removed { middle.strikethroughStyle = .single } else { middle.inlinePresentationIntent = .stronglyEmphasized }
-            head.append(middle)
-            head.append(AttributedString(String(chars[(chars.count - suffix)...])))
-            return head
+        func mark(_ chars: [Character], removed: Bool) -> NSAttributedString {
+            let result = NSMutableAttributedString(string: String(chars[..<prefix]), attributes: baseAttributes)
+            let middleAttributes: [NSAttributedString.Key: Any] = removed
+                ? [.font: font, .foregroundColor: dangerColor, .strikethroughStyle: NSUnderlineStyle.single.rawValue]
+                : [.font: boldFont, .foregroundColor: successColor]
+            result.append(NSAttributedString(string: String(chars[prefix..<(chars.count - suffix)]), attributes: middleAttributes))
+            result.append(NSAttributedString(string: String(chars[(chars.count - suffix)...]), attributes: baseAttributes))
+            return result
         }
         return (mark(oldChars, removed: true), mark(newChars, removed: false))
+    }
+}
+
+/// Native AppKit text field that keeps drafts off SwiftUI state while typing and commits
+/// once typing pauses (380 ms) or immediately on end-editing, Return, or model flush.
+private struct DebouncedTextField: NSViewRepresentable {
+    let text: String
+    let placeholder: String
+    let identifier: String
+    let label: String
+    var help: String?
+    var focusOnAppear = false
+    let model: RenameModel
+    let onFocus: () -> Void
+    let onCommit: (String) -> Void
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeNSView(context: Context) -> DebouncedNSTextField {
+        let field = DebouncedNSTextField()
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.delegate = context.coordinator
+        field.stringValue = text
+        field.isEnabled = context.environment.isEnabled
+        field.focusOnWindow = focusOnAppear
+        let coordinator = context.coordinator
+        field.onFocus = { [weak coordinator] in coordinator?.parent.onFocus() }
+        coordinator.register(with: model)
+        applyConfiguration(to: field, coordinator: coordinator)
+        return field
+    }
+
+    func updateNSView(_ field: DebouncedNSTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        coordinator.register(with: model)
+        applyConfiguration(to: field, coordinator: coordinator)
+        let isEnabled = context.environment.isEnabled
+        if field.isEnabled != isEnabled {
+            field.isEnabled = isEnabled
+        }
+        if text != coordinator.lastCommittedText {
+            coordinator.cancelPending()
+            coordinator.lastCommittedText = text
+            if field.stringValue != text {
+                field.stringValue = text
+            }
+        }
+    }
+
+    static func dismantleNSView(_ nsView: DebouncedNSTextField, coordinator: Coordinator) {
+        coordinator.unregister()
+    }
+
+    private func applyConfiguration(to field: DebouncedNSTextField, coordinator: Coordinator) {
+        if coordinator.lastPlaceholder != placeholder {
+            coordinator.lastPlaceholder = placeholder
+            field.placeholderString = placeholder
+            field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+                .foregroundColor: NSColor.readableSecondary,
+                .font: field.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
+            ])
+        }
+        if coordinator.lastIdentifier != identifier {
+            coordinator.lastIdentifier = identifier
+            field.setAccessibilityIdentifier(identifier)
+        }
+        if coordinator.lastLabel != label {
+            coordinator.lastLabel = label
+            field.setAccessibilityLabel(label)
+        }
+        if coordinator.lastHelp != help {
+            coordinator.lastHelp = help
+            field.toolTip = help
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: DebouncedTextField
+        var lastCommittedText: String
+        var lastPlaceholder = ""
+        var lastIdentifier = ""
+        var lastLabel = ""
+        var lastHelp: String?
+        private weak var registeredModel: RenameModel?
+        private var debounceTask: Task<Void, Never>?
+        private var pendingText: String?
+
+        init(parent: DebouncedTextField) {
+            self.parent = parent
+            lastCommittedText = parent.text
+        }
+
+        func register(with model: RenameModel) {
+            guard registeredModel !== model else { return }
+            unregister()
+            registeredModel = model
+            model.registerTextFlusher(id: ObjectIdentifier(self)) { [weak self] in
+                self?.flush() ?? false
+            }
+        }
+
+        func unregister() {
+            cancelPending()
+            registeredModel?.unregisterTextFlusher(id: ObjectIdentifier(self))
+            registeredModel = nil
+        }
+
+        func cancelPending() {
+            debounceTask?.cancel()
+            debounceTask = nil
+            pendingText = nil
+        }
+
+        @discardableResult
+        func flush() -> Bool {
+            debounceTask?.cancel()
+            debounceTask = nil
+            guard let text = pendingText else { return false }
+            pendingText = nil
+            guard text != lastCommittedText else { return false }
+            lastCommittedText = text
+            parent.onCommit(text)
+            return true
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            pendingText = field.stringValue
+            debounceTask?.cancel()
+            debounceTask = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(380)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.flush()
+            }
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            _ = flush()
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                _ = flush()
+                parent.onSubmit()
+                return true
+            }
+            return false
+        }
+    }
+}
+
+private final class DebouncedNSTextField: NSTextField {
+    var onFocus: (@MainActor () -> Void)?
+    var focusOnWindow = false
+    private var didFocusOnWindow = false
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: super.intrinsicContentSize.height)
+    }
+
+    override func invalidateIntrinsicContentSize() {
+        // Single-line field scrolls horizontally; typing never changes its layout size.
+        guard currentEditor() == nil else { return }
+        super.invalidateIntrinsicContentSize()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?() }
+        return accepted
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard focusOnWindow, !didFocusOnWindow, let window else { return }
+        didFocusOnWindow = true
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window else { return }
+            if let editor = self.currentEditor(), window.firstResponder === editor { return }
+            window.makeFirstResponder(self)
+        }
     }
 }
 
@@ -641,39 +1180,41 @@ final class RenamePreviewRow: Identifiable {
 private struct StepRow: View {
     let number: Int
     @Binding var rule: EditableRule
+    let model: RenameModel
     /// The first step’s text field takes focus when the window opens, ready to type.
     let focusOnAppear: Bool
     /// Makes this the step the Rename menu acts on.
     let select: () -> Void
-    @FocusState private var textFocused: Bool
     let canMoveUp: Bool
     let canMoveDown: Bool
     let move: (Int) -> Void
     let remove: () -> Void
+    let onSubmit: @MainActor () -> Void
     /// Rename ▸ Step Options… chose this step.
     let optionsRequested: Bool
     let optionsShown: () -> Void
     @State private var showingOptions = false
     /// The Start field's text, so something that isn't a number can be pointed out, not dropped.
     @State private var startText: String?
+    /// Cached regex pattern validity, updated only when `rule.find` or `rule.kind` changes.
+    @State private var invalidRegexPattern = false
     private var startInvalid: Bool { startText.map { (Int($0.trimmingCharacters(in: .whitespaces)) ?? -1) < 0 } ?? false }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(number)").font(.callout.monospacedDigit()).foregroundStyle(Color.secondaryText).frame(width: 16)
-                Picker("Step", selection: $rule.kind) {
+                Picker("Step", selection: Binding(get: { rule.kind }, set: { newKind in
+                    guard rule.kind != newKind else { return }
+                    model.flushPendingTextEdits()
+                    rule.kind = newKind
+                })) {
                     ForEach(EditableRule.Kind.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .accessibilityLabel("Step \(number)")
                 .fixedSize()
                 fields
-                    .onChange(of: textFocused) { if textFocused { select() } }
-                    .onAppear {
-                        guard focusOnAppear else { return }
-                        DispatchQueue.main.async { textFocused = true }
-                    }
                 Spacer(minLength: 0)
                 Menu {
                     Button("Move Up") { move(-1) }.disabled(!canMoveUp)
@@ -701,7 +1242,7 @@ private struct StepRow: View {
                     .padding(.leading, 24)
             }
             // A pattern that can't be used says so here, beside its field.
-            if rule.kind == .regex, !rule.find.isEmpty, (try? NSRegularExpression(pattern: rule.find)) == nil {
+            if invalidRegexPattern {
                 Label("This isn’t a valid pattern. Check for an unmatched bracket or parenthesis, or a stray backslash.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
@@ -722,6 +1263,8 @@ private struct StepRow: View {
         }
         .padding(10)
         .cardBackground()
+        .onChange(of: rule.find, initial: true) { updateRegexValidity() }
+        .onChange(of: rule.kind) { updateRegexValidity() }
         .onChange(of: optionsRequested, initial: true) {
             guard optionsRequested else { return }
             showingOptions = true
@@ -729,21 +1272,45 @@ private struct StepRow: View {
         }
     }
 
+    private func updateRegexValidity() {
+        invalidRegexPattern = rule.kind == .regex && !rule.find.isEmpty && (try? NSRegularExpression(pattern: rule.find)) == nil
+    }
+
     @ViewBuilder private var fields: some View {
         switch rule.kind {
         case .replace, .regex:
             Text(rule.kind == .regex ? "Pattern" : "Find").foregroundStyle(Color.secondaryText)
-            TextField(rule.kind == .regex ? "Pattern" : "Find", text: $rule.find, prompt: .hint(rule.kind == .regex ? "Pattern" : "Find")).frame(minWidth: 90)
-                .accessibilityLabel(rule.kind == .regex ? "Pattern for step \(number)" : "Find for step \(number)")
-                .focused($textFocused)
-                .accessibilityIdentifier("rule-find")
+            DebouncedTextField(
+                text: rule.find,
+                placeholder: rule.kind == .regex ? "Pattern" : "Find",
+                identifier: "rule-find",
+                label: rule.kind == .regex ? "Pattern for step \(number)" : "Find for step \(number)",
+                focusOnAppear: focusOnAppear,
+                model: model,
+                onFocus: select,
+                onCommit: { [model, id = rule.id] text in
+                    model.commitTextEdit(for: id, keyPath: \.find, value: text)
+                },
+                onSubmit: onSubmit
+            )
+            .frame(minWidth: 90)
             Text("with").foregroundStyle(Color.secondaryText)
             // Left empty, the match is removed: the prompt reads "with Nothing".
-            TextField("Replace with", text: $rule.replacement, prompt: .hint("Nothing")).frame(minWidth: 90)
-                .help(rule.kind == .regex ? "Leave empty to remove the match; $1, $2 … put back the pattern’s groups"
-                                          : "Leave empty to remove what Find matches")
-                .accessibilityLabel("Replace with, step \(number); empty removes the match")
-                .accessibilityIdentifier("rule-replacement")
+            DebouncedTextField(
+                text: rule.replacement,
+                placeholder: "Nothing",
+                identifier: "rule-replacement",
+                label: "Replace with, step \(number); empty removes the match",
+                help: rule.kind == .regex ? "Leave empty to remove the match; $1, $2 … put back the pattern’s groups"
+                                          : "Leave empty to remove what Find matches",
+                model: model,
+                onFocus: select,
+                onCommit: { [model, id = rule.id] text in
+                    model.commitTextEdit(for: id, keyPath: \.replacement, value: text)
+                },
+                onSubmit: onSubmit
+            )
+            .frame(minWidth: 90)
         case .insert:
             Text("Insert").foregroundStyle(Color.secondaryText)
             TextField("Text", text: $rule.text, prompt: .hint("Text")).frame(minWidth: 120).accessibilityLabel("Text to insert, step \(number)")

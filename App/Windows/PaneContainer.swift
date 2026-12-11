@@ -31,6 +31,7 @@ struct PaneHost: NSViewControllerRepresentable {
 final class PaneContainerController: NSViewController {
     private let app: AppModel
     private var panes: [MainSection: NSHostingController<PaneRoot>] = [:]
+    private var laidOutSizes: [MainSection: CGSize] = [:]
     private var shown: MainSection?
     private var buildScheduled = false
 
@@ -53,22 +54,31 @@ final class PaneContainerController: NSViewController {
 
     func show(_ section: MainSection) {
         guard section != shown else { return }
-        if let shown, let old = panes[shown]?.view {
+        if let shown, let old = panes[shown] {
             // Keyboard focus doesn't stay in a pane that's going away.
-            if let window = view.window, let focused = window.firstResponder as? NSView, focused.isDescendant(of: old) {
+            if let window = view.window, let focused = window.firstResponder as? NSView, focused.isDescendant(of: old.view) {
                 window.makeFirstResponder(nil)
             }
-            old.isHidden = true
+            if old.rootView.isActive {
+                old.rootView = PaneRoot(app: app, section: shown, isActive: false)
+            }
+            old.view.isHidden = true
         }
-        let pane = panes[section] ?? build(section)
+        let pane = panes[section] ?? build(section, isActive: true)
+        if !pane.rootView.isActive {
+            pane.rootView = PaneRoot(app: app, section: section, isActive: true)
+        }
         // Lays the pane out again only if the window changed size while it was hidden.
-        pane.view.frame = view.bounds
+        if pane.view.frame != view.bounds {
+            pane.view.frame = view.bounds
+            laidOutSizes[section] = view.bounds.size
+        }
         pane.view.isHidden = false
         shown = section
     }
 
-    private func build(_ section: MainSection) -> NSHostingController<PaneRoot> {
-        let host = NSHostingController(rootView: PaneRoot(app: app, section: section))
+    private func build(_ section: MainSection, isActive: Bool) -> NSHostingController<PaneRoot> {
+        let host = NSHostingController(rootView: PaneRoot(app: app, section: section, isActive: isActive))
         // The container sets the frame; the pane doesn't size the window.
         host.sizingOptions = []
         addChild(host)
@@ -95,7 +105,11 @@ final class PaneContainerController: NSViewController {
                 || NSApp.currentEvent.map { ProcessInfo.processInfo.systemUptime - $0.timestamp < 1 } == true
             if !busy {
                 let start = Measure.now()
-                build(next).view.layoutSubtreeIfNeeded()
+                let host = build(next, isActive: false)
+                if !view.bounds.isEmpty, laidOutSizes[next] != view.bounds.size {
+                    host.view.layoutSubtreeIfNeeded()
+                    laidOutSizes[next] = view.bounds.size
+                }
                 Measure.record("build \(next.rawValue) pane ahead", since: start)
             }
             scheduleBuild()
@@ -107,7 +121,7 @@ final class PaneContainerController: NSViewController {
 private final class PaneContainerView: NSView {
     override func layout() {
         super.layout()
-        for pane in subviews where !pane.isHidden { pane.frame = bounds }
+        for pane in subviews where !pane.isHidden && pane.frame != bounds { pane.frame = bounds }
     }
 }
 
@@ -115,10 +129,11 @@ private final class PaneContainerView: NSView {
 struct PaneRoot: View {
     let app: AppModel
     let section: MainSection
+    let isActive: Bool
 
     var body: some View {
         pane
-            .environment(\.isActivePane, (app.section ?? .menu) == section)
+            .environment(\.isActivePane, isActive)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

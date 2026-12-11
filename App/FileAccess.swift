@@ -1,5 +1,7 @@
 import AppKit
+import Darwin
 import RightClickEntriesCore
+import os
 
 /// The App Store edition's sandbox lets the app touch only folders the user has chosen in an
 /// open panel. Each choice is kept as a security-scoped bookmark and reopened at launch, so
@@ -7,15 +9,33 @@ import RightClickEntriesCore
 /// sandboxed and never asks.
 @MainActor
 final class FileAccess {
-    private let bookmarks = Bookmarks()
+    private let fastState = OSAllocatedUnfairLock(initialState: Bookmarks.FastState())
+    private let bookmarks: Bookmarks
     private let restoration: Task<Void, Never>?
     private var pendingRequest: Task<Bool, Never>?
+    private var pendingCount = 0
     private var activePanel: NSOpenPanel?
     private var generation = 0
+    private var mountObserver: NSObjectProtocol?
 
     init() {
+        let fastState = self.fastState
+        bookmarks = Bookmarks(fastState: fastState)
         let saved = Edition.isAppStore ? UserDefaults.standard.array(forKey: Bookmarks.key) as? [Data] ?? [] : []
-        restoration = saved.isEmpty ? nil : Task { [bookmarks] in await bookmarks.restore(saved) }
+        if saved.isEmpty {
+            fastState.withLock { $0.restored = true }
+            restoration = nil
+        } else {
+            restoration = Task { [bookmarks] in await bookmarks.restore(saved) }
+        }
+        if Edition.isAppStore {
+            let bookmarks = self.bookmarks
+            mountObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didMountNotification, object: nil, queue: nil
+            ) { _ in
+                Task { await bookmarks.retryDeferred() }
+            }
+        }
     }
 
     var hasSavedGrants: Bool { restoration != nil }
@@ -24,6 +44,13 @@ final class FileAccess {
     var homeGranted: Bool {
         get async {
             guard Edition.isAppStore else { return true }
+            if pendingCount == 0 {
+                let snapshot = fastState.withLock { $0 }
+                if snapshot.restored {
+                    let homePath = Bookmarks.canonicalHomePath
+                    return snapshot.grants.contains { homePath == $0.basePath || homePath.hasPrefix($0.prefix) }
+                }
+            }
             await restoration?.value
             return await bookmarks.covers(home)
         }
@@ -34,6 +61,15 @@ final class FileAccess {
     func ensure(_ urls: [URL], for purpose: String) async -> Bool {
         guard Edition.isAppStore else { return true }
         let generation = generation
+        // Fast path: once restoration finished and no panel/queue is active, run path/symlink
+        // checks off the main actor on `bookmarks` and recheck `generation` before accepting.
+        if pendingCount == 0, activePanel == nil {
+            let snapshot = fastState.withLock { $0 }
+            if snapshot.restored, !snapshot.grants.isEmpty,
+               await bookmarks.allCovered(urls) {
+                return self.generation == generation
+            }
+        }
         let allowed = await enqueue {
             var remaining = urls[...]
             while self.generation == generation {
@@ -57,7 +93,7 @@ final class FileAccess {
         let generation = generation
         _ = await enqueue {
             let home = self.home
-            guard !(await self.bookmarks.covers(home)),
+            guard !(await self.bookmarks.coversOrRetryDeferred(home)),
                   await self.request(home, message: "RightClickEntries works on the files you right-click. Click Allow Access to let it reach your home folder; other disks are asked for the first time you use them.", generation: generation),
                   await self.bookmarks.covers(home), self.generation == generation
             else { return false }
@@ -68,6 +104,7 @@ final class FileAccess {
 
     func revokeAll() async {
         generation += 1
+        fastState.withLock { $0.grants.removeAll() }
         activePanel?.cancel(nil)
         _ = await enqueue {
             await self.bookmarks.revokeAll()
@@ -78,10 +115,14 @@ final class FileAccess {
     /// Serializes decisions so overlapping commands see the preceding grant before asking.
     private func enqueue(_ operation: @escaping @MainActor () async -> Bool) async -> Bool {
         let previous = pendingRequest
+        pendingCount += 1
         let request = Task {
             _ = await previous?.value
             await restoration?.value
-            return await operation()
+            let result = await operation()
+            pendingCount -= 1
+            if pendingCount == 0 { pendingRequest = nil }
+            return result
         }
         pendingRequest = request
         return await request.value
@@ -114,85 +155,320 @@ final class FileAccess {
 /// Owns the open security scopes and performs filesystem lookups away from the main actor.
 private actor Bookmarks {
     static let key = "grantedFolders"
+    nonisolated static let canonicalHomePath = canonicalPath(MenuConfigStore.realHomeDirectory)
+    private nonisolated static let canonicalHomePrefix = canonicalHomePath == "/" ? "/" : canonicalHomePath + "/"
+
+    struct PrefixEntry: Sendable {
+        let basePath: String
+        let prefix: String
+    }
+
+    struct FastState: Sendable {
+        var restored = false
+        var grants: [PrefixEntry] = []
+    }
 
     private struct Grant {
         let url: URL
+        let basePath: String
+        let prefix: String
         let startedScope: Bool
+        let bookmarkData: Data
+
+        init(url: URL, basePath: String, startedScope: Bool, bookmarkData: Data) {
+            self.url = url
+            self.basePath = basePath
+            self.prefix = basePath == "/" ? "/" : basePath + "/"
+            self.startedScope = startedScope
+            self.bookmarkData = bookmarkData
+        }
     }
 
-    private var grants: [Grant] = []
+    private enum RestoreOutcome: Sendable {
+        case granted(url: URL, basePath: String, bookmarkData: Data, refreshed: Bool)
+        case deferred(Data)
+        case invalid
+    }
 
-    func restore(_ saved: [Data]) {
-        var kept: [Data] = []
-        for data in saved {
-            var stale = false
-            guard let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil,
-                                     bookmarkDataIsStale: &stale),
-                  url.startAccessingSecurityScopedResource() else { continue }
-            grants.append(Grant(url: url, startedScope: true))
-            let fresh = stale ? try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) : nil
-            kept.append(fresh ?? data)
+    private let fastState: OSAllocatedUnfairLock<FastState>
+    private var grants: [Grant] = []
+    /// Bookmarks for temporarily unmounted volumes kept intact until they return.
+    private var deferredBookmarks: [Data] = []
+    private var revokeEpoch = 0
+
+    init(fastState: OSAllocatedUnfairLock<FastState>) {
+        self.fastState = fastState
+    }
+
+    func restore(_ saved: [Data]) async {
+        guard !saved.isEmpty else {
+            syncFastState(restored: true)
+            return
         }
-        UserDefaults.standard.set(kept, forKey: Self.key)
+        // Resolve the first saved grant (kept as Home when present) immediately, then any
+        // remaining volume bookmarks concurrently without auto-mounting offline volumes.
+        var outcomes = [RestoreOutcome](repeating: .invalid, count: saved.count)
+        outcomes[0] = Self.resolveBookmark(saved[0])
+        if saved.count > 1 {
+            await withTaskGroup(of: (Int, RestoreOutcome).self) { group in
+                for index in 1..<saved.count {
+                    let data = saved[index]
+                    group.addTask { (index, Self.resolveBookmark(data)) }
+                }
+                for await (index, outcome) in group {
+                    outcomes[index] = outcome
+                }
+            }
+        }
+
+        var changed = false
+        for outcome in outcomes {
+            switch outcome {
+            case let .granted(url, basePath, data, refreshed):
+                if refreshed { changed = true }
+                if coversPath(basePath) {
+                    url.stopAccessingSecurityScopedResource()
+                    changed = true
+                    continue
+                }
+                if pruneChildren(coveredBy: basePath) { changed = true }
+                grants.append(Grant(url: url, basePath: basePath, startedScope: true, bookmarkData: data))
+            case let .deferred(data):
+                deferredBookmarks.append(data)
+            case .invalid:
+                changed = true
+            }
+        }
+
+        let kept = persistedBookmarks()
+        if changed || kept != saved {
+            UserDefaults.standard.set(kept, forKey: Self.key)
+        }
+        syncFastState(restored: true)
     }
 
     func add(_ url: URL) {
-        guard !covers(url),
+        let basePath = Self.canonicalPath(url)
+        guard !coversPath(basePath),
               let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         else { return }
+        _ = pruneChildren(coveredBy: basePath)
         // The panel itself grants access to its selection. Balance explicit scopes that start.
-        grants.append(Grant(url: url, startedScope: url.startAccessingSecurityScopedResource()))
-        var saved = UserDefaults.standard.array(forKey: Self.key) as? [Data] ?? []
-        saved.append(data)
-        UserDefaults.standard.set(saved, forKey: Self.key)
+        let grant = Grant(url: url, basePath: basePath, startedScope: url.startAccessingSecurityScopedResource(), bookmarkData: data)
+        if basePath == Self.canonicalHomePath || Self.canonicalHomePath.hasPrefix(grant.prefix) {
+            grants.insert(grant, at: 0)
+        } else {
+            grants.append(grant)
+        }
+        UserDefaults.standard.set(persistedBookmarks(), forKey: Self.key)
+        syncFastState(restored: true)
     }
 
     func revokeAll() {
+        revokeEpoch += 1
         for grant in grants where grant.startedScope { grant.url.stopAccessingSecurityScopedResource() }
         grants.removeAll()
+        deferredBookmarks.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.key)
+        syncFastState(restored: true)
     }
 
     func covers(_ url: URL) -> Bool {
-        var paths: [URL: String] = [:]
-        return covers(Self.path(url), using: &paths)
+        var parentCache: [String: String] = [:]
+        return coversPath(Self.resolvePath(url, parentCache: &parentCache))
     }
 
-    func firstUncovered(in urls: ArraySlice<URL>, home: URL) -> (index: Int, suggestion: URL)? {
-        var paths: [URL: String] = [:]
+    func coversOrRetryDeferred(_ url: URL) async -> Bool {
+        var parentCache: [String: String] = [:]
+        let path = Self.resolvePath(url, parentCache: &parentCache)
+        if coversPath(path) { return true }
+        if !deferredBookmarks.isEmpty {
+            await retryDeferred()
+            return coversPath(path)
+        }
+        return false
+    }
+
+    func firstUncovered(in urls: ArraySlice<URL>, home: URL) async -> (index: Int, suggestion: URL)? {
+        var parentCache: [String: String] = [:]
+        var retriedDeferred = false
+        let homePath: String
+        let homePrefix: String
+        if home == MenuConfigStore.realHomeDirectory {
+            homePath = Self.canonicalHomePath
+            homePrefix = Self.canonicalHomePrefix
+        } else {
+            homePath = Self.canonicalPath(home)
+            homePrefix = homePath == "/" ? "/" : homePath + "/"
+        }
         for index in urls.indices {
             let url = urls[index]
-            let path = Self.path(url)
-            if !covers(path, using: &paths) {
-                let suggestion = path.hasPrefix(Self.path(home) + "/") ? home : Self.suggestion(for: url)
+            let path = Self.resolvePath(url, parentCache: &parentCache)
+            if !coversPath(path) {
+                if !retriedDeferred, !deferredBookmarks.isEmpty {
+                    retriedDeferred = true
+                    await retryDeferred()
+                    if coversPath(path) { continue }
+                }
+                let suggestion = (path == homePath || path.hasPrefix(homePrefix)) ? home : Self.suggestion(for: url)
                 return (index, suggestion)
             }
         }
         return nil
     }
 
-    private func covers(_ path: String, using paths: inout [URL: String]) -> Bool {
-        grants.contains { grant in
-            let base: String
-            if let canonical = paths[grant.url] {
-                base = canonical
-            } else {
-                base = Self.path(grant.url)
-                paths[grant.url] = base
+    func allCovered(_ urls: [URL]) -> Bool {
+        var parentCache: [String: String] = [:]
+        for url in urls {
+            let path = Self.resolvePath(url, parentCache: &parentCache)
+            if !coversPath(path) { return false }
+        }
+        return true
+    }
+
+    /// Re-attempts previously deferred bookmarks (e.g. external volumes that mounted later).
+    func retryDeferred() async {
+        guard !deferredBookmarks.isEmpty else { return }
+        let epoch = revokeEpoch
+        let candidates = deferredBookmarks
+        var outcomes = [RestoreOutcome](repeating: .invalid, count: candidates.count)
+        await withTaskGroup(of: (Int, RestoreOutcome).self) { group in
+            for (index, data) in candidates.enumerated() {
+                group.addTask { (index, Self.resolveBookmark(data)) }
             }
-            return path == base || path.hasPrefix(base == "/" ? "/" : base + "/")
+            for await (index, outcome) in group {
+                outcomes[index] = outcome
+            }
+        }
+        guard revokeEpoch == epoch else {
+            for case let .granted(url, _, _, _) in outcomes { url.stopAccessingSecurityScopedResource() }
+            return
+        }
+        var remaining: [Data] = []
+        var changed = false
+        for outcome in outcomes {
+            switch outcome {
+            case let .granted(url, basePath, data, refreshed):
+                if refreshed { changed = true }
+                if coversPath(basePath) {
+                    url.stopAccessingSecurityScopedResource()
+                    changed = true
+                    continue
+                }
+                if pruneChildren(coveredBy: basePath) { changed = true }
+                grants.append(Grant(url: url, basePath: basePath, startedScope: true, bookmarkData: data))
+                changed = true
+            case let .deferred(data):
+                remaining.append(data)
+            case .invalid:
+                changed = true
+            }
+        }
+        deferredBookmarks = remaining
+        if changed {
+            UserDefaults.standard.set(persistedBookmarks(), forKey: Self.key)
+            syncFastState(restored: true)
         }
     }
 
+    private func coversPath(_ path: String) -> Bool {
+        grants.contains { path == $0.basePath || path.hasPrefix($0.prefix) }
+    }
+
+    /// Stops and removes any narrower child grants covered by `parentPath`.
+    private func pruneChildren(coveredBy parentPath: String) -> Bool {
+        let prefix = parentPath == "/" ? "/" : parentPath + "/"
+        var pruned = false
+        grants.removeAll { grant in
+            let covered = grant.basePath == parentPath || grant.basePath.hasPrefix(prefix)
+            if covered {
+                if grant.startedScope { grant.url.stopAccessingSecurityScopedResource() }
+                pruned = true
+            }
+            return covered
+        }
+        return pruned
+    }
+
+    private func persistedBookmarks() -> [Data] {
+        grants.map(\.bookmarkData) + deferredBookmarks
+    }
+
+    private func syncFastState(restored: Bool) {
+        let entries = grants.map { PrefixEntry(basePath: $0.basePath, prefix: $0.prefix) }
+        fastState.withLock { state in
+            state.restored = restored
+            state.grants = entries
+        }
+    }
+
+    private nonisolated static func resolveBookmark(_ data: Data) -> RestoreOutcome {
+        var stale = false
+        do {
+            let url = try URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutMounting],
+                              relativeTo: nil, bookmarkDataIsStale: &stale)
+            guard url.startAccessingSecurityScopedResource() else { return .invalid }
+            let basePath = canonicalPath(url)
+            let fresh = stale ? try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) : nil
+            return .granted(url: url, basePath: basePath, bookmarkData: fresh ?? data, refreshed: fresh != nil)
+        } catch {
+            if isUnmountedOrMissing(error) { return .deferred(data) }
+            return .invalid
+        }
+    }
+
+    private nonisolated static func isUnmountedOrMissing(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain,
+           ns.code == NSFileNoSuchFileError || ns.code == NSFileReadNoSuchFileError || ns.code == NSFileReadUnknownError {
+            return true
+        }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            if underlying.domain == NSOSStatusErrorDomain, underlying.code == Int(nsvErr) || underlying.code == Int(fnfErr) {
+                return true
+            }
+            if underlying.domain == NSPOSIXErrorDomain, underlying.code == Int(ENOENT) || underlying.code == Int(ENXIO) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Outside the home folder: the volume for another disk, else the item's folder.
-    private static func suggestion(for url: URL) -> URL {
-        if let volume = try? url.resourceValues(forKeys: [.volumeURLKey]).volume, path(volume) != "/" {
+    private nonisolated static func suggestion(for url: URL) -> URL {
+        if let volume = try? url.resourceValues(forKeys: [.volumeURLKey]).volume, canonicalPath(volume) != "/" {
             return volume
         }
         return url.hasDirectoryPath ? url : url.deletingLastPathComponent()
     }
 
-    private static func path(_ url: URL) -> String {
+    /// Resolves `url` to its canonical path, caching resolved parent directories and calling
+    /// `resolvingSymlinksInPath()` on the leaf only when `lstat()` shows it is a symlink.
+    private nonisolated static func resolvePath(_ url: URL, parentCache: inout [String: String]) -> String {
+        var raw = url.standardizedFileURL.path(percentEncoded: false)
+        if raw.count > 1 && raw.hasSuffix("/") { raw.removeLast() }
+        guard raw != "/", let slash = raw.lastIndex(of: "/") else { return raw }
+        let parent = slash == raw.startIndex ? "/" : String(raw[..<slash])
+        let leaf = raw[raw.index(after: slash)...]
+        let resolvedParent: String
+        if let cached = parentCache[parent] {
+            resolvedParent = cached
+        } else {
+            let canonical = canonicalPath(URL(filePath: parent))
+            parentCache[parent] = canonical
+            resolvedParent = canonical
+        }
+        let candidate = resolvedParent == "/" ? "/\(leaf)" : "\(resolvedParent)/\(leaf)"
+        var st = stat()
+        if lstat(candidate, &st) == 0 {
+            if (st.st_mode & S_IFMT) != S_IFLNK { return candidate }
+            return canonicalPath(url)
+        }
+        if errno == ENOENT { return candidate }
+        return canonicalPath(url)
+    }
+
+    private nonisolated static func canonicalPath(_ url: URL) -> String {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
     }

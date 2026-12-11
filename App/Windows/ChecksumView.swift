@@ -24,11 +24,18 @@ final class ChecksumModel {
     private var remainingCount: Int
     private var matches: [String: (algorithm: ChecksumAlgorithm, filename: String)] = [:]
     private var parsed: Checksum.Pasted = .empty
-    var pasted = "" { didSet { parsed = Checksum.parse(pasted) } }
-    var expectedDigest: String? {
-        if case let .digest(value) = parsed { return value }
-        return nil
+    /// Published only when `pasted` becomes or ceases to be a complete digest, so incomplete
+    /// typing never invalidates the file rows.
+    private(set) var matchedDigest: String?
+    var pasted = "" {
+        didSet {
+            let next = Checksum.parse(pasted)
+            parsed = next
+            let digest: String? = if case let .digest(value) = next { value } else { nil }
+            if matchedDigest != digest { matchedDigest = digest }
+        }
     }
+    var expectedDigest: String? { matchedDigest }
     var shown: Set<ChecksumAlgorithm> {
         didSet { UserDefaults.standard.set(shown.map(\.rawValue), forKey: Self.shownKey) }
     }
@@ -156,32 +163,8 @@ struct ChecksumView: View {
     @State var model: ChecksumModel
 
     var body: some View {
-        let match = model.matchDescription
-        let color = matchColor(match?.state)
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Expected checksum").font(.callout.weight(.medium))
-                HStack(spacing: 8) {
-                    Image(systemName: matchSymbol(match?.state)).foregroundStyle(color)
-                        .accessibilityHidden(true)  // the text beside the field says the same
-                    TextField("Paste a checksum to check it", text: $model.pasted, prompt: .hint("Paste a checksum to check it"))
-                        .labelsHidden()
-                        .textFieldStyle(.plain)
-                        .font(.body.monospaced())
-                        .accessibilityLabel("Expected checksum")
-                        .accessibilityIdentifier("checksum-paste")
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(match == nil ? 0.3 : 0.8)))
-                // The result has a line of its own, kept even when empty, so the field never
-                // changes size when a result arrives.
-                Text(match?.text ?? " ")
-                    .font(.callout)
-                    .foregroundStyle(color)
-                    .accessibilityHidden(match == nil)
-            }
-            .padding([.horizontal, .top], 16)
+            ChecksumPasteHeader(model: model)
             Form {
                 ForEach(model.rows) { row in
                     ChecksumFileSection(row: row, model: model)
@@ -267,6 +250,40 @@ struct ChecksumView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+}
+
+/// Isolated from the file list and toolbar so typing or pasting a checksum never invalidates
+/// unrelated rows or window menus.
+private struct ChecksumPasteHeader: View {
+    @Bindable var model: ChecksumModel
+
+    var body: some View {
+        let match = model.matchDescription
+        let color = matchColor(match?.state)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Expected checksum").font(.callout.weight(.medium))
+            HStack(spacing: 8) {
+                Image(systemName: matchSymbol(match?.state)).foregroundStyle(color)
+                    .accessibilityHidden(true)  // the text beside the field says the same
+                TextField("Paste a checksum to check it", text: $model.pasted, prompt: .hint("Paste a checksum to check it"))
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .font(.body.monospaced())
+                    .accessibilityLabel("Expected checksum")
+                    .accessibilityIdentifier("checksum-paste")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(match == nil ? 0.3 : 0.8)))
+            // The result has a line of its own, kept even when empty, so the field never
+            // changes size when a result arrives.
+            Text(match?.text ?? " ")
+                .font(.callout)
+                .foregroundStyle(color)
+                .accessibilityHidden(match == nil)
+        }
+        .padding([.horizontal, .top], 16)
+    }
 
     private func matchColor(_ state: ChecksumModel.MatchState?) -> Color {
         switch state {
@@ -288,6 +305,19 @@ struct ChecksumView: View {
     }
 }
 
+@MainActor
+private enum ChecksumByteFormat {
+    private static let formatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    static func string(from bytes: Int64) -> String {
+        formatter.string(fromByteCount: bytes)
+    }
+}
+
 private struct ChecksumFileSection: View {
     let row: ChecksumModel.Row
     let model: ChecksumModel
@@ -298,10 +328,10 @@ private struct ChecksumFileSection: View {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.dangerText)
             } else if row.digests.isEmpty {
                 ProgressView(value: Double(row.bytesRead), total: Double(max(row.size, 1))) {
-                    Text("Reading \(ByteCountFormatter.string(fromByteCount: row.bytesRead, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))")
+                    Text("Reading \(ChecksumByteFormat.string(from: row.bytesRead)) of \(ChecksumByteFormat.string(from: row.size))")
                 }
             } else {
-                let expected = model.expectedDigest
+                let expected = model.matchedDigest
                 ForEach(ChecksumAlgorithm.allCases.filter(model.shown.contains), id: \.self) { algorithm in
                     let digest = row.digests[algorithm] ?? ""
                     DigestRow(algorithm: algorithm, digest: digest, file: row.url.lastPathComponent)
@@ -311,7 +341,7 @@ private struct ChecksumFileSection: View {
         } header: {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.url.lastPathComponent)
-                Text(ByteCountFormatter.string(fromByteCount: row.size, countStyle: .file))
+                Text(ChecksumByteFormat.string(from: row.size))
                     .font(.callout).foregroundStyle(Color.secondaryText)
             }
         }

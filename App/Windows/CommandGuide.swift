@@ -12,9 +12,10 @@ struct CommandGuideView: View {
     @Environment(\.isActivePane) private var isActive
     /// A clicked command, highlighted before its page is built.
     @State private var pendingCommand: PendingSelection<BuiltIn?>?
+    @State private var filterCache = CommandFilterCache()
 
     var body: some View {
-        let matching = self.matching
+        let matching = filterCache.matching(for: search)
         HStack(spacing: 0) {
             VStack(spacing: 0) {
             // In the list's column rather than the toolbar, where macOS draws the prompt
@@ -91,14 +92,23 @@ struct CommandGuideView: View {
         app.paneRequest = nil
         focusSearch = true
     }
+}
 
-    private var matching: [BuiltIn.Group: [BuiltIn]] {
+private final class CommandFilterCache {
+    private var lastQuery: String?
+    private var cached: [BuiltIn.Group: [BuiltIn]] = [:]
+
+    func matching(for search: String) -> [BuiltIn.Group: [BuiltIn]] {
         let query = search.trimmingCharacters(in: .whitespaces)
+        if query == lastQuery { return cached }
         let commands = BuiltIn.allCases.filter {
             query.isEmpty || $0.guideTitle.localizedCaseInsensitiveContains(query)
                 || $0.info.searchableText.localizedCaseInsensitiveContains(query)
         }
-        return Dictionary(grouping: commands, by: \.group)
+        let grouped = Dictionary(grouping: commands, by: \.group)
+        lastQuery = query
+        cached = grouped
+        return grouped
     }
 }
 

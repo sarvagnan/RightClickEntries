@@ -75,8 +75,14 @@ enum DeveloperIDImport {
         alert.informativeText = "RightClickEntries found the Finder menu, templates and settings of the version from GitHub. Bringing them over replaces the ones here and reopens RightClickEntries. Scripts stay where they are: add them to the Scripts folder again."
         alert.addButton(withTitle: "Bring Over and Reopen")
         alert.addButton(withTitle: "Keep These")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else {
+        let response: NSApplication.ModalResponse
+        if let windows = AppModel.current?.windows {
+            response = await windows.runModal(alert)
+        } else {
+            NSApp.activate()
+            response = alert.runModal()
+        }
+        guard response == .alertFirstButtonReturn else {
             UserDefaults.standard.set(true, forKey: doneKey)
             return
         }

@@ -298,8 +298,10 @@ final class CommandRouter {
         running.insert(process)
         do {
             try await Task.detached(priority: .userInitiated) {
-                let command = CompareTool.allCases.first { $0.executable == tool }?.command(items[0], items[1])
-                    ?? ArchiveCommand(executable: tool, arguments: items.map { PathFormat.posixPath($0) })
+                let paths = items.map { PathFormat.posixPath($0) }
+                let isVSCode = tool == "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
+                    || tool == "/usr/local/bin/code" || tool == "/opt/homebrew/bin/code"
+                let command = ArchiveCommand(executable: tool, arguments: isVSCode ? ["--diff"] + paths : paths)
                 guard FileManager.default.isExecutableFile(atPath: command.executable) else {
                     throw Failure("The compare tool at \(tool) is missing. Pick another in Settings.")
                 }
@@ -328,8 +330,7 @@ final class CommandRouter {
     private func runScript(at path: String, envelope: CommandEnvelope, showOutput: Bool) async throws {
         let (script, command) = try await Task.detached(priority: .userInitiated) {
             let requested = URL(filePath: path)
-            let requestedPath = PathFormat.posixPath(requested)
-            guard let script = ScriptCatalog.load().first(where: { PathFormat.posixPath($0.url) == requestedPath }) else {
+            guard let script = ScriptCatalog.loadSingle(at: requested) else {
                 throw Failure("The script \(requested.lastPathComponent) is gone. Choose it again in RightClickEntries ▸ Scripts, or check the Scripts folder.")
             }
             return (script, ScriptCatalog.command(for: script, envelope: envelope))

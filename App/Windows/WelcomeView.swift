@@ -27,7 +27,7 @@ struct WelcomeView: View {
         // Follow System Settings while the app is inactive and check again on return.
         .task(id: appIsActive) {
             await permissions.refresh(afterCurrent: appIsActive)
-            while !Task.isCancelled && (!appIsActive || !permissions.allGranted) {
+            while !Task.isCancelled && !permissions.allGranted {
                 do { try await Task.sleep(for: .seconds(1.5)) }
                 catch { return }
                 await permissions.refresh()

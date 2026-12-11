@@ -47,13 +47,13 @@ final class WindowManager: NSObject, NSWindowDelegate {
         // Not at once: macOS is still handing the menu bar to the app the user switched to, and
         // dropping out of it mid-handover makes the menu bar slide up and back. The new app's
         // menus are in place well within 0.6 s.
-        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 MainActor.assumeIsolated { self?.updateActivationPolicy() }
             }
         }
         // Anything that brings the app forward again (an alert, a folder panel) shows it.
-        NotificationCenter.default.addObserver(forName: NSApplication.willBecomeActiveNotification, object: nil, queue: .main) { _ in
+        NotificationCenter.default.addObserver(forName: NSApplication.willBecomeActiveNotification, object: nil, queue: nil) { _ in
             MainActor.assumeIsolated { if NSApp.isHidden { NSApp.unhideWithoutActivation() } }
         }
     }
@@ -66,11 +66,11 @@ final class WindowManager: NSObject, NSWindowDelegate {
     func updateActivationPolicy() {
         if wantsMenuBarOnly {
             guard !NSApp.isActive else { return }
-            NSApp.setActivationPolicy(.accessory)
+            if NSApp.activationPolicy() != .accessory { NSApp.setActivationPolicy(.accessory) }
             // Hidden only to hand the focus on; see leaveOnceNothingIsOpen().
             if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         } else {
-            NSApp.setActivationPolicy(.regular)
+            if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         }
     }
 
@@ -207,13 +207,18 @@ final class WindowManager: NSObject, NSWindowDelegate {
             window.setFrameTopLeftPoint(window.cascadeTopLeft(from: window.frame.origin))
         }
         // A saved frame never goes below what the view needs.
-        window.contentViewController?.view.layoutSubtreeIfNeeded()
-        let minimum = window.contentMinSize
-        let content = window.contentRect(forFrameRect: window.frame).size
-        if content.width < minimum.width || content.height < minimum.height {
-            let top = window.frame.maxY
-            window.setContentSize(CGSize(width: max(content.width, minimum.width), height: max(content.height, minimum.height)))
-            window.setFrameTopLeftPoint(CGPoint(x: window.frame.minX, y: top))
+        if restored {
+            let content = window.contentRect(forFrameRect: window.frame).size
+            var minimum = window.contentMinSize
+            if minimum == .zero || content.width < minimum.width || content.height < minimum.height {
+                window.contentViewController?.view.layoutSubtreeIfNeeded()
+                minimum = window.contentMinSize
+            }
+            if content.width < minimum.width || content.height < minimum.height {
+                let top = window.frame.maxY
+                window.setContentSize(CGSize(width: max(content.width, minimum.width), height: max(content.height, minimum.height)))
+                window.setFrameTopLeftPoint(CGPoint(x: window.frame.minX, y: top))
+            }
         }
         keepOnScreen(window)
         // SwiftUI can still grow the window to its minimum during the first layout pass,
@@ -235,7 +240,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
-        AppModel.current?.keyWindowID = window.identifier?.rawValue
+        let id = window.identifier?.rawValue
+        if AppModel.current?.keyWindowID != id { AppModel.current?.keyWindowID = id }
     }
 
     /// Names a window, for its title bar and the Window menu.
@@ -372,8 +378,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
             UserDefaults.standard.set(tabs.selectedTabViewItemIndex, forKey: "settingsTab")
         }
         windows[id] = nil
-        AppModel.current?.windowMenus[id] = nil
-        AppModel.current?.windowCommands[id] = nil
+        if AppModel.current?.windowMenus[id] != nil { AppModel.current?.windowMenus[id] = nil }
+        if AppModel.current?.windowCommands[id] != nil { AppModel.current?.windowCommands[id] = nil }
         if AppModel.current?.keyWindowID == id { AppModel.current?.keyWindowID = nil }
         updateActivationPolicy()
         if wantsMenuBarOnly { leaveOnceNothingIsOpen() }
