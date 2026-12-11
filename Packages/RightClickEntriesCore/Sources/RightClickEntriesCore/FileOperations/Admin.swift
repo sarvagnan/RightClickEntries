@@ -1,6 +1,4 @@
-import Darwin
 import Foundation
-import Synchronization
 
 /// Operations that need root: run one at a time behind macOS's administrator prompt.
 ///
@@ -21,17 +19,7 @@ public enum Admin {
     /// No "--": BSD chmod would take it, after the mode, as a file name. Paths are absolute,
     /// so they can't be mistaken for options.
     public static func chmod(_ mode: Int, path: String) -> Command {
-        chmod(mode, paths: [path])
-    }
-
-    /// Batched `chmod` across multiple absolute paths in one invocation.
-    public static func chmod(_ mode: Int, paths: [String]) -> Command {
-        var command: Command = []
-        command.reserveCapacity(paths.count + 2)
-        command.append("/bin/chmod")
-        command.append(String(format: "%04o", mode & 0o7777))
-        command.append(contentsOf: paths)
-        return command
+        ["/bin/chmod", String(format: "%04o", mode & 0o7777), path]
     }
 
     // MARK: ACL
@@ -110,88 +98,12 @@ public enum Admin {
 
     /// `'…'` with embedded single quotes closed, escaped and reopened.
     static func quote(_ argument: String) -> String {
-        guard argument.utf8.contains(0x27) else { return "'" + argument + "'" }
-        return "'" + argument.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
-    }
-
-    private static func pathStartIndex(in command: Command) -> Int? {
-        guard let executable = command.first else { return nil }
-        if executable == "/bin/chmod", command.count >= 6 {
-            return 2
-        }
-        if executable == "/usr/sbin/chown", let separator = command.firstIndex(of: "--"),
-           separator + 2 < command.count, command.count - (separator + 2) >= 4 {
-            return separator + 2
-        }
-        return nil
-    }
-
-    private static func parentDirectoryUTF8(of bytes: [UInt8]) -> ArraySlice<UInt8> {
-        guard let slash = bytes.lastIndex(of: 0x2F), slash > 0 else { return [] }
-        return bytes[..<slash]
-    }
-
-    /// Computes the longest shared directory prefix byte-for-byte at `/` (`0x2F`) boundaries so
-    /// canonically equivalent but byte-distinct Unicode spellings are never conflated.
-    private static func commonDirectoryPrefixUTF8(of paths: ArraySlice<String>) -> [UInt8]? {
-        guard let first = paths.first else { return nil }
-        let firstBytes = Array(first.utf8)
-        guard firstBytes.first == 0x2F else { return nil }
-        var common = Array(parentDirectoryUTF8(of: firstBytes))
-        if common.count < 12 { return nil }
-        for path in paths.dropFirst() {
-            let bytes = Array(path.utf8)
-            guard bytes.first == 0x2F else { return nil }
-            let limit = min(common.count, bytes.count)
-            var matched = 0
-            while matched < limit, common[matched] == bytes[matched] { matched += 1 }
-            // Keep prefix only up to a `/` boundary strictly before the end of `bytes`.
-            if matched == common.count, bytes.count > common.count, bytes[common.count] == 0x2F {
-                continue
-            }
-            var cut = matched
-            while cut > 0, common[cut - 1] != 0x2F { cut -= 1 }
-            if cut > 0 { cut -= 1 } // drop trailing `/`
-            if cut < 12 { return nil }
-            common.removeSubrange(cut...)
-        }
-        return common.count >= 12 ? common : nil
+        "'" + argument.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
     }
 
     /// The shell script for `commands`: stops at the first failure.
     public static func script(_ commands: [Command]) -> String {
-        var lines: [String] = []
-        lines.reserveCapacity(commands.count + 2)
-        lines.append("set -e")
-        var activeDirBytes: [UInt8]?
-        for command in commands {
-            if let pathStart = pathStartIndex(in: command),
-               let commonDirBytes = commonDirectoryPrefixUTF8(of: command[pathStart...]) {
-                if activeDirBytes != commonDirBytes {
-                    let commonDir = String(decoding: commonDirBytes, as: UTF8.self)
-                    lines.append("d=" + quote(commonDir))
-                    activeDirBytes = commonDirBytes
-                }
-                var line = ""
-                let estimated = (command.count - pathStart) * 24 + 64
-                line.reserveCapacity(estimated)
-                for index in 0..<pathStart {
-                    if index > 0 { line.append(" ") }
-                    line.append(quote(command[index]))
-                }
-                let prefixByteCount = commonDirBytes.count
-                for index in pathStart..<command.count {
-                    line.append(#" "$d""#)
-                    let pathBytes = Array(command[index].utf8)
-                    let suffix = String(decoding: pathBytes[prefixByteCount...], as: UTF8.self)
-                    line.append(quote(suffix))
-                }
-                lines.append(line)
-            } else {
-                lines.append(command.map(quote).joined(separator: " "))
-            }
-        }
-        return lines.joined(separator: "\n") + "\n"
+        "set -e\n" + commands.map { $0.map(quote).joined(separator: " ") }.joined(separator: "\n") + "\n"
     }
 
     public static let appStoreRefusal = "This change needs administrator access, which the App Store edition can’t request."
@@ -247,171 +159,31 @@ public enum Admin {
 }
 
 extension FileAttributes {
-    private struct OwnerGroup: Hashable, Sendable {
-        let owner: String
-        let group: String
-    }
-
-    private struct AdminTargetState: Sendable {
-        let path: String
-        let isTopLevel: Bool
-        let isDirectory: Bool
-        let permissions: Int
-        let owner: String
-        let group: String
-    }
-
-    private static func chunkPaths(_ paths: [String], maxPaths: Int = 1_000, maxBytes: Int = 128_000) -> [[String]] {
-        guard !paths.isEmpty else { return [] }
-        var chunks: [[String]] = []
-        var current: [String] = []
-        current.reserveCapacity(min(paths.count, maxPaths))
-        var currentBytes = 0
-        for path in paths {
-            let pathBytes = path.utf8.count + 1
-            if !current.isEmpty, current.count >= maxPaths || currentBytes + pathBytes > maxBytes {
-                chunks.append(current)
-                current = []
-                current.reserveCapacity(min(paths.count, maxPaths))
-                currentBytes = 0
-            }
-            current.append(path)
-            currentBytes += pathBytes
-        }
-        if !current.isEmpty { chunks.append(current) }
-        return chunks
-    }
-
-    private static func readAdminState(path: String, isTopLevel: Bool, needsOwnerOrGroup: Bool) throws -> AdminTargetState {
-        var st = stat()
-        guard lstat(path, &st) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        let owner = needsOwnerOrGroup ? (POSIXIdentityCache.userName(for: st.st_uid) ?? String(st.st_uid)) : ""
-        let group = needsOwnerOrGroup ? (POSIXIdentityCache.groupName(for: st.st_gid) ?? "?") : ""
-        return AdminTargetState(path: path, isTopLevel: isTopLevel,
-                                isDirectory: (st.st_mode & S_IFMT) == S_IFDIR,
-                                permissions: Int(st.st_mode & 0o7777),
-                                owner: owner, group: group)
-    }
-
     /// Admin commands for a permissions (and optionally owner/group) change, plus the
     /// commands that undo it. Reads the current state; changes nothing.
     public static func adminPermissionCommands(_ change: PermissionChange?, owner: String?, group: String?,
                                                on urls: [URL], fileManager: FileManager = .default) throws
         -> (apply: [Admin.Command], undo: [Admin.Command]) {
-        let recursive = change?.recursive ?? false
-        let needsOwnerOrGroup = owner != nil || group != nil
-        let states: [AdminTargetState]
-
-        if fileManager === FileManager.default {
-            let targets = try permissionTargetPaths(recursive: recursive, on: urls)
-            if targets.count > 16 {
-                let workers = ParallelWork.workerCount(for: targets.count)
-                let slices = Mutex<[[AdminTargetState]]>(Array(repeating: [], count: workers))
-                let failure = Mutex<(index: Int, error: any Error)?>(nil)
-
-                ParallelWork.runChunks(count: targets.count) { worker, range in
-                    var local: [AdminTargetState] = []
-                    local.reserveCapacity(range.count)
-                    for index in range {
-                        let shouldStop = failure.withLock { existing in
-                            if let existing, index >= existing.index { return true }
-                            return false
-                        }
-                        if shouldStop { return }
-                        let target = targets[index]
-                        do {
-                            local.append(try readAdminState(path: target.path, isTopLevel: target.isTopLevel,
-                                                            needsOwnerOrGroup: needsOwnerOrGroup))
-                        } catch {
-                            failure.withLock { existing in
-                                if existing == nil || index < existing!.index {
-                                    existing = (index, error)
-                                }
-                            }
-                            return
-                        }
-                    }
-                    slices.withLock { $0[worker] = local }
-                }
-                if let firstError = failure.withLock({ $0 }) { throw firstError.error }
-                var combined: [AdminTargetState] = []
-                combined.reserveCapacity(targets.count)
-                slices.withLock { all in
-                    for slice in all { combined.append(contentsOf: slice) }
-                }
-                states = combined
-            } else {
-                states = try targets.map {
-                    try readAdminState(path: $0.path, isTopLevel: $0.isTopLevel, needsOwnerOrGroup: needsOwnerOrGroup)
-                }
-            }
-        } else {
-            let targets = try permissionTargets(PermissionChange(mode: change?.mode ?? 0, recursive: recursive),
-                                                on: urls, fileManager: fileManager)
-            states = try targets.map { url, isTopLevel in
-                let before = try read(url, fileManager: fileManager)
-                return AdminTargetState(path: before.url.path(percentEncoded: false), isTopLevel: isTopLevel,
-                                        isDirectory: before.isDirectory, permissions: before.permissions,
-                                        owner: before.owner, group: before.group)
-            }
-        }
-
-        var applyChownPaths: [String] = []
-        var undoChownOrder: [OwnerGroup] = []
-        var undoChownByPair: [OwnerGroup: [String]] = [:]
-
-        var applyChmodOrder: [Int] = []
-        var applyChmodByMode: [Int: [String]] = [:]
-        var undoChmodOrder: [Int] = []
-        var undoChmodByMode: [Int: [String]] = [:]
-
-        for state in states {
-            if needsOwnerOrGroup,
-               owner.map({ $0 != state.owner }) == true || group.map({ $0 != state.group }) == true {
-                applyChownPaths.append(state.path)
-                let pair = OwnerGroup(owner: state.owner, group: state.group)
-                if undoChownByPair[pair] == nil { undoChownOrder.append(pair) }
-                undoChownByPair[pair, default: []].append(state.path)
-            }
-            if let change {
-                let mode = change.mode(isDirectory: state.isDirectory, currentPermissions: state.permissions,
-                                       isTopLevel: state.isTopLevel)
-                if mode != state.permissions {
-                    if applyChmodByMode[mode] == nil { applyChmodOrder.append(mode) }
-                    applyChmodByMode[mode, default: []].append(state.path)
-                    if undoChmodByMode[state.permissions] == nil { undoChmodOrder.append(state.permissions) }
-                    undoChmodByMode[state.permissions, default: []].append(state.path)
-                }
-            }
-        }
-
         var apply: [Admin.Command] = []
         var undo: [Admin.Command] = []
-
-        for chunk in chunkPaths(applyChownPaths) {
-            if let command = Admin.chown(owner: owner, group: group, recursive: false, paths: chunk) {
-                apply.append(command)
+        let recursive = change?.recursive ?? false
+        let targets = try permissionTargets(PermissionChange(mode: change?.mode ?? 0, recursive: recursive), on: urls, fileManager: fileManager)
+        for (url, isTopLevel) in targets {
+            // What /bin/chmod and chown change: a link's target.
+            let before = try readPermissions(url, fileManager: fileManager)
+            let path = before.url.path(percentEncoded: false)
+            if owner.map({ $0 != before.owner }) == true || group.map({ $0 != before.group }) == true {
+                if let command = Admin.chown(owner: owner, group: group, recursive: false, paths: [path]) { apply.append(command) }
+                if let command = Admin.chown(owner: before.owner, group: before.group, recursive: false, paths: [path]) { undo.append(command) }
             }
-        }
-        for mode in applyChmodOrder {
-            for chunk in chunkPaths(applyChmodByMode[mode] ?? []) {
-                apply.append(Admin.chmod(mode, paths: chunk))
-            }
-        }
-        for pair in undoChownOrder {
-            for chunk in chunkPaths(undoChownByPair[pair] ?? []) {
-                if let command = Admin.chown(owner: pair.owner, group: pair.group, recursive: false, paths: chunk) {
-                    undo.append(command)
+            if let change {
+                let mode = change.mode(for: before, isTopLevel: isTopLevel)
+                if mode != before.permissions {
+                    apply.append(Admin.chmod(mode, path: path))
+                    undo.append(Admin.chmod(before.permissions, path: path))
                 }
             }
         }
-        for mode in undoChmodOrder {
-            for chunk in chunkPaths(undoChmodByMode[mode] ?? []) {
-                undo.append(Admin.chmod(mode, paths: chunk))
-            }
-        }
-        return (apply, undo)
+        return (apply, undo.reversed())
     }
 }

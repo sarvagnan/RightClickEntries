@@ -1,41 +1,76 @@
+import Darwin
 import Foundation
-import XCTest
+import Testing
 @testable import RightClickEntriesCore
 
-final class StagedOutputVolumeTests: XCTestCase {
-    func testExFATPublish() throws { try checkPublish(on: "ExFAT") }
-    func testFATPublish() throws { try checkPublish(on: "MS-DOS") }
-    func testExFATCompress() throws { try checkCompress(on: "ExFAT") }
+/// exFAT and FAT can't rename exclusively (`renamex_np` fails with `ENOTSUP`), so these run on
+/// real disk images of each.
+@Suite(.serialized) struct StagedOutputVolumeTests {
+    enum Check: CaseIterable { case publish, compress, rename }
 
-    private func checkPublish(on format: String) throws {
-        try withVolume(format) { _, volume in
-            let destination = volume.appending(path: "output")
-            let output = try StagedOutput(for: destination)
-            defer { output.cleanUp(fileManager: .default) }
-            try write("staged", to: output.file)
-            try write("late arrival", to: destination)
-            XCTAssertThrowsError(try output.publish(to: destination)) { error in
-                XCTAssertEqual((error as? POSIXError)?.code, .EEXIST)
+    @Test(arguments: ["ExFAT", "MS-DOS"], Check.allCases)
+    func worksWithoutExclusiveRename(format: String, check: Check) throws {
+        try withVolume(format) { volume in
+            switch check {
+            case .publish: try checkPublish(on: volume)
+            case .compress: try checkCompress(on: volume)
+            case .rename: try checkRename(on: volume)
             }
-            XCTAssertEqual(try read(destination), "late arrival")
-            try FileManager.default.removeItem(at: destination)
-            try output.publish(to: destination)
-            XCTAssertEqual(try read(destination), "staged")
         }
     }
 
-    private func checkCompress(on format: String) throws {
-        try withVolume(format) { _, volume in
-            let target = volume.appending(path: "item.txt")
-            try write("contents", to: target)
-            let (archive, _) = try Archiver.compress([target], format: .zip)
-            XCTAssertEqual(archive.deletingLastPathComponent().path, target.deletingLastPathComponent().path)
-            let unpacked = try Unpack.archive(archive, into: "Unpacked")
-            XCTAssertEqual(try read(unpacked.appending(path: "item.txt")), "contents")
-        }
+    private func checkPublish(on volume: URL) throws {
+        let destination = volume.appending(path: "output")
+        let output = try StagedOutput(for: destination)
+        defer { output.cleanUp(fileManager: .default) }
+        try write("staged", to: output.file)
+        try write("late arrival", to: destination)
+        let error = #expect(throws: POSIXError.self) { try output.publish(to: destination) }
+        #expect(error?.code == .EEXIST)
+        #expect(try read(destination) == "late arrival")
+        try FileManager.default.removeItem(at: destination)
+        try output.publish(to: destination)
+        #expect(try read(destination) == "staged")
     }
 
-    private func withVolume(_ format: String, run: (Fixture, URL) throws -> Void) throws {
+    private func checkCompress(on volume: URL) throws {
+        let target = volume.appending(path: "item.txt")
+        try write("contents", to: target)
+        let (archive, _) = try Archiver.compress([target], format: .zip)
+        #expect(archive.deletingLastPathComponent().path == target.deletingLastPathComponent().path)
+        let unpacked = try Unpack.archive(archive, into: "Unpacked")
+        #expect(try read(unpacked.appending(path: "item.txt")) == "contents")
+    }
+
+    /// Batch Rename, its undo and redo, and refusing to replace an item.
+    private func checkRename(on volume: URL) throws {
+        let a = volume.appending(path: "a.txt"), b = volume.appending(path: "b.txt")
+        try write("A", to: a)
+        try write("B", to: b)
+        // Make sure this volume takes the fallback.
+        let status = renamex_np(a.path, volume.appending(path: "probe").path, UInt32(RENAME_EXCL))
+        let code = errno
+        #expect(status == -1 && code == ENOTSUP)
+
+        let plan = RenamePlan(items: [
+            .init(id: 0, source: a, newName: "b.txt"),
+            .init(id: 1, source: b, newName: "a.txt"),
+        ])
+        let entry = try Renamer.apply(plan)
+        #expect(try read(a) == "B" && read(b) == "A")
+        let (redo, failures) = Undo.reverse(entry)
+        #expect(failures.isEmpty)
+        #expect(try read(a) == "A" && read(b) == "B")
+        #expect(Undo.undo(try #require(redo)).isEmpty)
+        #expect(try read(a) == "B" && read(b) == "A")
+
+        let c = volume.appending(path: "c.txt")
+        try write("C", to: c)
+        #expect(throws: (any Error).self) { try BatchMove.apply([(a, c)]) }
+        #expect(try read(a) == "B" && read(c) == "C")
+    }
+
+    private func withVolume(_ format: String, run: (URL) throws -> Void) throws {
         let fixture = try Fixture()
         let volume = try fixture.folder("Mount").resolvingSymlinksInPath()
         let image = fixture.root.appending(path: "Drive.dmg")
@@ -44,17 +79,17 @@ final class StagedOutputVolumeTests: XCTestCase {
             try hdiutil(["create", "-quiet", "-size", "32m", "-fs", format, "-volname", name, image.path])
             try hdiutil(["attach", "-quiet", "-nobrowse", "-mountpoint", volume.path, image.path])
         } catch {
-            throw XCTSkip("Couldn’t create or mount the \(format) test disk image: \(error)")
+            try Test.cancel("Couldn’t create or mount the \(format) test disk image: \(error)")
         }
         // Detach before Fixture removes the mount point and deletes the disk image.
         defer {
             do {
                 try hdiutil(["detach", "-quiet", volume.path])
             } catch {
-                XCTAssertNoThrow(try hdiutil(["detach", "-quiet", "-force", volume.path]))
+                #expect(throws: Never.self) { try hdiutil(["detach", "-quiet", "-force", volume.path]) }
             }
         }
-        try run(fixture, volume)
+        try run(volume)
     }
 
     private func hdiutil(_ arguments: [String]) throws {
