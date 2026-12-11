@@ -37,17 +37,13 @@ final class SizeBrowserModel {
     /// The folders opened so far, root first.
     var path: [SizeNode] = [] {
         didSet {
-            if oldValue.last !== path.last {
-                childrenByID = nil
-                updateSelection(indexes: IndexSet())
-            }
+            if oldValue.last !== path.last { updateSelection(indexes: IndexSet()) }
         }
     }
     /// Selected row indices in `current?.children`, kept outside SwiftUI observation.
     @ObservationIgnored private(set) var selectedRowIndexes = IndexSet()
     /// Observed summary for toolbar buttons and window menu items.
     private(set) var selectionSummary = SizeSelectionSummary()
-    @ObservationIgnored private var childrenByID: [SizeNode.ID: [(position: Int, node: SizeNode)]]?
     private(set) var scanning = false
     private(set) var scanned = SizeScanner.Progress(items: 0, bytes: 0)
     private(set) var problem: Problem?
@@ -64,28 +60,6 @@ final class SizeBrowserModel {
     init(root: URL) { self.root = root }
 
     var current: SizeNode? { path.last ?? tree }
-
-    var selection: Set<SizeNode.ID> {
-        get {
-            guard let children = current?.children else { return [] }
-            var result: Set<SizeNode.ID> = []
-            result.reserveCapacity(selectedRowIndexes.count)
-            for index in selectedRowIndexes where index < children.count {
-                result.insert(children[index].id)
-            }
-            return result
-        }
-        set {
-            let index = currentChildrenIndex()
-            var rows = IndexSet()
-            for id in newValue {
-                for match in index[id, default: []] {
-                    rows.insert(match.position)
-                }
-            }
-            updateSelection(indexes: rows)
-        }
-    }
 
     var selectedNodes: [SizeNode] {
         guard let children = current?.children, !selectedRowIndexes.isEmpty else { return [] }
@@ -110,25 +84,6 @@ final class SizeBrowserModel {
         if selectionSummary != summary {
             selectionSummary = summary
         }
-    }
-
-    func child(withID id: SizeNode.ID) -> SizeNode? { currentChildrenIndex()[id]?.first?.node }
-
-    func nodes(for ids: Set<SizeNode.ID>) -> [SizeNode] {
-        let index = currentChildrenIndex()
-        return ids.flatMap { index[$0, default: []] }.sorted { $0.position < $1.position }.map(\.node)
-    }
-
-    private func currentChildrenIndex() -> [SizeNode.ID: [(position: Int, node: SizeNode)]] {
-        if let childrenByID { return childrenByID }
-        // Swift strings can compare equal for distinct on-disk spellings. Keep every match
-        // in table order, as the selection did when it filtered the children directly.
-        var index: [SizeNode.ID: [(position: Int, node: SizeNode)]] = [:]
-        for (position, node) in (current?.children ?? []).enumerated() {
-            index[node.id, default: []].append((position, node))
-        }
-        childrenByID = index
-        return index
     }
 
     func scan() async {
@@ -183,7 +138,6 @@ final class SizeBrowserModel {
         for node in nodes {
             node.parent?.remove(node)
         }
-        childrenByID = nil
         var nextIndexes = IndexSet()
         if !survivingSelectedIDs.isEmpty, let children = current?.children {
             for (index, child) in children.enumerated() where survivingSelectedIDs.contains(child.id) {

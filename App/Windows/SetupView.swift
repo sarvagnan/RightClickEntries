@@ -3,10 +3,8 @@ import SwiftUI
 /// System Setup: a summary, then every check, with a button for the ones that have a fix.
 struct SetupView: View {
     let app: AppModel
-    @State private var sortCache = ChecksSortCache()
 
     var body: some View {
-        let sortedChecks = sortCache.sorted(app.health.checks, refreshedAt: app.health.lastRefresh)
         Form {
             Section {
                 summary
@@ -42,6 +40,23 @@ struct SetupView: View {
         .frame(minWidth: 520, minHeight: 380)
     }
 
+    /// Problems first, so the one thing to fix is at the top.
+    private var sortedChecks: [HealthMonitor.Check] {
+        app.health.checks.enumerated().sorted { a, b in
+            let (ra, rb) = (rank(a.element.status), rank(b.element.status))
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    private func rank(_ status: HealthMonitor.Status) -> Int {
+        switch status {
+        case .failure: 0
+        case .warning: 1
+        case .ok: 2
+        case .info: 3
+        }
+    }
+
     private var summary: some View {
         let problems = app.health.checks.filter { $0.status == .failure || $0.status == .warning }
         let checked = app.health.lastRefresh.map { "Checked at \($0.formatted(date: .omitted, time: .shortened))." } ?? ""
@@ -59,37 +74,6 @@ struct SetupView: View {
             }
         }
         .padding(.vertical, 4)
-    }
-}
-
-private final class ChecksSortCache {
-    private var lastRefresh: Date?
-    private var lastSignature: [(id: String, status: HealthMonitor.Status, detail: String)] = []
-    private var cached: [HealthMonitor.Check] = []
-
-    /// Problems first, so the one thing to fix is at the top.
-    func sorted(_ checks: [HealthMonitor.Check], refreshedAt: Date?) -> [HealthMonitor.Check] {
-        if refreshedAt == lastRefresh, checks.count == lastSignature.count,
-           zip(checks, lastSignature).allSatisfy({ $0.id == $1.id && $0.status == $1.status && $0.detail == $1.detail }) {
-            return cached
-        }
-        let result = checks.enumerated().sorted { a, b in
-            let (ra, rb) = (Self.rank(a.element.status), Self.rank(b.element.status))
-            return ra != rb ? ra < rb : a.offset < b.offset
-        }.map(\.element)
-        lastRefresh = refreshedAt
-        lastSignature = checks.map { ($0.id, $0.status, $0.detail) }
-        cached = result
-        return result
-    }
-
-    private static func rank(_ status: HealthMonitor.Status) -> Int {
-        switch status {
-        case .failure: 0
-        case .warning: 1
-        case .ok: 2
-        case .info: 3
-        }
     }
 }
 
