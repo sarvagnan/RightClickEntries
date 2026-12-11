@@ -197,12 +197,30 @@ struct WindowFooter<Note: View, Buttons: View>: View {
 private struct WindowCommandRegistrar: NSViewRepresentable {
     let command: BuiltIn
 
+    final class Coordinator {
+        var lastWindowID: String?
+        var lastCommand: BuiltIn?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
+        let coordinator = context.coordinator
+        let currentWindowID = view.window?.identifier?.rawValue
+        if let currentWindowID, coordinator.lastWindowID == currentWindowID, coordinator.lastCommand == command {
+            return
+        }
+        if let currentWindowID {
+            coordinator.lastWindowID = currentWindowID
+            coordinator.lastCommand = command
+        }
         let command = command
         DispatchQueue.main.async {
             guard let id = view.window?.identifier?.rawValue else { return }
+            coordinator.lastWindowID = id
+            coordinator.lastCommand = command
             if AppModel.current?.windowCommands[id] != command { AppModel.current?.windowCommands[id] = command }
         }
     }
@@ -221,11 +239,9 @@ struct FileIcon: View {
     var size: CGFloat = 16
     @State private var loaded: (path: String, image: NSImage)?
 
-    private static let icons = FileIconLoader()
-
     var body: some View {
         let path = url.path(percentEncoded: false)
-        let image = (loaded?.path == path ? loaded?.image : nil) ?? Self.icons.cachedIcon(for: path)
+        let image = (loaded?.path == path ? loaded?.image : nil) ?? FileIconLoader.shared.cachedIcon(forPath: path)
 
         Group {
             if let image {
@@ -238,7 +254,7 @@ struct FileIcon: View {
         .accessibilityHidden(true)
         .task(id: path) {
             guard loaded?.path != path,
-                  let image = await Self.icons.icon(for: path),
+                  let image = await FileIconLoader.shared.icon(forPath: path),
                   !Task.isCancelled else { return }
             loaded = (path, image)
         }
@@ -246,7 +262,10 @@ struct FileIcon: View {
 }
 
 @MainActor
-private final class FileIconLoader {
+final class FileIconLoader {
+    static let shared = FileIconLoader()
+
+    private static let maxConcurrency = 4
     private let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 5000
@@ -255,35 +274,63 @@ private final class FileIconLoader {
     private let queue = DispatchQueue(label: "FileIconLoader", qos: .userInitiated,
                                       attributes: .concurrent, autoreleaseFrequency: .workItem)
     private var activePaths: Set<String> = []
-    private var waiters: [UUID: (path: String, updates: AsyncStream<NSImage?>.Continuation)] = [:]
+    private var pendingQueue: [String] = []
+    private var pendingHead = 0
+    private var pendingSet: Set<String> = []
+    private var waitersByPath: [String: [UUID: CheckedContinuation<NSImage?, Never>]] = [:]
 
-    func cachedIcon(for path: String) -> NSImage? {
+    func cachedIcon(forPath path: String) -> NSImage? {
         cache.object(forKey: path as NSString)
     }
 
-    func icon(for path: String) async -> NSImage? {
-        if let icon = cachedIcon(for: path) { return icon }
+    func icon(forPath path: String) async -> NSImage? {
+        if let icon = cachedIcon(forPath: path) { return icon }
+        if Task.isCancelled { return nil }
 
-        // Each visible row waits for its icon or a free worker. Cancellation ends the
-        // stream's wait, so scrolled-away rows leave no deferred lookups behind.
         let id = UUID()
-        let (updates, continuation) = AsyncStream<NSImage?>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        waiters[id] = (path, continuation)
-        defer { waiters.removeValue(forKey: id) }
-
-        var iterator = updates.makeAsyncIterator()
-        while !Task.isCancelled {
-            if let icon = cachedIcon(for: path) { return icon }
-            if activePaths.count < 2, activePaths.insert(path).inserted {
-                startLookup(path)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                if let icon = cachedIcon(forPath: path) {
+                    continuation.resume(returning: icon)
+                    return
+                }
+                waitersByPath[path, default: [:]][id] = continuation
+                enqueueIfNeeded(path)
             }
-            guard let update = await iterator.next() else { return nil }
-            if let icon = update { return icon }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelWaiter(id, forPath: path)
+            }
         }
-        return nil
+    }
+
+    private func enqueueIfNeeded(_ path: String) {
+        guard !activePaths.contains(path), !pendingSet.contains(path) else { return }
+        if activePaths.count < Self.maxConcurrency {
+            startLookup(path)
+        } else {
+            pendingSet.insert(path)
+            pendingQueue.append(path)
+        }
+    }
+
+    private func cancelWaiter(_ id: UUID, forPath path: String) {
+        guard var waiters = waitersByPath[path], let continuation = waiters.removeValue(forKey: id) else { return }
+        if waiters.isEmpty {
+            waitersByPath.removeValue(forKey: path)
+            pendingSet.remove(path)
+        } else {
+            waitersByPath[path] = waiters
+        }
+        continuation.resume(returning: nil)
     }
 
     private func startLookup(_ path: String) {
+        activePaths.insert(path)
         queue.async {
             // AppKit permits this lookup on any thread. Hand the image off for main-thread drawing.
             let icon = NSWorkspace.shared.icon(forFile: path)
@@ -296,13 +343,37 @@ private final class FileIconLoader {
     private func completeLookup(_ path: String, icon: NSImage) {
         cache.setObject(icon, forKey: path as NSString)
         activePaths.remove(path)
-        for waiter in waiters.values {
-            if waiter.path == path {
-                waiter.updates.yield(icon)
-                waiter.updates.finish()
-            } else if !activePaths.contains(waiter.path) {
-                waiter.updates.yield(nil)
+        if let waiters = waitersByPath.removeValue(forKey: path) {
+            for continuation in waiters.values {
+                continuation.resume(returning: icon)
             }
+        }
+        drainQueue()
+    }
+
+    private func drainQueue() {
+        while activePaths.count < Self.maxConcurrency, pendingHead < pendingQueue.count {
+            let next = pendingQueue[pendingHead]
+            pendingHead += 1
+            if pendingHead > 64, pendingHead * 2 >= pendingQueue.count {
+                pendingQueue.removeFirst(pendingHead)
+                pendingHead = 0
+            }
+            guard pendingSet.remove(next) != nil else { continue }
+            guard !activePaths.contains(next) else { continue }
+            guard let waiters = waitersByPath[next], !waiters.isEmpty else { continue }
+            if let cached = cachedIcon(forPath: next) {
+                waitersByPath.removeValue(forKey: next)
+                for continuation in waiters.values {
+                    continuation.resume(returning: cached)
+                }
+                continue
+            }
+            startLookup(next)
+        }
+        if pendingHead >= pendingQueue.count {
+            pendingQueue.removeAll(keepingCapacity: true)
+            pendingHead = 0
         }
     }
 }
@@ -505,6 +576,31 @@ extension NSColor {
 enum TextScale {
     static let steps: [CGFloat] = [1, 1.15, 1.3, 1.5, 1.75, 2]
     static let key = "textScaleStep"
+
+    @MainActor private static var baseSizes: [NSFont.TextStyle: CGFloat] = [:]
+
+    @MainActor static func basePointSize(for style: NSFont.TextStyle) -> CGFloat {
+        if let cached = baseSizes[style] { return cached }
+        let size = NSFont.preferredFont(forTextStyle: style).pointSize
+        baseSizes[style] = size
+        return size
+    }
+
+    @MainActor static func pointSize(for style: NSFont.TextStyle = .body, scale: CGFloat? = nil) -> CGFloat {
+        basePointSize(for: style) * (scale ?? AppModel.current?.textScale ?? 1)
+    }
+}
+
+extension NSFont {
+    /// Content font matching `Font.content(...)`, for AppKit table and outline views.
+    @MainActor static func content(_ style: NSFont.TextStyle = .body, weight: NSFont.Weight = .regular,
+                                   monospaced: Bool = false, monospacedDigits: Bool = false,
+                                   scale: CGFloat? = nil) -> NSFont {
+        let size = TextScale.pointSize(for: style, scale: scale)
+        if monospaced { return .monospacedSystemFont(ofSize: size, weight: weight) }
+        if monospacedDigits { return .monospacedDigitSystemFont(ofSize: size, weight: weight) }
+        return .systemFont(ofSize: size, weight: weight)
+    }
 }
 
 extension Font {
@@ -512,8 +608,7 @@ extension Font {
     /// View ▸ Make Text Bigger. Interface labels keep the system size.
     @MainActor static func content(_ style: NSFont.TextStyle = .body, weight: Font.Weight = .regular,
                                    monospaced: Bool = false) -> Font {
-        let scale = AppModel.current?.textScale ?? 1
-        let size = NSFont.preferredFont(forTextStyle: style).pointSize * scale
+        let size = TextScale.pointSize(for: style)
         return .system(size: size, weight: weight, design: monospaced ? .monospaced : .default)
     }
 }
@@ -582,12 +677,30 @@ struct WindowMenu: Equatable {
 private struct WindowMenuRegistrar: NSViewRepresentable {
     let menu: WindowMenu
 
+    final class Coordinator {
+        var lastWindowID: String?
+        var lastMenu: WindowMenu?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
+        let coordinator = context.coordinator
+        let currentWindowID = view.window?.identifier?.rawValue
+        if let currentWindowID, coordinator.lastWindowID == currentWindowID, coordinator.lastMenu == menu {
+            return
+        }
+        if let currentWindowID {
+            coordinator.lastWindowID = currentWindowID
+            coordinator.lastMenu = menu
+        }
         let menu = menu
         DispatchQueue.main.async {
             guard let id = view.window?.identifier?.rawValue else { return }
+            coordinator.lastWindowID = id
+            coordinator.lastMenu = menu
             if AppModel.current?.windowMenus[id] != menu { AppModel.current?.windowMenus[id] = menu }
         }
     }

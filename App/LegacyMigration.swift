@@ -19,6 +19,7 @@ enum LegacyMigration {
 
     /// Finishes before the app loads its migrated settings and catalog.
     static func run() async {
+        guard !UserDefaults.standard.bool(forKey: doneKey) else { return }
         await Task.detached(priority: .userInitiated) { migrate() }.value
     }
 

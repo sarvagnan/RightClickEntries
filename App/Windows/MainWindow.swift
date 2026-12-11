@@ -92,9 +92,8 @@ struct MainWindowView: View {
             HStack {
                 Text(section.title)
                 Spacer()
-                if section == .setup, app.health.hasFailures {
-                    Circle().fill(.orange).frame(width: 7, height: 7)
-                        .accessibilityLabel("Needs attention")
+                if section == .setup {
+                    SetupBadge(health: app.health)
                 }
             }
         } icon: {
@@ -103,6 +102,18 @@ struct MainWindowView: View {
         }
         .tag(section)
         .accessibilityIdentifier("section-\(section.rawValue)")
+    }
+}
+
+/// Isolates health-monitor observation so background checks don't invalidate the sidebar or detail host.
+private struct SetupBadge: View {
+    let health: HealthMonitor
+
+    var body: some View {
+        if health.hasFailures {
+            Circle().fill(.orange).frame(width: 7, height: 7)
+                .accessibilityLabel("Needs attention")
+        }
     }
 }
 

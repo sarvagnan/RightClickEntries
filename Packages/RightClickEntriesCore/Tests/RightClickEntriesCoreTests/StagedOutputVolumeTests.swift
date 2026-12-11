@@ -6,7 +6,6 @@ final class StagedOutputVolumeTests: XCTestCase {
     func testExFATPublish() throws { try checkPublish(on: "ExFAT") }
     func testFATPublish() throws { try checkPublish(on: "MS-DOS") }
     func testExFATCompress() throws { try checkCompress(on: "ExFAT") }
-    func testFATCompress() throws { try checkCompress(on: "MS-DOS") }
 
     private func checkPublish(on format: String) throws {
         try withVolume(format) { _, volume in

@@ -14,6 +14,8 @@ final class ACLModel {
     /// The users and groups to choose from, loaded after the window opens: reading the
     /// directory takes long enough to delay the window.
     private(set) var principals: [ACLPrincipal] = []
+    private(set) var principalsVersion = 0
+    @ObservationIgnored private var nonGroupPrincipals: [ACLPrincipal] = []
     private(set) var error: String?
     var selection: ACLEntry.ID? {
         didSet {
@@ -43,7 +45,7 @@ final class ACLModel {
     private(set) var writeAccess: FileAttributes.SecurityAccess = .ordinary
     private(set) var checkingWriteAccess = false
 
-    var hasChanges: Bool { entries.map(comparable) != original.map(comparable) }
+    var hasChanges: Bool { !Self.entriesEqual(entries, original) }
     var loadingEntries: Bool { !loaded || reloading }
     var editingDisabled: Bool { loadingEntries || applying }
     var canAdd: Bool { !editingDisabled && addTask == nil }
@@ -51,9 +53,29 @@ final class ACLModel {
         !editingDisabled && !checkingWriteAccess && addTask == nil && snapshot != nil && hasChanges && writeAccess.blockingReason == nil
     }
 
-    /// Entries compared without their random ids.
-    private func comparable(_ entry: ACLEntry) -> String {
-        "\(entry.allow)|\(entry.principal.uuid)|\(entry.permissions.map(\.rawValue).sorted())|\(entry.inheritance.map(\.rawValue).sorted())|\(entry.inherited)"
+    /// Structural comparison of entries without their random ids.
+    private struct EntryKey: Equatable {
+        let allow: Bool
+        let principalUUID: String
+        let permissions: Set<ACLPermission>
+        let inheritance: Set<ACLInheritance>
+        let inherited: Bool
+
+        init(_ entry: ACLEntry) {
+            allow = entry.allow
+            principalUUID = entry.principal.uuid
+            permissions = entry.permissions
+            inheritance = entry.inheritance
+            inherited = entry.inherited
+        }
+    }
+
+    private static func entriesEqual(_ lhs: [ACLEntry], _ rhs: [ACLEntry]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for index in lhs.indices where EntryKey(lhs[index]) != EntryKey(rhs[index]) {
+            return false
+        }
+        return true
     }
 
     func load() async {
@@ -67,7 +89,9 @@ final class ACLModel {
     func loadPrincipals() async {
         guard principals.isEmpty, let list = try? await Self.readOffMain({ ACL.principals() }),
               !Task.isCancelled else { return }
+        nonGroupPrincipals = list.filter { !$0.isGroup }
         principals = list
+        principalsVersion += 1
     }
 
     func reload() async {
@@ -144,12 +168,14 @@ final class ACLModel {
     @ObservationIgnored private var restoring = false
 
     func registerUndo(from old: [ACLEntry]) {
-        guard !restoring, let undoManager, old.map(comparable) != entries.map(comparable) else { return }
+        guard !restoring, let undoManager, !Self.entriesEqual(old, entries) else { return }
         undoManager.registerUndo(withTarget: UndoBox.shared) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let current = self.entries
+                self.restoring = true
                 self.entries = old
+                self.restoring = false
                 self.registerUndo(from: current)
             }
         }
@@ -207,9 +233,9 @@ final class ACLModel {
     /// The users for Who Can Do What, with the one shown even before the list has loaded,
     /// so its picker never shows blank.
     var users: [ACLPrincipal] {
-        let listed = principals.filter { !$0.isGroup }
-        guard let accessUser, !listed.contains(accessUser) else { return listed }
-        return [accessUser] + listed
+        _ = principalsVersion
+        guard let accessUser, !nonGroupPrincipals.contains(accessUser) else { return nonGroupPrincipals }
+        return [accessUser] + nonGroupPrincipals
     }
 
     /// Changes the selected entry (the Access menu's routes to the entry editor).
@@ -350,20 +376,27 @@ struct ACLView: View {
                                     action: { model.editSelected { $0.principal = principal } })
                 }
             },
-            .menu("Entry Permissions", enabled: model.selection != nil && !model.editingDisabled, ACLPermission.allCases.map { permission in
-                .toggle(permission.title(forFolder: model.isFolder), isOn: model.selectedEntry?.permissions.contains(permission) == true) {
-                    model.editSelected { entry in
-                        if entry.permissions.contains(permission) { entry.permissions.remove(permission) } else { entry.permissions.insert(permission) }
+            .deferredMenu("Entry Permissions", enabled: model.selection != nil && !model.editingDisabled) {
+                let permissions = model.selectedEntry?.permissions ?? []
+                let isFolder = model.isFolder
+                return ACLPermission.allCases.map { permission in
+                    .toggle(permission.title(forFolder: isFolder), isOn: permissions.contains(permission)) {
+                        model.editSelected { entry in
+                            if entry.permissions.contains(permission) { entry.permissions.remove(permission) } else { entry.permissions.insert(permission) }
+                        }
                     }
                 }
-            }),
-            .menu("Applies To", enabled: model.isFolder && model.selection != nil && !model.editingDisabled, ACLInheritance.allCases.map { flag in
-                .toggle(flag.title, isOn: model.selectedEntry?.inheritance.contains(flag) == true) {
-                    model.editSelected { entry in
-                        if entry.inheritance.contains(flag) { entry.inheritance.remove(flag) } else { entry.inheritance.insert(flag) }
+            },
+            .deferredMenu("Applies To", enabled: model.isFolder && model.selection != nil && !model.editingDisabled) {
+                let inheritance = model.selectedEntry?.inheritance ?? []
+                return ACLInheritance.allCases.map { flag in
+                    .toggle(flag.title, isOn: inheritance.contains(flag)) {
+                        model.editSelected { entry in
+                            if entry.inheritance.contains(flag) { entry.inheritance.remove(flag) } else { entry.inheritance.insert(flag) }
+                        }
                     }
                 }
-            }),
+            },
             .divider("view"),
             .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
             .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },
@@ -460,7 +493,8 @@ struct ACLView: View {
             .frame(width: 260)
             Divider()
             if let index = model.entries.firstIndex(where: { $0.id == model.selection }) {
-                EntryEditor(entry: $model.entries[index], principals: model.principals, isFolder: model.isFolder)
+                EntryEditor(entry: $model.entries[index], principals: model.principals,
+                            principalsVersion: model.principalsVersion, isFolder: model.isFolder)
                     .frame(maxWidth: .infinity)
             } else {
                 EmptyState("No Entry Selected", systemImage: "person.2.badge.key",
@@ -512,9 +546,29 @@ struct ACLView: View {
     }
 }
 
+private struct ACLPrincipalPicker: View, Equatable {
+    let principals: [ACLPrincipal]
+    let principalsVersion: Int
+    let selection: ACLPrincipal
+    let onSelect: @MainActor (ACLPrincipal) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.principalsVersion == rhs.principalsVersion && lhs.selection == rhs.selection
+    }
+
+    var body: some View {
+        Picker("User or group", selection: Binding(get: { selection }, set: { onSelect($0) })) {
+            ForEach(principals) { Text($0.displayName).tag($0) }
+            if !principals.contains(selection) { Text(selection.displayName).tag(selection) }
+        }
+        .labelsHidden()
+    }
+}
+
 private struct EntryEditor: View {
     @Binding var entry: ACLEntry
     let principals: [ACLPrincipal]
+    let principalsVersion: Int
     let isFolder: Bool
 
     var body: some View {
@@ -528,11 +582,9 @@ private struct EntryEditor: View {
                     .pickerStyle(.segmented).tint(.accentFill)
                     .labelsHidden()
                     .fixedSize()
-                    Picker("User or group", selection: $entry.principal) {
-                        ForEach(principals) { Text($0.displayName).tag($0) }
-                        if !principals.contains(entry.principal) { Text(entry.principal.displayName).tag(entry.principal) }
-                    }
-                    .labelsHidden()
+                    ACLPrincipalPicker(principals: principals, principalsVersion: principalsVersion,
+                                       selection: entry.principal, onSelect: { entry.principal = $0 })
+                        .equatable()
                 }
             }
             Section {

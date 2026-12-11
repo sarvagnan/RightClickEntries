@@ -1,3 +1,5 @@
+import Darwin
+import Dispatch
 import Foundation
 import os
 
@@ -61,9 +63,57 @@ public enum Archiver {
         archiveExtension(of: url.lastPathComponent) != nil
     }
 
+    private static let singleArchiveExtensions: Set<String> = [
+        "tgz", "tbz", "tbz2", "txz", "zip", "tar", "7z", "rar",
+        "xar", "cpio", "iso", "cab", "gz", "bz2", "xz", "lha", "lzh",
+    ]
+
+    private static let compoundTarExtensions: [String: String] = [
+        "gz": "tar.gz",
+        "bz2": "tar.bz2",
+        "xz": "tar.xz",
+        "zst": "tar.zst",
+    ]
+
     static func archiveExtension(of name: String) -> String? {
-        let lower = name.lowercased()
-        return archiveExtensions.first { lower.hasSuffix("." + $0) && lower.count > $0.count + 1 }
+        let utf8 = name.utf8
+        guard let dot = utf8.lastIndex(of: 0x2E), dot > utf8.startIndex else { return nil }
+        let extStart = utf8.index(after: dot)
+        let extLen = utf8.distance(from: extStart, to: utf8.endIndex)
+        guard extLen >= 2, extLen <= 4 else { return nil }
+
+        var lowerBytes = (UInt8(0), UInt8(0), UInt8(0), UInt8(0))
+        var idx = extStart
+        for offset in 0..<extLen {
+            let byte = utf8[idx]
+            guard byte < 0x80 else { return nil }
+            let lower = byte >= 0x41 && byte <= 0x5A ? byte &+ 0x20 : byte
+            switch offset {
+            case 0: lowerBytes.0 = lower
+            case 1: lowerBytes.1 = lower
+            case 2: lowerBytes.2 = lower
+            default: lowerBytes.3 = lower
+            }
+            idx = utf8.index(after: idx)
+        }
+        let ext = withUnsafeBytes(of: lowerBytes) { raw in
+            String(decoding: raw.prefix(extLen), as: UTF8.self)
+        }
+
+        if let compound = compoundTarExtensions[ext],
+           utf8.distance(from: utf8.startIndex, to: dot) > 4 {
+            let rIdx = utf8.index(before: dot)
+            let aIdx = utf8.index(before: rIdx)
+            let tIdx = utf8.index(before: aIdx)
+            let tarDot = utf8.index(before: tIdx)
+            if utf8[tarDot] == 0x2E,
+               (utf8[tIdx] | 0x20) == 0x74,
+               (utf8[aIdx] | 0x20) == 0x61,
+               (utf8[rIdx] | 0x20) == 0x72 {
+                return compound
+            }
+        }
+        return singleArchiveExtensions.contains(ext) ? ext : nil
     }
 
     /// `7zz` bundled in the app, or installed with Homebrew (`brew install sevenzip`).
@@ -87,6 +137,16 @@ public enum Archiver {
     static func uniqueArchiveName(_ base: String, ext: String, in folder: URL, fileManager: FileManager) -> String {
         var candidate = "\(base).\(ext)"
         var number = 2
+        if fileManager === FileManager.default {
+            let folderPath = folder.path(percentEncoded: false)
+            let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
+            var info = stat()
+            while lstat(prefix + candidate, &info) == 0 {
+                candidate = "\(base) \(number).\(ext)"
+                number += 1
+            }
+            return candidate
+        }
         while (try? fileManager.attributesOfItem(atPath: folder.appending(path: candidate).path(percentEncoded: false))) != nil {
             candidate = "\(base) \(number).\(ext)"
             number += 1
@@ -116,7 +176,9 @@ public enum Archiver {
                                       + [paths[0], output.path(percentEncoded: false)])
         case .tarGz, .tarBz2, .tarXz, .tar:
             let compression = [ArchiveFormat.tarGz: "-z", .tarBz2: "-j", .tarXz: "-J"][format]
-            var arguments = ["-c"] + (compression.map { [$0] } ?? []) + ["--no-mac-metadata", "-f", output.path(percentEncoded: false)]
+            var arguments = ["-c"] + (compression.map { [$0] } ?? [])
+            if format == .tarXz { arguments += ["--options", "xz:threads=0"] }
+            arguments += ["--no-mac-metadata", "-f", output.path(percentEncoded: false)]
             // -C before each item, so items from different folders keep only their own names.
             for path in paths {
                 arguments += ["-C", (path as NSString).deletingLastPathComponent, (path as NSString).lastPathComponent]
@@ -152,16 +214,21 @@ public enum Archiver {
         process.standardError = errors
         process.standardOutput = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+        let terminated = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in terminated.signal() }
+        if isCancelled() { throw CancellationError() }
         try process.run()
         // Drain stderr while it runs, so a chatty tool can’t fill the pipe and stall.
         let collected = ErrorCollector(errors.fileHandleForReading)
-        while process.isRunning {
+        while true {
             if isCancelled() {
                 process.terminate()
                 process.waitUntilExit()
                 throw CancellationError()
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            if terminated.wait(timeout: .now() + .milliseconds(50)) == .success {
+                break
+            }
         }
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
@@ -233,7 +300,7 @@ private final class ErrorCollector: @unchecked Sendable {
     private let done = DispatchSemaphore(value: 0)
 
     init(_ handle: FileHandle) {
-        Thread.detachNewThread { [self] in
+        DispatchQueue.global(qos: .utility).async { [self] in
             let all = handle.readDataToEndOfFile()
             lock.withLock { data = all }
             done.signal()

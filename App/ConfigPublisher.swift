@@ -26,36 +26,93 @@ final class ConfigPublisher {
     ]
 
     @ObservationIgnored private let log = Logger(subsystem: "com.sarvagnan.RightClickEntries", category: "ConfigPublisher")
+    @ObservationIgnored private let writerQueue = DispatchQueue(label: "com.sarvagnan.RightClickEntries.config-writer", qos: .utility)
+    @ObservationIgnored private let writerState = OSAllocatedUnfairLock(initialState: WriterState())
+    @ObservationIgnored private var writeGeneration: UInt64 = 0
+    @ObservationIgnored private var publishRequestGeneration: UInt64 = 0
     @ObservationIgnored private var watchers: [String: DispatchSourceFileSystemObject] = [:]
     @ObservationIgnored private var publishTask: Task<Void, Never>?
     @ObservationIgnored private var nextPublish: ContinuousClock.Instant?
+    @ObservationIgnored private var editorPublishTask: Task<Void, Never>?
+    @ObservationIgnored private var nextEditorPublish: ContinuousClock.Instant?
+    @ObservationIgnored private var editorListRevision: UInt64 = 0
+    @ObservationIgnored private var latestOpenWithApps: [AppRef]?
     @ObservationIgnored private var verifySavedConfig = false
     @ObservationIgnored private var latestLayout: MenuLayout
-    /// Goes up when a full refresh finishes. Views listing Templates or Scripts reload then.
+    /// Goes up when a full refresh changes the context. Views listing Templates or Scripts reload then.
     private(set) var revision = 0
+    /// Goes up only when `context.templates` changes.
+    private(set) var templatesRevision = 0
+    /// Goes up only when `context.scripts` changes.
+    private(set) var scriptsRevision = 0
+    /// Goes up only when `cachedContext` changes.
+    private(set) var contextRevision = 0
+    /// Goes up only when the custom apps added to Finder's menu change.
+    private(set) var customAppsRevision = 0
     /// Goes up when the Finder Menu editor saves the layout. That doesn't change the context, so
     /// typing in the editor doesn't reread the folders or look up apps.
     private(set) var layoutRevision = 0
     @ObservationIgnored private var cachedContext: MenuContext?
     @ObservationIgnored private var cachedCompilation: CompiledLayout?
     @ObservationIgnored private var cachedSelectionNodes: [BuiltIn: [MenuNode]]?
-    private(set) var lastPublished: MenuConfig?
+    @ObservationIgnored private var cachedSelectionGroups: [[MenuNode]]?
+    @ObservationIgnored private var cachedFlatSelectionGroups: [[(entry: MenuEntry, title: String)]]?
+    @ObservationIgnored private var cachedCustomApps: [AppRef]
+    @ObservationIgnored private(set) var lastPublished: MenuConfig?
+    @ObservationIgnored private(set) var lastPublishedStat: FileStat?
     private(set) var lastError: String?
+
+    struct FileStat: Equatable, Sendable {
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let size: Int64
+    }
+
+    private struct PendingWrite: Sendable {
+        let generation: UInt64
+        let config: MenuConfig
+    }
+
+    private struct WriterState: Sendable {
+        var latestRequested: PendingWrite?
+        var lastWritten: MenuConfig?
+        var lastWriteFailed = false
+        var verifyRequestedAtGeneration: UInt64 = 0
+        var verifiedThroughGeneration: UInt64 = 0
+    }
 
     init(initialLayout: MenuLayout) {
         latestLayout = initialLayout
+        cachedCustomApps = Self.extractCustomApps(from: initialLayout)
     }
 
     /// The apps from `bundleIDs` on this Mac, then those of `extra` (paths picked with Other… or
     /// Add App…) that aren't among them and are still there.
     nonisolated static func installedApps(_ bundleIDs: [String], including extra: [String] = []) -> [AppRef] {
-        var apps = bundleIDs.compactMap { id in
-            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).flatMap { app(at: $0.path(percentEncoded: false)) }
+        var apps: [AppRef] = []
+        apps.reserveCapacity(bundleIDs.count + extra.count)
+        for id in bundleIDs {
+            if let found = cachedApp(forBundleID: id) { apps.append(found) }
         }
         for path in extra where !apps.contains(where: { $0.path == path }) {
             if let app = app(at: path) { apps.append(app) }
         }
         return apps
+    }
+
+    private nonisolated static let bundleAppCache = OSAllocatedUnfairLock<[String: AppRef?]>(initialState: [:])
+
+    /// Clears cached Launch Services lookups when the app becomes active again.
+    nonisolated static func invalidateAppCache() {
+        bundleAppCache.withLock { $0.removeAll(keepingCapacity: true) }
+    }
+
+    private nonisolated static func cachedApp(forBundleID id: String) -> AppRef? {
+        if let hit = bundleAppCache.withLock({ $0[id] }) { return hit }
+        let resolved = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+            .flatMap { app(at: $0.path(percentEncoded: false)) }
+        bundleAppCache.withLock { $0[id] = resolved }
+        return resolved
     }
 
     nonisolated static func app(at path: String) -> AppRef? {
@@ -97,7 +154,17 @@ final class ConfigPublisher {
 
     /// What Finder's Open in Editor lists.
     nonisolated static func openInEditorApps() -> [AppRef] {
-        editorList().menuPaths(known: knownEditorPaths(), exists: appExists).compactMap(app(at:))
+        let knownApps = installedApps(knownEditors)
+        var byPath = Dictionary(uniqueKeysWithValues: knownApps.map { ($0.path, $0) })
+        let paths = editorList().menuPaths(known: knownApps.map(\.path)) { path in
+            if byPath[path] != nil { return true }
+            if let found = app(at: path) {
+                byPath[path] = found
+                return true
+            }
+            return false
+        }
+        return paths.compactMap { byPath[$0] }
     }
 
     /// Asks for any app, for Add ▸ App… and Settings' Other… and Add App…, as a sheet on the
@@ -119,15 +186,20 @@ final class ConfigPublisher {
     }
 
     private nonisolated static func selectedCompareTool() -> CompareTool? {
-        let installed = CompareTool.installed
-        let chosen = UserDefaults.standard.string(forKey: compareToolKey).flatMap(CompareTool.init(rawValue:))
-        return installed.first { $0 == chosen } ?? installed.first
+        guard !Edition.isAppStore else { return nil }
+        if let chosen = UserDefaults.standard.string(forKey: compareToolKey).flatMap(CompareTool.init(rawValue:)),
+           chosen.executable != nil {
+            return chosen
+        }
+        return CompareTool.installed.first
     }
 
     nonisolated static func selectedTerminal() -> AppRef {
-        let installed = installedTerminals()
-        let chosen = UserDefaults.standard.string(forKey: terminalPathKey)
-        return installed.first { $0.path == chosen } ?? installed.first ?? .terminal
+        if let chosen = UserDefaults.standard.string(forKey: terminalPathKey), !chosen.isEmpty,
+           let app = app(at: chosen) {
+            return app
+        }
+        return installedTerminals().first ?? .terminal
     }
 
     /// What’s on this Mac right now, for expanding the layout’s built-ins.
@@ -140,9 +212,7 @@ final class ConfigPublisher {
                     scripts: ScriptCatalog.load())
     }
 
-    /// The apps people added to Finder's menu themselves (Add ▸ App…), once per layout change.
-    func customApps() -> [AppRef] {
-        if let cachedApps, cachedApps.revision == layoutRevision { return cachedApps.apps }
+    private nonisolated static func extractCustomApps(from layout: MenuLayout) -> [AppRef] {
         func apps(_ items: [LayoutItem]) -> [AppRef] {
             items.flatMap { item -> [AppRef] in
                 switch item {
@@ -153,15 +223,26 @@ final class ConfigPublisher {
             }
         }
         var seen = Set<String>()
-        let found = apps(latestLayout.rules.flatMap { $0.entries.map(\.item) }).filter { seen.insert($0.path).inserted }
-        cachedApps = (layoutRevision, found)
-        return found
+        return apps(layout.rules.flatMap { $0.entries.map(\.item) }).filter { seen.insert($0.path).inserted }
     }
-    @ObservationIgnored private var cachedApps: (revision: Int, apps: [AppRef])?
 
-    /// Views observe the revision and use the latest completed context while a refresh runs.
+    private func updateCustomApps(from layout: MenuLayout) {
+        let found = Self.extractCustomApps(from: layout)
+        if found != cachedCustomApps {
+            cachedCustomApps = found
+            customAppsRevision += 1
+        }
+    }
+
+    /// The apps people added to Finder's menu themselves (Add ▸ App…).
+    func customApps() -> [AppRef] {
+        _ = customAppsRevision
+        return cachedCustomApps
+    }
+
+    /// Views observe `contextRevision` and use the latest completed context while a refresh runs.
     func currentContext() -> MenuContext {
-        _ = revision
+        _ = contextRevision
         return cachedContext ?? MenuContext()
     }
 
@@ -174,6 +255,27 @@ final class ConfigPublisher {
         return nodes
     }
 
+    /// Precomputed Finder Selection nodes grouped by `BuiltIn.Group`, cached per context change.
+    func finderSelectionGroups() -> [[MenuNode]] {
+        _ = contextRevision
+        if let cachedSelectionGroups { return cachedSelectionGroups }
+        let nodesByBuiltIn = finderSelectionNodes()
+        let groups = BuiltIn.Group.allCases.map { group in
+            BuiltIn.allCases.filter { $0.group == group }.flatMap { nodesByBuiltIn[$0] ?? [] }
+        }
+        cachedSelectionGroups = groups
+        return groups
+    }
+
+    /// Precomputed flattened Finder Selection items grouped by `BuiltIn.Group`, cached per context change.
+    func flatFinderSelectionGroups() -> [[(entry: MenuEntry, title: String)]] {
+        _ = contextRevision
+        if let cachedFlatSelectionGroups { return cachedFlatSelectionGroups }
+        let flatGroups = finderSelectionGroups().map { FinderSelectionMenu.flatten($0) }
+        cachedFlatSelectionGroups = flatGroups
+        return flatGroups
+    }
+
     /// Publication and Preview share a compilation for the same layout and context.
     func compiledConfig(for layout: MenuLayout) -> MenuConfig {
         let context = currentContext()
@@ -181,6 +283,58 @@ final class ConfigPublisher {
         let config = layout.compile(context)
         cachedCompilation = (layout, config)
         return config
+    }
+
+    func scriptManifest(for url: URL) -> ScriptManifest? {
+        cachedContext?.scripts.first(where: { $0.url == url })?.manifest
+    }
+
+    /// Updates `openWithApps` in memory with a 150 ms coalesce and rewrites `MenuConfig.json`
+    /// off-main without touching `templatesRevision` or `scriptsRevision`.
+    func openInEditorChanged(_ apps: [AppRef]) {
+        latestOpenWithApps = apps
+        editorListRevision &+= 1
+        guard var context = cachedContext else {
+            _ = schedulePublish(after: .milliseconds(150))
+            return
+        }
+        if context.openWithApps != apps {
+            context.openWithApps = apps
+            cachedContext = context
+            cachedCompilation = nil
+            cachedSelectionNodes = nil
+            cachedSelectionGroups = nil
+            cachedFlatSelectionGroups = nil
+            contextRevision += 1
+        }
+        publishRequestGeneration &+= 1
+        nextEditorPublish = .now.advanced(by: .milliseconds(150))
+        guard editorPublishTask == nil else { return }
+        editorPublishTask = Task { [weak self] in
+            await self?.runPendingEditorPublish()
+        }
+    }
+
+    private func runPendingEditorPublish() async {
+        defer { editorPublishTask = nil }
+        while let deadline = nextEditorPublish {
+            if deadline > .now {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                continue
+            }
+            nextEditorPublish = nil
+            guard let context = cachedContext else { return }
+            let layout = latestLayout
+            let requestGeneration = publishRequestGeneration
+            let compiled = await Task.detached(priority: .userInitiated) {
+                layout.compile(context)
+            }.value
+            guard !Task.isCancelled, nextEditorPublish == nil,
+                  requestGeneration == publishRequestGeneration,
+                  layout == latestLayout, cachedContext == context else { continue }
+            cachedCompilation = (layout, compiled)
+            enqueueWrite(compiled, verifyOnDisk: false)
+        }
     }
 
     /// Requests a full refresh. Callers that depend on the saved config can await it.
@@ -221,45 +375,78 @@ final class ConfigPublisher {
             }
             guard nextPublish == nil else { continue }
 
+            let reloadLayoutFromDisk = verifySavedConfig
+            let inMemoryLayout = latestLayout
             var compiledLayoutRevision = layoutRevision
-            let (context, initialCompilation) = await Task.detached(priority: .userInitiated) {
+            var capturedEditorRevision = editorListRevision
+            let (discoveredContext, initialCompilation) = await Task.detached(priority: .userInitiated) {
                 let context = Self.makeContext()
                 guard seedError == nil else { return (context, nil as CompiledLayout?) }
-                let layout = MenuLayout.load()
+                let layout = reloadLayoutFromDisk ? MenuLayout.load() : inMemoryLayout
                 return (context, CompiledLayout(layout, layout.compile(context)))
             }.value
+            var context = discoveredContext
             // A folder may have reappeared during discovery. Read it again with its watcher active.
             for folder in unwatchedFolders where nextPublish == nil {
                 if await watch(folder), nextPublish == nil { nextPublish = .now }
             }
             var compilation = initialCompilation
-            // An editor save may have already written a newer layout with the previous
-            // context. Recompile that layout with the new context before committing it.
-            while nextPublish == nil, compilation != nil, compiledLayoutRevision != layoutRevision {
-                let layout = latestLayout
-                if compilation?.layout == layout { break }
+            // An editor save or Open in Editor change may have arrived during discovery.
+            // Merge the latest editor list and recompile before committing.
+            while nextPublish == nil, compilation != nil,
+                  compiledLayoutRevision != layoutRevision || capturedEditorRevision != editorListRevision {
+                // Keep the disk-loaded layout (e.g. during Repair) unless the in-memory layout
+                // actually advanced while discovery was running.
+                let layout = compiledLayoutRevision != layoutRevision ? latestLayout : (compilation?.layout ?? latestLayout)
+                var editorChanged = false
+                if capturedEditorRevision != editorListRevision {
+                    capturedEditorRevision = editorListRevision
+                    if let latestApps = latestOpenWithApps, context.openWithApps != latestApps {
+                        context.openWithApps = latestApps
+                        editorChanged = true
+                    }
+                }
+                if !editorChanged, compilation?.layout == layout { break }
                 compiledLayoutRevision = layoutRevision
+                let updatedContext = context
                 compilation = await Task.detached(priority: .userInitiated) {
-                    (layout, layout.compile(context))
+                    (layout, layout.compile(updatedContext))
                 }.value
+            }
+            if capturedEditorRevision != editorListRevision, let latestApps = latestOpenWithApps {
+                context.openWithApps = latestApps
+                capturedEditorRevision = editorListRevision
             }
             // A new full request may have changed the settings or the catalogs during discovery.
             guard nextPublish == nil else { continue }
             let verifyOnDisk = verifySavedConfig
             verifySavedConfig = false
+            let previousContext = cachedContext
+            let contextChanged = previousContext != context
+            let templatesChanged = previousContext?.templates != context.templates
+            let scriptsChanged = previousContext?.scripts != context.scripts
             cachedContext = context
             cachedCompilation = compilation
-            cachedSelectionNodes = nil
+            if contextChanged {
+                cachedSelectionNodes = nil
+                cachedSelectionGroups = nil
+                cachedFlatSelectionGroups = nil
+                contextRevision += 1
+            }
+            if templatesChanged { templatesRevision += 1 }
+            if scriptsChanged { scriptsRevision += 1 }
             if let seedError {
                 failed(seedError)
             } else if let compilation {
                 if compilation.layout != latestLayout {
                     latestLayout = compilation.layout
                     layoutRevision += 1
+                    updateCustomApps(from: compilation.layout)
                 }
-                write(compilation.config, verifyOnDisk: verifyOnDisk)
+                publishRequestGeneration &+= 1
+                await writeAsync(compilation.config, verifyOnDisk: verifyOnDisk)
             }
-            revision += 1
+            if previousContext == nil || contextChanged { revision += 1 }
         }
     }
 
@@ -278,26 +465,113 @@ final class ConfigPublisher {
     func publish(_ layout: MenuLayout) {
         latestLayout = layout
         layoutRevision += 1
+        publishRequestGeneration &+= 1
+        updateCustomApps(from: layout)
         if cachedContext != nil {
-            write(compiledConfig(for: layout))
+            enqueueWrite(compiledConfig(for: layout), verifyOnDisk: false)
         } else if publishTask == nil {
             publish()
         }
     }
 
-    private func write(_ config: MenuConfig, verifyOnDisk: Bool = false) {
-        do {
-            // Compared with what was last written, so an unchanged config isn't written again.
-            let saved = verifyOnDisk ? nil : lastPublished
-            if (saved ?? (try? MenuConfigStore.load())) != config {
-                try MenuConfigStore.save(config)
-                log.info("Published menu config with \(config.entries.count) entries")
+    /// Flushes any pending debounced editor, in-flight compilation, or background write before exit.
+    func flushPendingWrite() {
+        if nextEditorPublish != nil || editorPublishTask != nil {
+            nextEditorPublish = nil
+            editorPublishTask?.cancel()
+            editorPublishTask = nil
+            publishRequestGeneration &+= 1
+            if let context = cachedContext {
+                let config = latestLayout.compile(context)
+                cachedCompilation = (latestLayout, config)
+                enqueueWrite(config, verifyOnDisk: false)
             }
-            lastPublished = config
-            lastError = nil
-        } catch {
-            failed(error)
         }
+        writerQueue.sync {}
+    }
+
+    private func enqueueWrite(_ config: MenuConfig, verifyOnDisk: Bool) {
+        writeGeneration &+= 1
+        let generation = writeGeneration
+        writerState.withLock { state in
+            if verifyOnDisk { state.verifyRequestedAtGeneration = generation }
+            state.latestRequested = PendingWrite(generation: generation, config: config)
+        }
+        writerQueue.async { [weak self] in
+            self?.performQueuedWrite(generation: generation)
+        }
+    }
+
+    private func writeAsync(_ config: MenuConfig, verifyOnDisk: Bool) async {
+        writeGeneration &+= 1
+        let generation = writeGeneration
+        writerState.withLock { state in
+            if verifyOnDisk { state.verifyRequestedAtGeneration = generation }
+            state.latestRequested = PendingWrite(generation: generation, config: config)
+        }
+        await withCheckedContinuation { continuation in
+            writerQueue.async { [weak self] in
+                self?.performQueuedWrite(generation: generation)
+                continuation.resume()
+            }
+        }
+    }
+
+    private nonisolated func performQueuedWrite(generation: UInt64) {
+        let work: (request: PendingWrite, lastWritten: MenuConfig?, lastWriteFailed: Bool, mustVerifyOnDisk: Bool)? = writerState.withLock { state in
+            guard let request = state.latestRequested, request.generation == generation else { return nil }
+            let mustVerify = state.verifyRequestedAtGeneration > state.verifiedThroughGeneration
+            return (request, state.lastWritten, state.lastWriteFailed, mustVerify)
+        }
+        guard let work else { return }
+        let request = work.request
+        do {
+            let needsWrite: Bool
+            if work.mustVerifyOnDisk || work.lastWriteFailed {
+                needsWrite = (try? MenuConfigStore.load()) != request.config
+            } else if let lastWritten = work.lastWritten {
+                needsWrite = lastWritten != request.config
+            } else {
+                needsWrite = (try? MenuConfigStore.load()) != request.config
+            }
+            if needsWrite {
+                try MenuConfigStore.save(request.config)
+                log.info("Published menu config with \(request.config.entryCount) entries")
+            }
+            let stat = Self.statFile(at: MenuConfigStore.configURL)
+            let config = request.config
+            writerState.withLock { state in
+                state.lastWritten = config
+                state.lastWriteFailed = false
+                if work.mustVerifyOnDisk, generation > state.verifiedThroughGeneration {
+                    state.verifiedThroughGeneration = generation
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.writeGeneration == generation else { return }
+                    self.lastPublished = config
+                    self.lastPublishedStat = stat
+                    if self.lastError != nil { self.lastError = nil }
+                }
+            }
+        } catch {
+            writerState.withLock { $0.lastWriteFailed = true }
+            let message = error.localizedDescription
+            log.error("Couldn’t publish the menu config: \(message, privacy: .public)")
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.writeGeneration == generation else { return }
+                    self.lastError = message
+                }
+            }
+        }
+    }
+
+    nonisolated static func statFile(at url: URL) -> FileStat? {
+        var st = stat()
+        guard stat(url.path(percentEncoded: false), &st) == 0 else { return nil }
+        return FileStat(mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec, size: st.st_size)
     }
 
     private func failed(_ error: Error) {

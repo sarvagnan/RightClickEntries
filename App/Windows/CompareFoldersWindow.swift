@@ -1,3 +1,4 @@
+import AppKit
 import Observation
 import RightClickEntriesCore
 import SwiftUI
@@ -27,7 +28,15 @@ final class CompareModel {
     /// The items that differ; items that are the same are only counted.
     private(set) var rows: [DiffItem] = []
     private(set) var sameCount = 0
-    var filter: DiffKind?
+    var filter: DiffKind? {
+        didSet { syncHasSelection() }
+    }
+    /// Bumped each time a comparison completes so the outline reloads its rows.
+    private(set) var revision = 0
+    /// Selection lives outside SwiftUI observation so arrowing across rows triggers zero body passes.
+    @ObservationIgnored private(set) var selectedRowID: DiffItem.ID?
+    /// Whether a visible row is selected; only this boolean invalidates the window menu.
+    private(set) var hasSelection = false
     private var rowsByID: [DiffItem.ID: DiffItem] = [:]
     private var rowsByKind: [DiffKind: [DiffItem]] = [:]
     private(set) var scanning = false
@@ -48,6 +57,23 @@ final class CompareModel {
     func row(withID id: DiffItem.ID) -> DiffItem? { rowsByID[id] }
 
     var hasComparison: Bool { !scanning && problem == nil }
+
+    /// The selected row's item, on whichever side has it.
+    var selectedURL: URL? {
+        guard hasComparison, let item = selectedRowID.flatMap(row(withID:)),
+              filter == nil || item.kind == filter else { return nil }
+        return existingURL(item)
+    }
+
+    func setSelection(_ id: DiffItem.ID?) {
+        selectedRowID = id
+        syncHasSelection()
+    }
+
+    private func syncHasSelection() {
+        let value = selectedURL != nil
+        if hasSelection != value { hasSelection = value }
+    }
 
     /// The item on whichever side has it, left first.
     func existingURL(_ item: DiffItem) -> URL {
@@ -76,6 +102,7 @@ final class CompareModel {
         scanning = true
         problem = nil
         optionsChanged = false
+        syncHasSelection()
         cancel = CancelFlag()
         let (left, right, options, cancel) = (left, right, options, cancel)
         return Task {
@@ -92,6 +119,7 @@ final class CompareModel {
                 }
             }
             scanning = false
+            syncHasSelection()
         }
     }
 
@@ -108,6 +136,7 @@ final class CompareModel {
         if let filter, count(filter) == 0 {
             self.filter = nil
         }
+        revision += 1
     }
 }
 
@@ -118,23 +147,26 @@ struct CompareFoldersView: View {
         NSPasteboard.general.writeObjects([url as NSURL])
     }
 
+    /// Edit ▸ Copy copies both the file (for Finder) and its path (for Terminal and editors).
+    static func copyItem(_ url: URL) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setString(url.path(percentEncoded: false), forType: .string)
+        pasteboard.writeObjects([item])
+    }
+
     static func copyPath(_ url: URL) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.path(percentEncoded: false), forType: .string)
     }
 
     @State var model: CompareModel
-    @State private var selectedRow: DiffItem.ID?
     @State private var showingOptions = false
 
-    /// The selected row's item, on whichever side has it.
-    private var selectedURL: URL? {
-        guard model.hasComparison, let item = selectedRow.flatMap(model.row(withID:)),
-              model.filter == nil || item.kind == model.filter else { return nil }
-        return model.existingURL(item)
-    }
-
     var body: some View {
+        let textScale = AppModel.current?.textScale ?? 1
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 folderCard(model.left)
@@ -183,34 +215,12 @@ struct CompareFoldersView: View {
                     Task { await model.scan() }
                 }
             } else {
-                Table(model.shown, selection: $selectedRow) {
-                    TableColumn("Item") { item in
-                        Text(item.path).font(.content()).lineLimit(1).truncationMode(.middle)
-                            // Drag the item out to Finder or another app (the copy that exists).
-                            .draggable(model.existingURL(item))
+                CompareOutlineView(model: model, filter: model.filter, revision: model.revision, textScale: textScale)
+                    .overlay {
+                        if model.rows.isEmpty {
+                            EmptyState("The Folders Match", systemImage: "checkmark.circle")
+                        }
                     }
-                    TableColumn("Difference") { item in
-                        Text(item.kind.title).foregroundStyle(Color.secondaryText)
-                    }
-                }
-                .accessibilityLabel("Differences")
-                .contextMenu(forSelectionType: DiffItem.ID.self) { ids in
-                    if let id = ids.first, let item = model.row(withID: id) {
-                        let url = model.existingURL(item)
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                        // The item itself, as dragging it out does; paste it in Finder.
-                        Button("Copy") { Self.copyFile(url) }
-                        Button("Copy Path") { Self.copyPath(url) }
-                    }
-                }
-                .alternatingRowBackgrounds(.disabled)
-                // Edit ▸ Copy copies the selected item, as dragging it out does.
-                .onCopyCommand { selectedURL.map { [.file($0)] } ?? [] }
-                .overlay {
-                    if model.rows.isEmpty {
-                        EmptyState("The Folders Match", systemImage: "checkmark.circle")
-                    }
-                }
             }
 
             WindowFooter(command: .compareFolders) {
@@ -228,12 +238,12 @@ struct CompareFoldersView: View {
         }
         .onDisappear { model.stopScanning() }
         .windowMenu("Compare", [
-            .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: selectedURL != nil) {
-                selectedURL.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+            .button("Show in Finder", key: "r", modifiers: [.command, .shift], enabled: model.hasSelection) {
+                model.selectedURL.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
             },
-            .button("Copy Item", enabled: selectedURL != nil) { selectedURL.map(Self.copyFile) },
-            .button("Copy Path", key: "c", modifiers: [.command, .option], enabled: selectedURL != nil) {
-                selectedURL.map(Self.copyPath)
+            .button("Copy Item", enabled: model.hasSelection) { model.selectedURL.map(Self.copyFile) },
+            .button("Copy Path", key: "c", modifiers: [.command, .option], enabled: model.hasSelection) {
+                model.selectedURL.map(Self.copyPath)
             },
             // The filter above the list, as a menu too.
             .menu("Show", enabled: !model.rows.isEmpty, [.toggle("All", isOn: model.filter == nil) { model.filter = nil }]
@@ -301,5 +311,294 @@ struct CompareFoldersView: View {
         .padding(10)
         .frame(maxWidth: .infinity)
         .cardBackground()
+    }
+}
+
+// MARK: Native outline view
+
+/// Reference wrapper for `NSOutlineView` items so `child(_:ofItem:)` returns stable pointers in O(1).
+private final class DiffRowItem: NSObject {
+    let item: DiffItem
+    init(_ item: DiffItem) { self.item = item }
+}
+
+private final class CompareTableOutlineView: NSOutlineView {
+    var onCopy: (() -> Void)?
+    var onActivate: (() -> Void)?
+
+    /// Flat list: reserve no disclosure gutter while keeping `outlineTableColumn` valid.
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect { .zero }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(copy(_:)) { return selectedRow >= 0 }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    @objc func copy(_ sender: Any?) { onCopy?() }
+
+    override func keyDown(with event: NSEvent) {
+        let unmodified = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        if unmodified, event.keyCode == 36 || event.keyCode == 76, selectedRow >= 0 {
+            onActivate?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+private final class CompareTextCellView: NSTableCellView {
+    private let label = NSTextField(labelWithString: "")
+    private let isSecondary: Bool
+
+    init(identifier: NSUserInterfaceItemIdentifier, isSecondary: Bool, lineBreakMode: NSLineBreakMode) {
+        self.isSecondary = isSecondary
+        super.init(frame: .zero)
+        self.identifier = identifier
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.lineBreakMode = lineBreakMode
+        label.maximumNumberOfLines = 1
+        label.cell?.truncatesLastVisibleLine = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(label)
+        textField = label
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        applyTextColor()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(text: String, font: NSFont) {
+        if label.stringValue != text { label.stringValue = text }
+        if label.font != font { label.font = font }
+        applyTextColor()
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { applyTextColor() }
+    }
+
+    private func applyTextColor() {
+        if backgroundStyle == .emphasized {
+            label.textColor = isSecondary ? NSColor.white.withAlphaComponent(0.92) : .white
+        } else {
+            label.textColor = isSecondary ? .readableSecondary : .labelColor
+        }
+    }
+}
+
+private struct CompareOutlineView: NSViewRepresentable {
+    let model: CompareModel
+    let filter: DiffKind?
+    let revision: Int
+    let textScale: CGFloat
+
+    private static let itemColumnID = NSUserInterfaceItemIdentifier("item")
+    private static let differenceColumnID = NSUserInterfaceItemIdentifier("difference")
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let outline = CompareTableOutlineView()
+        let itemColumn = NSTableColumn(identifier: Self.itemColumnID)
+        itemColumn.title = "Item"
+        itemColumn.width = 520
+        itemColumn.minWidth = 200
+        itemColumn.resizingMask = [.autoresizingMask, .userResizingMask]
+
+        let differenceColumn = NSTableColumn(identifier: Self.differenceColumnID)
+        differenceColumn.title = "Difference"
+        differenceColumn.width = 200
+        differenceColumn.minWidth = 120
+        differenceColumn.resizingMask = [.userResizingMask]
+
+        outline.addTableColumn(itemColumn)
+        outline.addTableColumn(differenceColumn)
+        outline.outlineTableColumn = itemColumn
+        outline.indentationPerLevel = 0
+        outline.indentationMarkerFollowsCell = false
+        outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        outline.usesAlternatingRowBackgroundColors = false
+        outline.allowsMultipleSelection = false
+        outline.allowsEmptySelection = true
+        outline.allowsColumnReordering = false
+        outline.usesAutomaticRowHeights = false
+        outline.style = .inset
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
+        outline.setAccessibilityLabel("Differences")
+        outline.setAccessibilityIdentifier("Differences")
+
+        let coordinator = context.coordinator
+        coordinator.outlineView = outline
+        outline.dataSource = coordinator
+        outline.delegate = coordinator
+        outline.target = coordinator
+        outline.doubleAction = #selector(Coordinator.handleDoubleClick(_:))
+        outline.onCopy = { [weak coordinator] in coordinator?.copySelected() }
+        outline.onActivate = { [weak coordinator] in coordinator?.revealSelected() }
+
+        let contextMenu = NSMenu()
+        contextMenu.delegate = coordinator
+        outline.menu = contextMenu
+
+        let scrollView = NSScrollView()
+        scrollView.documentView = outline
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+
+        coordinator.reloadIfNeeded(outlineView: outline, filter: filter, revision: revision, textScale: textScale)
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        guard let outline = context.coordinator.outlineView else { return }
+        context.coordinator.model = model
+        context.coordinator.reloadIfNeeded(outlineView: outline, filter: filter, revision: revision, textScale: textScale)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+        var model: CompareModel
+        weak var outlineView: NSOutlineView?
+        private var rowObjects: [DiffRowItem] = []
+        private var lastFilter: DiffKind?
+        private var lastRevision = -1
+        private var lastTextScale: CGFloat = 0
+        private var itemFont = NSFont.content()
+        private let differenceFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        private var isSyncingSelection = false
+        private var menuTargetURL: URL?
+
+        init(model: CompareModel) { self.model = model }
+
+        private static func rowHeight(for font: NSFont) -> CGFloat {
+            max(24, ceil(font.ascender - font.descender + font.leading) + 8)
+        }
+
+        func reloadIfNeeded(outlineView: NSOutlineView, filter: DiffKind?, revision: Int, textScale: CGFloat) {
+            let dataChanged = revision != lastRevision || filter != lastFilter
+            let scaleChanged = textScale != lastTextScale
+            guard dataChanged || scaleChanged else { return }
+
+            if scaleChanged {
+                itemFont = NSFont.content(scale: textScale)
+                outlineView.rowHeight = Self.rowHeight(for: itemFont)
+                lastTextScale = textScale
+            }
+            if dataChanged {
+                rowObjects = model.shown.map(DiffRowItem.init)
+                lastRevision = revision
+                lastFilter = filter
+            }
+
+            let selectedID = model.selectedRowID
+            isSyncingSelection = true
+            outlineView.reloadData()
+            if let selectedID, let index = rowObjects.firstIndex(where: { $0.item.id == selectedID }) {
+                outlineView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            } else {
+                outlineView.deselectAll(nil)
+                if selectedID != nil { model.setSelection(nil) }
+            }
+            isSyncingSelection = false
+        }
+
+        // MARK: NSOutlineViewDataSource
+
+        func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+            item == nil ? rowObjects.count : 0
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+            rowObjects[index]
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { false }
+
+        func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+            guard let rowItem = item as? DiffRowItem else { return nil }
+            return model.existingURL(rowItem.item) as NSURL
+        }
+
+        // MARK: NSOutlineViewDelegate
+
+        func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+            guard let rowItem = item as? DiffRowItem, let columnID = tableColumn?.identifier else { return nil }
+            let isDifference = columnID == CompareOutlineView.differenceColumnID
+            let cell: CompareTextCellView
+            if let reused = outlineView.makeView(withIdentifier: columnID, owner: self) as? CompareTextCellView {
+                cell = reused
+            } else {
+                cell = CompareTextCellView(identifier: columnID, isSecondary: isDifference,
+                                           lineBreakMode: isDifference ? .byTruncatingTail : .byTruncatingMiddle)
+            }
+            if isDifference {
+                cell.configure(text: rowItem.item.kind.title, font: differenceFont)
+            } else {
+                cell.configure(text: rowItem.item.path, font: itemFont)
+            }
+            return cell
+        }
+
+        func outlineViewSelectionDidChange(_ notification: Notification) {
+            guard !isSyncingSelection, let outlineView else { return }
+            let row = outlineView.selectedRow
+            let id = (row >= 0 && row < rowObjects.count) ? rowObjects[row].item.id : nil
+            model.setSelection(id)
+        }
+
+        // MARK: Actions & Context Menu
+
+        func copySelected() {
+            if let url = model.selectedURL { CompareFoldersView.copyItem(url) }
+        }
+
+        func revealSelected() {
+            if let url = model.selectedURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+
+        @objc func handleDoubleClick(_ sender: Any?) {
+            guard let outlineView else { return }
+            let row = outlineView.clickedRow
+            guard row >= 0, row < rowObjects.count else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([model.existingURL(rowObjects[row].item)])
+        }
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            menuTargetURL = nil
+            guard let outlineView else { return }
+            let row = outlineView.clickedRow
+            guard row >= 0, row < rowObjects.count else { return }
+            menuTargetURL = model.existingURL(rowObjects[row].item)
+
+            let show = NSMenuItem(title: "Show in Finder", action: #selector(contextShowInFinder(_:)), keyEquivalent: "")
+            show.target = self
+            let copy = NSMenuItem(title: "Copy", action: #selector(contextCopyFile(_:)), keyEquivalent: "")
+            copy.target = self
+            let copyPath = NSMenuItem(title: "Copy Path", action: #selector(contextCopyPath(_:)), keyEquivalent: "")
+            copyPath.target = self
+            menu.addItem(show)
+            menu.addItem(copy)
+            menu.addItem(copyPath)
+        }
+
+        @objc private func contextShowInFinder(_ sender: Any?) {
+            if let url = menuTargetURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+
+        @objc private func contextCopyFile(_ sender: Any?) {
+            if let url = menuTargetURL { CompareFoldersView.copyFile(url) }
+        }
+
+        @objc private func contextCopyPath(_ sender: Any?) {
+            if let url = menuTargetURL { CompareFoldersView.copyPath(url) }
+        }
     }
 }

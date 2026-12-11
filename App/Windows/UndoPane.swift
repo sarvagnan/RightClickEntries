@@ -27,7 +27,7 @@ struct UndoPane: View {
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.title).font(.content())
-                                    Text("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summaries.text(for: entry))")
+                                    Text(summaries.subtitle(for: entry))
                                         .font(.caption).foregroundStyle(Color.secondaryText)
                                 }
                                 Spacer()
@@ -74,17 +74,23 @@ struct UndoPane: View {
 
 /// A partial undo can change an entry's steps while keeping its ID.
 private final class UndoSummaries {
-    private var cached: [UUID: (steps: [UndoStep], text: String)] = [:]
+    private struct CacheKey: Hashable {
+        let id: UUID
+        let stepCount: Int
+    }
 
-    func text(for entry: JournalEntry) -> String {
-        if let previous = cached[entry.id], previous.steps == entry.steps { return previous.text }
-        let text = summary(entry)
-        cached[entry.id] = (entry.steps, text)
-        return text
+    private var cached: [CacheKey: (date: Date, subtitle: String)] = [:]
+
+    func subtitle(for entry: JournalEntry) -> String {
+        let key = CacheKey(id: entry.id, stepCount: entry.steps.count)
+        if let previous = cached[key], previous.date == entry.date { return previous.subtitle }
+        let subtitle = "\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summary(entry))"
+        cached[key] = (entry.date, subtitle)
+        return subtitle
     }
 
     func retain(_ ids: Set<UUID>) {
-        cached = cached.filter { ids.contains($0.key) }
+        cached = cached.filter { ids.contains($0.key.id) }
     }
 
     private func summary(_ entry: JournalEntry) -> String {

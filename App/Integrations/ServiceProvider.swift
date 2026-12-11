@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import RightClickEntriesCore
 
 /// Commands in the Services menu (Finder ▸ Services, or right-click ▸ Services), declared under
@@ -50,8 +51,13 @@ final class ServiceProvider: NSObject {
     nonisolated static func paths(_ urls: [URL]) -> [String] {
         urls.map { url in
             let path = PathFormat.posixPath(url)
-            let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? url.hasDirectoryPath
-            return isFolder && path != "/" ? path + "/" : path
+            guard path != "/" else { return path }
+            if url.hasDirectoryPath { return path + "/" }
+            var st = stat()
+            if lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR {
+                return path + "/"
+            }
+            return path
         }
     }
 }

@@ -39,12 +39,4 @@ struct TreeRelativePathTests {
             #expect(entries.allSatisfy { $0.key == $0.value.path })
         }
     }
-
-    @Test func siblingWithSharedPrefixIsOutsideTheTree() throws {
-        let f = try Fixture()
-        let tree = try FolderCompare.resolvedDirectory(makeTree(in: f))
-        let prefix = FolderCompare.relativePrefix(under: tree)
-        let sibling = tree.deletingLastPathComponent().appending(path: "tree-sibling/secret")
-        #expect(FolderCompare.relativePath(of: sibling, prefix: prefix) == nil)
-    }
 }

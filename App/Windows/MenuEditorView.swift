@@ -3,6 +3,7 @@ import Observation
 import RightClickEntriesCore
 import SwiftUI
 import UniformTypeIdentifiers
+import os
 
 @MainActor @Observable
 final class MenuEditorModel {
@@ -55,13 +56,45 @@ final class MenuEditorModel {
         }
     }
     /// The last layout sent to the preview, including edits that couldn't be saved.
-    private var previewLayout: MenuLayout
+    @ObservationIgnored private var previewLayout: MenuLayout
+    /// Bumped only when `previewLayout` changes, so preview invalidation stays narrow.
+    private var previewVersion = 0
     @ObservationIgnored private var editingText = false
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    /// Latest uncommitted rule-name text while typing, kept off `@Observable` so keystrokes
+    /// never invalidate the editor, sidebar, preview, or menu bar.
+    @ObservationIgnored private var pendingNameDraft: (id: MenuRule.ID, name: String)?
+    @ObservationIgnored private var cachedPreview: (key: PreviewCacheKey, snapshot: PreviewSnapshot)?
+    @ObservationIgnored private let saveQueue = DispatchQueue(label: "com.sarvagnan.RightClickEntries.MenuLayoutSave", qos: .utility)
+    @ObservationIgnored private let saveState = OSAllocatedUnfairLock(initialState: SaveState())
+    @ObservationIgnored private var saveGeneration = 0
+
+    struct PreviewSnapshot: Equatable {
+        enum Line: Equatable { case item(String, String?, submenu: Bool), separator }
+
+        let lines: [Line]
+        let matching: [String]
+    }
+
+    private struct PreviewCacheKey: Equatable {
+        let layoutVersion: Int
+        let contextRevision: Int
+        let kind: MenuKind
+        let samples: [URL]
+    }
+
+    private struct SaveState: Sendable {
+        var pending: (layout: MenuLayout, generation: Int)?
+        var lastError: String?
+    }
+
     /// The selected rule, restored at the next launch.
     var selection: MenuRule.ID? {
         didSet {
-            if selection != oldValue { selectedItem = nil }
+            if selection != oldValue {
+                flushPendingNameDraft()
+                selectedItem = nil
+            }
             UserDefaults.standard.set(selection?.uuidString, forKey: "selectedRule")
         }
     }
@@ -198,6 +231,7 @@ final class MenuEditorModel {
 
     /// Moves the rule with `id`, without changing the selection (a right-clicked rule).
     func moveRule(_ id: MenuRule.ID, by offset: Int) {
+        flushPendingNameDraft()
         guard let index = layout.rules.firstIndex(where: { $0.id == id }),
               layout.rules.indices.contains(index + offset) else { return }
         perform(offset < 0 ? "Move Rule Up" : "Move Rule Down") { layout.rules.swapAt(index, index + offset) }
@@ -222,12 +256,42 @@ final class MenuEditorModel {
     }
 
     func toggleSelectedRule() {
+        flushPendingNameDraft()
         guard let rule = selectedIndex else { return }
         let on = layout.rules[rule].enabled
         perform(on ? "Turn Rule Off" : "Turn Rule On") { layout.rules[rule].enabled.toggle() }
     }
 
     func saveAgain() { save() }
+
+    /// Records the in-progress rule name without triggering `@Observable` updates.
+    func stageRuleName(_ name: String, for id: MenuRule.ID) {
+        pendingNameDraft = (id, name)
+    }
+
+    func clearPendingRuleName(for id: MenuRule.ID) {
+        if pendingNameDraft?.id == id { pendingNameDraft = nil }
+    }
+
+    /// Commits a staged rule name once typing pauses, finishes, or loses focus.
+    func commitPendingRuleName(for id: MenuRule.ID) {
+        guard let draft = pendingNameDraft, draft.id == id else { return }
+        pendingNameDraft = nil
+        commitRuleName(draft.name, for: id)
+    }
+
+    /// Flushes any staged rule-name edit before structural changes, rule switches, or closing.
+    func flushPendingNameDraft() {
+        guard let draft = pendingNameDraft else { return }
+        pendingNameDraft = nil
+        commitRuleName(draft.name, for: draft.id)
+    }
+
+    private func commitRuleName(_ name: String, for id: MenuRule.ID) {
+        guard let index = layout.rules.firstIndex(where: { $0.id == id }),
+              layout.rules[index].name != name else { return }
+        perform("Rename Rule") { layout.rules[index].name = name }
+    }
 
     /// Keep text bindings and Undo current while saving and updating the preview after a pause.
     func editText(_ change: () -> Void) {
@@ -239,30 +303,74 @@ final class MenuEditorModel {
     private func scheduleSave() {
         pendingSave?.cancel()
         pendingSave = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(180))
+            try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             self?.save()
         }
     }
 
     func flushPendingSave() {
-        if pendingSave != nil { save() }
+        flushPendingNameDraft()
+        if pendingSave != nil {
+            pendingSave?.cancel()
+            pendingSave = nil
+            if previewLayout != layout {
+                previewLayout = layout
+                previewVersion += 1
+            }
+            let current = layout
+            publisher.publish(current)
+            saveGeneration += 1
+            let generation = saveGeneration
+            saveState.withLock { $0.pending = (current, generation) }
+        }
+        let state = saveState
+        saveQueue.sync { _ = Self.drainSave(state) }
+        let lastError = saveState.withLock { $0.lastError }
+        if error != lastError { error = lastError }
     }
 
     private func save() {
         pendingSave?.cancel()
         pendingSave = nil
-        previewLayout = layout
-        do {
-            try layout.save()
-            publisher.publish(layout)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+        if previewLayout != layout {
+            previewLayout = layout
+            previewVersion += 1
+        }
+        let current = layout
+        publisher.publish(current)
+        saveGeneration += 1
+        let generation = saveGeneration
+        saveState.withLock { $0.pending = (current, generation) }
+        let state = saveState
+        saveQueue.async { [weak self] in
+            guard let result = Self.drainSave(state) else { return }
+            Task { @MainActor in
+                guard let self, self.saveGeneration == result.generation else { return }
+                if self.error != result.error { self.error = result.error }
+            }
         }
     }
 
+    private nonisolated static func drainSave(_ state: OSAllocatedUnfairLock<SaveState>) -> (generation: Int, error: String?)? {
+        guard let next = state.withLock({ state -> (layout: MenuLayout, generation: Int)? in
+            let item = state.pending
+            state.pending = nil
+            return item
+        }) else { return nil }
+        let saveError: String?
+        do {
+            try next.layout.save()
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
+        }
+        state.withLock { $0.lastError = saveError }
+        return (next.generation, saveError)
+    }
+
     func addRule() {
+        flushPendingNameDraft()
         var rule = MenuRule(name: "New Rule", visibility: .init(conditions: [.fileExtension(["txt"])]), entries: [])
         rule.enabled = false
         perform("New Rule") { layout.rules.append(rule) }
@@ -271,6 +379,7 @@ final class MenuEditorModel {
     }
 
     func duplicate(_ id: MenuRule.ID) {
+        flushPendingNameDraft()
         guard let index = layout.rules.firstIndex(where: { $0.id == id }) else { return }
         var copy = layout.rules[index]
         copy.id = UUID()
@@ -281,20 +390,50 @@ final class MenuEditorModel {
     }
 
     func remove(_ id: MenuRule.ID) {
+        flushPendingNameDraft()
         perform("Delete Rule") { layout.rules.removeAll { $0.id == id } }
         if selection == id { selection = layout.rules.first?.id }
     }
 
     func reset() {
+        flushPendingNameDraft()
         perform("Reset Finder Menu") { layout = .standard }
         selection = layout.rules.first?.id
     }
 
     /// Cached per publish (the menu bar reads it on every rebuild; making it reads folders and
     /// asks Launch Services for installed apps). Publishing follows Scripts and Templates changes.
-    var context: MenuContext { publisher.currentContext() }
+    var context: MenuContext {
+        _ = publisher.contextRevision
+        return publisher.currentContext()
+    }
 
-    var previewConfig: MenuConfig { publisher.compiledConfig(for: previewLayout) }
+    var previewConfig: MenuConfig {
+        _ = previewVersion
+        _ = publisher.contextRevision
+        return publisher.compiledConfig(for: previewLayout)
+    }
+
+    /// Cached preview lines and matching rule names, invalidated only when the previewed layout,
+    /// context, sample files, or menu kind changes.
+    func previewSnapshot() -> PreviewSnapshot {
+        let key = PreviewCacheKey(layoutVersion: previewVersion, contextRevision: publisher.contextRevision,
+                                  kind: previewKind, samples: previewSamples)
+        if let cachedPreview, cachedPreview.key == key { return cachedPreview.snapshot }
+        let config = publisher.compiledConfig(for: previewLayout)
+        let matching = config.matchingGroups(for: previewKind, selection: previewSamples)
+        let selection = previewKind == .items || previewKind == .toolbar ? previewSamples : []
+        let lines: [PreviewSnapshot.Line] = config.visibleTree(for: previewKind, selection: selection).map { node in
+            switch node {
+            case let .entry(_, entry): .item(entry.title, entry.symbolName, submenu: false)
+            case let .submenu(title, symbol, _): .item(title, symbol, submenu: true)
+            case .separator: .separator
+            }
+        }
+        let snapshot = PreviewSnapshot(lines: lines, matching: matching)
+        cachedPreview = (key, snapshot)
+        return snapshot
+    }
 }
 
 /// Finder Menu: rules on the left, the selected rule in the middle, and a preview of the
@@ -399,7 +538,6 @@ private struct RuleEditor: View {
     @Binding var rule: MenuRule
     let scripts: [Script]
     @Bindable var model: MenuEditorModel
-    @FocusState private var nameFocused: Bool
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -409,21 +547,7 @@ private struct RuleEditor: View {
                     Text("Rule name").font(.caption).foregroundStyle(Color.secondaryText)
                     // The switch lines up with the field, not with the caption and field together.
                     HStack(spacing: 12) {
-                        TextField("Rule name", text: Binding(get: { rule.name }, set: { name in
-                            model.editText { rule.name = name }
-                        }), prompt: .hint("Rule name"))
-                            .focused($nameFocused)
-                            // Return finishes the name and takes the cursor out of the field.
-                            .onSubmit { nameFocused = false }
-                            .labelsHidden()
-                            .textFieldStyle(.plain)
-                            .font(.title2.weight(.semibold))
-                            // A field's edge, so the name reads as editable before it's clicked.
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
-                            .accessibilityIdentifier("rule-name")
+                        RuleNameField(ruleID: rule.id, committedName: rule.name, model: model)
                         Toggle("Rule is on", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
                             .accessibilityLabel("Use this rule in Finder’s menu")
                             .accessibilityIdentifier("rule-editor-enabled")
@@ -468,7 +592,8 @@ private struct RuleEditor: View {
                 // One form row holding the whole list: the grouped form pads each of its own
                 // rows to about 49 pt, so items stacked inside one row keep a list's rhythm.
                 VStack(spacing: 0) {
-                    ItemList(entries: $rule.entries, scripts: scripts, selection: $model.selectedItem, model: model, ruleID: rule.id)
+                    RuleItemsList(entries: rule.entries, scripts: scripts, ruleID: rule.id, model: model)
+                        .equatable()
                 }
             } header: {
                 HStack {
@@ -484,11 +609,273 @@ private struct RuleEditor: View {
             if let item = model.selectedItem { proxy.scrollTo(item, anchor: .center) }
         }
         }
-        .task(id: rule.id) {
-            guard model.pendingNameFocus else { return }
-            model.pendingNameFocus = false
-            try? await Task.sleep(for: .milliseconds(150))
-            nameFocused = true
+    }
+}
+
+/// Edits a rule's name in a native `NSTextField` and commits back to `MenuEditorModel` after a
+/// short pause, on Return, on focus loss, or before structural actions — keeping typing free of
+/// SwiftUI state updates and `Form` layout passes.
+private struct RuleNameField: View {
+    let ruleID: MenuRule.ID
+    let committedName: String
+    @Bindable var model: MenuEditorModel
+
+    var body: some View {
+        RuleNameTextField(
+            ruleID: ruleID,
+            committedName: committedName,
+            scale: AppModel.current?.textScale ?? 1,
+            pendingNameFocus: model.pendingNameFocus,
+            model: model
+        )
+    }
+}
+
+private final class RuleNameNSTextField: NSTextField {
+    private var cachedHeight: CGFloat?
+
+    override var font: NSFont? {
+        didSet {
+            guard font != oldValue else { return }
+            cachedHeight = nil
+            super.invalidateIntrinsicContentSize()
+        }
+    }
+
+    var singleLineHeight: CGFloat {
+        if let cachedHeight { return cachedHeight }
+        let height = super.intrinsicContentSize.height
+        cachedHeight = height
+        return height
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: singleLineHeight)
+    }
+
+    override func invalidateIntrinsicContentSize() {
+        // Single-line field fills available width and only changes height when its font changes.
+        // Skipping intrinsic-size invalidation on keystrokes avoids SwiftUI Form relayouts.
+    }
+}
+
+private struct RuleNameTextField: NSViewRepresentable {
+    let ruleID: MenuRule.ID
+    let committedName: String
+    let scale: CGFloat
+    let pendingNameFocus: Bool
+    let model: MenuEditorModel
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(ruleID: ruleID, committedName: committedName, scale: scale, model: model)
+    }
+
+    func makeNSView(context: Context) -> RuleNameNSTextField {
+        let field = RuleNameNSTextField()
+        field.placeholderString = "Rule name"
+        field.bezelStyle = .roundedBezel
+        field.isEditable = true
+        field.isSelectable = true
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.lineBreakMode = .byTruncatingTail
+        field.font = NSFont.content(scale: scale)
+        field.stringValue = committedName
+        field.delegate = context.coordinator
+        field.setAccessibilityIdentifier("rule-name")
+        field.setAccessibilityLabel("Rule name")
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        context.coordinator.textField = field
+        if pendingNameFocus {
+            context.coordinator.scheduleFocus(on: field)
+        }
+        return field
+    }
+
+    func updateNSView(_ field: RuleNameNSTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.model = model
+        coordinator.textField = field
+
+        if coordinator.lastTextScale != scale {
+            coordinator.lastTextScale = scale
+            field.font = NSFont.content(scale: scale)
+        }
+
+        if ruleID != coordinator.ruleID {
+            coordinator.isUpdating = true
+            defer { coordinator.isUpdating = false }
+            coordinator.cancelDebounce()
+            coordinator.cancelFocus()
+            model.flushPendingNameDraft()
+            if field.currentEditor() != nil {
+                field.abortEditing()
+            }
+            coordinator.ruleID = ruleID
+            coordinator.lastCommittedName = committedName
+            field.stringValue = committedName
+        } else if committedName != coordinator.lastCommittedName {
+            if field.currentEditor() == nil {
+                coordinator.isUpdating = true
+                defer { coordinator.isUpdating = false }
+                coordinator.cancelDebounce()
+                model.clearPendingRuleName(for: ruleID)
+                coordinator.lastCommittedName = committedName
+                field.stringValue = committedName
+            } else if field.stringValue == committedName {
+                coordinator.cancelDebounce()
+                coordinator.lastCommittedName = committedName
+            }
+        }
+
+        if pendingNameFocus {
+            coordinator.scheduleFocus(on: field)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: RuleNameNSTextField, context: Context) -> CGSize? {
+        let height = nsView.singleLineHeight
+        guard let width = proposal.width else {
+            return CGSize(width: 200, height: height)
+        }
+        guard width.isFinite else { return nil }
+        return CGSize(width: max(width, 60), height: height)
+    }
+
+    static func dismantleNSView(_ nsView: RuleNameNSTextField, coordinator: Coordinator) {
+        coordinator.cancelDebounce()
+        coordinator.cancelFocus()
+        coordinator.model.flushPendingNameDraft()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var ruleID: MenuRule.ID
+        var lastCommittedName: String
+        var lastTextScale: CGFloat
+        var model: MenuEditorModel
+        weak var textField: NSTextField?
+        var isUpdating = false
+        private var commitTask: Task<Void, Never>?
+        private var focusTask: Task<Void, Never>?
+
+        init(ruleID: MenuRule.ID, committedName: String, scale: CGFloat, model: MenuEditorModel) {
+            self.ruleID = ruleID
+            lastCommittedName = committedName
+            lastTextScale = scale
+            self.model = model
+        }
+
+        func cancelDebounce() {
+            commitTask?.cancel()
+            commitTask = nil
+        }
+
+        func cancelFocus() {
+            focusTask?.cancel()
+            focusTask = nil
+        }
+
+        func scheduleFocus(on field: NSTextField) {
+            guard focusTask == nil else { return }
+            let targetRuleID = ruleID
+            focusTask = Task { @MainActor [weak self, weak field] in
+                defer { self?.focusTask = nil }
+                guard let self, let field else { return }
+                if field.window == nil {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard !Task.isCancelled, self.ruleID == targetRuleID, self.model.pendingNameFocus else { return }
+                self.model.pendingNameFocus = false
+                guard let window = field.window else { return }
+                window.makeFirstResponder(field)
+                field.selectText(nil)
+            }
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard !isUpdating, let field = notification.object as? NSTextField else { return }
+            let text = field.stringValue
+            if text == lastCommittedName {
+                cancelDebounce()
+                model.clearPendingRuleName(for: ruleID)
+                return
+            }
+            model.stageRuleName(text, for: ruleID)
+            let targetRuleID = ruleID
+            commitTask?.cancel()
+            commitTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, let self else { return }
+                self.commitPending(for: targetRuleID)
+            }
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            guard !isUpdating, let field = notification.object as? NSTextField else { return }
+            commitNow(field: field)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard let field = control as? NSTextField else { return false }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                commitNow(field: field)
+                field.window?.makeFirstResponder(nil)
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                isUpdating = true
+                defer { isUpdating = false }
+                cancelDebounce()
+                model.clearPendingRuleName(for: ruleID)
+                field.abortEditing()
+                field.stringValue = lastCommittedName
+                field.window?.makeFirstResponder(nil)
+                return true
+            }
+            return false
+        }
+
+        private func commitNow(field: NSTextField) {
+            cancelDebounce()
+            let text = field.stringValue
+            lastCommittedName = text
+            model.stageRuleName(text, for: ruleID)
+            model.commitPendingRuleName(for: ruleID)
+        }
+
+        private func commitPending(for targetRuleID: MenuRule.ID) {
+            commitTask = nil
+            if let field = textField, targetRuleID == ruleID {
+                let text = field.stringValue
+                lastCommittedName = text
+                model.stageRuleName(text, for: targetRuleID)
+            }
+            model.commitPendingRuleName(for: targetRuleID)
+        }
+    }
+}
+
+/// Equatable wrapper so `RuleEditor` redraws caused only by `rule.name` or conditions skip
+/// re-evaluating `ItemList` and all of its `ItemRow`s.
+private struct RuleItemsList: View, Equatable {
+    let entries: [LayoutEntry]
+    let scripts: [Script]
+    let ruleID: MenuRule.ID
+    @Bindable var model: MenuEditorModel
+
+    nonisolated static func == (lhs: RuleItemsList, rhs: RuleItemsList) -> Bool {
+        lhs.entries == rhs.entries && lhs.scripts == rhs.scripts && lhs.ruleID == rhs.ruleID
+    }
+
+    var body: some View {
+        ItemList(entries: entries, scripts: scripts, selection: $model.selectedItem, model: model, ruleID: ruleID) { mutation in
+            guard let index = model.layout.rules.firstIndex(where: { $0.id == ruleID }) else { return [] }
+            mutation(&model.layout.rules[index].entries)
+            return model.layout.rules[index].entries
         }
     }
 }
@@ -814,13 +1201,14 @@ private struct CommandPicker: View {
 }
 
 private struct ItemList: View {
-    @Binding var entries: [LayoutEntry]
+    let entries: [LayoutEntry]
     let scripts: [Script]
     /// The selected item; arrows move it, Delete removes it, and the Rule menu acts on it.
     @Binding var selection: LayoutEntry.ID?
     /// The editor model, for named undo; nil inside the submenu sheet.
     let model: MenuEditorModel?
     var ruleID: MenuRule.ID? = nil
+    let mutate: ((inout [LayoutEntry]) -> Void) -> [LayoutEntry]
     @State private var editingSubmenu: LayoutEntry.ID?
     @FocusState private var focused: LayoutEntry.ID?
     @State private var typeSelect = TypeSelect()
@@ -832,8 +1220,8 @@ private struct ItemList: View {
         if entries.isEmpty {
             Text("No items yet. Use Add to put commands, apps or scripts here.").foregroundStyle(Color.secondaryText)
         }
-        ForEach($entries) { $entry in
-            ItemRow(entry: $entry,
+        ForEach(entries) { entry in
+            ItemRow(entry: entry,
                     isSelected: selection == entry.id,
                     // The accent only while the list has keyboard focus, like a system list.
                     emphasized: focused != nil,
@@ -842,6 +1230,7 @@ private struct ItemList: View {
                     // Items in a submenu keep no icon setting, so the sheet doesn't offer it.
                     toggleIcon: model == nil ? nil : { toggleIcon(entry.id) },
                     remove: { remove(entry.id) })
+                .equatable()
                 // About 30 pt a row, a list's rhythm, with a hairline between rows.
                 .padding(.vertical, 1)
                 .overlay(alignment: .bottom) {
@@ -902,8 +1291,12 @@ private struct ItemList: View {
                     defer { editingSubmenu = nil }
                     if let model, let ruleID {
                         model.editSubmenu(submenu.id, in: ruleID, title: newTitle, items: newItems)
-                    } else if let index = entries.firstIndex(where: { $0.id == submenu.id }), case .submenu = entries[index].item {
-                        entries[index].item = .submenu(title: newTitle, items: newItems)
+                    } else {
+                        _ = mutate { list in
+                            guard let index = list.firstIndex(where: { $0.id == submenu.id }),
+                                  case .submenu = list[index].item else { return }
+                            list[index].item = .submenu(title: newTitle, items: newItems)
+                        }
                     }
                 }
             }
@@ -932,34 +1325,55 @@ private struct ItemList: View {
 
     private func move(_ id: LayoutEntry.ID, by offset: Int) {
         guard let index = entries.firstIndex(where: { $0.id == id }), entries.indices.contains(index + offset) else { return }
-        change(offset < 0 ? "Move Item Up" : "Move Item Down") { entries.swapAt(index, index + offset) }
+        change(offset < 0 ? "Move Item Up" : "Move Item Down") {
+            _ = mutate { list in
+                guard let current = list.firstIndex(where: { $0.id == id }),
+                      list.indices.contains(current + offset) else { return }
+                list.swapAt(current, current + offset)
+            }
+        }
     }
 
     private func toggleIcon(_ id: LayoutEntry.ID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        change(entries[index].hideIcon ? "Show Icon" : "Hide Icon") { entries[index].hideIcon.toggle() }
+        change(entries[index].hideIcon ? "Show Icon" : "Hide Icon") {
+            _ = mutate { list in
+                guard let current = list.firstIndex(where: { $0.id == id }) else { return }
+                list[current].hideIcon.toggle()
+            }
+        }
     }
 
     private func remove(_ id: LayoutEntry.ID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        change("Remove \(title(of: entries[index].item))") { entries.remove(at: index) }
-        if selection == id { selection = entries.indices.contains(index) ? entries[index].id : entries.last?.id }
+        var updated: [LayoutEntry] = []
+        change("Remove \(title(of: entries[index].item))") {
+            updated = mutate { list in
+                guard let current = list.firstIndex(where: { $0.id == id }) else { return }
+                list.remove(at: current)
+            }
+        }
+        if selection == id { selection = updated.indices.contains(index) ? updated[index].id : updated.last?.id }
     }
 
     /// Moves the dragged item to where `target` is. Returns the moved item.
     private func drop(_ id: LayoutEntry.ID, onto target: LayoutEntry.ID) -> LayoutEntry.ID? {
-        guard id != target, let from = entries.firstIndex(where: { $0.id == id }),
-              let to = entries.firstIndex(where: { $0.id == target }) else { return nil }
+        guard id != target, entries.contains(where: { $0.id == id }),
+              entries.contains(where: { $0.id == target }) else { return nil }
         change("Move Item") {
-            let entry = entries.remove(at: from)
-            entries.insert(entry, at: to)
+            _ = mutate { list in
+                guard let from = list.firstIndex(where: { $0.id == id }),
+                      let to = list.firstIndex(where: { $0.id == target }) else { return }
+                let entry = list.remove(at: from)
+                list.insert(entry, at: to)
+            }
         }
         return id
     }
 }
 
-private struct ItemRow: View {
-    @Binding var entry: LayoutEntry
+private struct ItemRow: View, Equatable {
+    let entry: LayoutEntry
     let isSelected: Bool
     let emphasized: Bool
     let editSubmenu: () -> Void
@@ -967,6 +1381,12 @@ private struct ItemRow: View {
     let toggleIcon: (() -> Void)?
     let remove: () -> Void
     @State private var explaining = false
+
+    nonisolated static func == (lhs: ItemRow, rhs: ItemRow) -> Bool {
+        lhs.entry == rhs.entry
+            && lhs.isSelected == rhs.isSelected
+            && lhs.emphasized == rhs.emphasized
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -1136,7 +1556,10 @@ struct SubmenuEditor: View {
                 }
                 Section {
                     VStack(spacing: 0) {
-                        ItemList(entries: $sheet.entries, scripts: scripts, selection: $sheet.selection, model: nil)
+                        ItemList(entries: sheet.entries, scripts: scripts, selection: $sheet.selection, model: nil) { mutation in
+                            mutation(&sheet.entries)
+                            return sheet.entries
+                        }
                     }
                 } header: {
                     HStack {
@@ -1188,11 +1611,10 @@ private struct MenuPreview: View {
     @Bindable var model: MenuEditorModel
     @State private var dropTargeted = false
     private var samples: [URL] { model.previewSamples }
-    private var kind: MenuKind { model.previewKind }
 
     var body: some View {
-        let config = model.previewConfig
-        let matching = config.matchingGroups(for: kind, selection: samples)
+        let snapshot = model.previewSnapshot()
+        let matching = snapshot.matching
         VStack(alignment: .leading, spacing: 10) {
             Text("Preview").font(.headline)
             HStack(spacing: 6) {
@@ -1214,7 +1636,7 @@ private struct MenuPreview: View {
                 .fixedSize()
             }
             ScrollView {
-                menu(lines(config))
+                menu(snapshot.lines)
                     .padding(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1234,7 +1656,7 @@ private struct MenuPreview: View {
         } isTargeted: { dropTargeted = $0 }
     }
 
-    private func menu(_ lines: [Line]) -> some View {
+    private func menu(_ lines: [MenuEditorModel.PreviewSnapshot.Line]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if lines.isEmpty {
                 Text("Nothing from RightClickEntries").foregroundStyle(Color.secondaryText).padding(8)
@@ -1265,8 +1687,6 @@ private struct MenuPreview: View {
         .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
     }
 
-    private enum Line { case item(String, String?, submenu: Bool), separator }
-
     private var sampleTitle: String {
         switch samples.count {
         case 0: "No selection"
@@ -1274,20 +1694,6 @@ private struct MenuPreview: View {
         default: "\(samples.count) items"
         }
     }
-
-    private var selection: [URL] { kind == .items || kind == .toolbar ? samples : [] }
-
-    /// The top level, as Finder shows it before a submenu opens.
-    private func lines(_ config: MenuConfig) -> [Line] {
-        config.visibleTree(for: kind, selection: selection).map { node in
-            switch node {
-            case let .entry(_, entry): .item(entry.title, entry.symbolName, submenu: false)
-            case let .submenu(title, symbol, _): .item(title, symbol, submenu: true)
-            case .separator: .separator
-            }
-        }
-    }
-
 }
 
 /// Finder Menu's toolbar (see `MainToolbar`).

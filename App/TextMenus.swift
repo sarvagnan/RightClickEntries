@@ -23,8 +23,39 @@ final class TextEditingState {
     /// The settings of the field being edited, or nil when no text is being edited.
     private(set) var settings: Settings?
     private(set) var windowUndo = WindowUndo()
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
-    /// Called as the app updates its windows; cheap when nothing changed.
+    /// Tracks focus, editing, undo checkpoints and menu openings directly instead of running on
+    /// every `NSApplication.didUpdateNotification` (which fired on every mouse move and keystroke).
+    func startObserving() {
+        guard observers.isEmpty else { return }
+        let names: [Notification.Name] = [
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
+            NSText.didBeginEditingNotification,
+            NSText.didEndEditingNotification,
+            .NSUndoManagerCheckpoint,
+            .NSUndoManagerDidCloseUndoGroup,
+            .NSUndoManagerDidUndoChange,
+            .NSUndoManagerDidRedoChange,
+            NSMenu.didBeginTrackingNotification,
+        ]
+        let center = NotificationCenter.default
+        observers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.refresh() }
+                } else {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { self?.refresh() }
+                    }
+                }
+            }
+        }
+        refresh()
+    }
+
+    /// Called when focus, undo state, or a menu changes; cheap when nothing changed.
     func refresh() {
         let window = NSApp.keyWindow
         let manager = window?.firstResponder?.undoManager ?? window?.undoManager

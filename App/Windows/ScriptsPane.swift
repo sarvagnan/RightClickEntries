@@ -3,6 +3,7 @@ import Observation
 import RightClickEntriesCore
 import SwiftUI
 import UniformTypeIdentifiers
+import os
 
 /// Opens scripts and templates for editing in the app chosen in General.
 enum Editing {
@@ -49,22 +50,42 @@ enum Editing {
 /// Keeps edits and Undo attached to the script URL even when its editor leaves the window.
 @MainActor @Observable
 final class ScriptOptions {
+    private nonisolated static let writeQueue = DispatchQueue(
+        label: "com.sarvagnan.RightClickEntries.script-options", qos: .userInitiated
+    )
+
     struct FileChange: Sendable {
         let script: URL
         let manifest: ScriptManifest?
 
         func savePending() -> Result<Void, Error>? {
-            manifest.map { manifest in Result { try ScriptOptions.write(manifest, for: script) } }
+            manifest.map { manifest in
+                ScriptOptions.writeQueue.sync { Result { try ScriptOptions.write(manifest, for: script) } }
+            }
         }
+    }
+
+    private struct CompletedWrite: Sendable {
+        let script: URL
+        let generation: Int
+        let manifest: ScriptManifest
+        let result: Result<Void, Error>
     }
 
     private let publisher: ConfigPublisher
     private let fileActions: PaneFileActions
     private var pending: [URL: ScriptManifest] = [:]
+    private var writing: [URL: (generation: Int, manifest: ScriptManifest)] = [:]
     private var fileChanges: [URL: FileChange] = [:]
-    private var failures: [URL: (manifest: ScriptManifest, message: String)] = [:]
+    private var failures: [URL: (manifest: ScriptManifest, message: String, generation: Int)] = [:]
     /// A switched editor can reopen before the saved catalog has been published.
     private var saved: [URL: ScriptManifest] = [:]
+    /// Keeps the pane's latest disk reload in sync with the File menu and delayed draft commits.
+    private var diskSnapshot: (revision: Int, manifests: [URL: ScriptManifest])?
+    @ObservationIgnored private var writeGeneration = 0
+    @ObservationIgnored private var latestGeneration: [URL: Int] = [:]
+    @ObservationIgnored private let completedWrites = OSAllocatedUnfairLock<[CompletedWrite]>(initialState: [])
+    @ObservationIgnored private var draftCommitters: [URL: @MainActor () -> Void] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private(set) var publication: Task<Void, Never>?
 
@@ -74,10 +95,36 @@ final class ScriptOptions {
     }
 
     func draft(for url: URL) -> ScriptManifest? {
-        pending[url] ?? fileChanges[url]?.manifest ?? failures[url]?.manifest ?? saved[url]
+        pending[url] ?? fileChanges[url]?.manifest ?? writing[url]?.manifest ?? failures[url]?.manifest ?? saved[url]
+    }
+
+    func updateDiskSnapshot(_ scripts: [Script], revision: Int) {
+        diskSnapshot = (revision, Dictionary(uniqueKeysWithValues: scripts.map { ($0.url, $0.manifest) }))
+    }
+
+    /// Resolves the manifest currently displayed for `url`, honoring a freshly reloaded disk
+    /// snapshot over an older publisher cache so the pane, File menu, and delayed draft commits agree.
+    func liveManifest(for url: URL) -> ScriptManifest? {
+        if let draft = draft(for: url) { return draft }
+        if let snapshot = diskSnapshot,
+           snapshot.revision == publisher.scriptsRevision || fileActions.changesInProgress > 0,
+           let manifest = snapshot.manifests[url] {
+            return manifest
+        }
+        return publisher.scriptManifest(for: url)
+    }
+
+    /// Resolves the latest manifest for `url`. Prefers `fallback` when the pane is displaying a
+    /// freshly reloaded disk snapshot that is newer than the publisher's cached catalog.
+    func currentManifest(for url: URL, fallback: ScriptManifest, preferFallback: Bool) -> ScriptManifest {
+        if let draft = draft(for: url) { return draft }
+        if preferFallback { return fallback }
+        return liveManifest(for: url) ?? fallback
     }
 
     var failedURLs: [URL] { Array(failures.keys) }
+
+    var failedRevisions: [URL: Int] { failures.mapValues(\.generation) }
 
     func error(for url: URL) -> String? { failures[url]?.message }
 
@@ -110,31 +157,63 @@ final class ScriptOptions {
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
-            self?.flushPending()
+            self?.flushPendingAsync()
         }
     }
 
-    func flushPending() {
+    private func flushPendingAsync() {
         saveTask?.cancel()
         saveTask = nil
         for url in Array(pending.keys) { flushPending(for: url) }
     }
 
+    func registerDraftCommitter(for url: URL, commit: @escaping @MainActor () -> Void) {
+        draftCommitters[url] = commit
+    }
+
+    func unregisterDraftCommitter(for url: URL) {
+        draftCommitters.removeValue(forKey: url)
+    }
+
+    func commitDraft(for url: URL) {
+        draftCommitters[url]?()
+    }
+
+    /// Synchronous flush for app quit and pane deactivation so failures are reported immediately.
+    func flushPending() {
+        for commit in Array(draftCommitters.values) { commit() }
+        saveTask?.cancel()
+        saveTask = nil
+        Self.writeQueue.sync {}
+        drainCompletedWrites()
+        for url in Array(pending.keys) {
+            guard !isChangingFile(url), let manifest = pending.removeValue(forKey: url) else { continue }
+            writeGeneration += 1
+            let generation = writeGeneration
+            latestGeneration[url] = generation
+            let result = Self.writeQueue.sync { Result { try Self.write(manifest, for: url) } }
+            finishSave(result, manifest: manifest, for: url, generation: generation)
+        }
+    }
+
     func flushPending(for url: URL) {
+        draftCommitters[url]?()
         guard !isChangingFile(url), let manifest = pending.removeValue(forKey: url) else { return }
-        save(manifest, for: url)
+        saveAsync(manifest, for: url)
     }
 
     func retry(_ url: URL) {
         guard !isChangingFile(url) else { return }
         if let manifest = pending.removeValue(forKey: url) ?? failures[url]?.manifest {
-            save(manifest, for: url)
+            saveAsync(manifest, for: url)
         }
     }
 
     /// Take the pending edit before selection changes can flush it on the main actor.
     func beginFileChange(for script: URL, onlyWithPendingOptions: Bool = false) -> FileChange? {
-        guard !isChangingFile(script), !onlyWithPendingOptions || pending[script] != nil else { return nil }
+        guard !isChangingFile(script) else { return nil }
+        draftCommitters[script]?()
+        guard !onlyWithPendingOptions || pending[script] != nil else { return nil }
         let change = FileChange(script: script, manifest: pending.removeValue(forKey: script))
         fileChanges[script] = change
         return change
@@ -143,7 +222,10 @@ final class ScriptOptions {
     func finishFileChange(_ change: FileChange, save: Result<Void, Error>?) {
         if let manifest = change.manifest {
             if let save {
-                finishSave(save, manifest: manifest, for: change.script)
+                writeGeneration += 1
+                let generation = writeGeneration
+                latestGeneration[change.script] = generation
+                finishSave(save, manifest: manifest, for: change.script, generation: generation)
             } else if pending[change.script] == nil {
                 pending[change.script] = manifest
             }
@@ -156,8 +238,35 @@ final class ScriptOptions {
         script.deletingLastPathComponent().appending(path: script.lastPathComponent + ".json")
     }
 
-    private func save(_ manifest: ScriptManifest, for script: URL) {
-        finishSave(Result { try Self.write(manifest, for: script) }, manifest: manifest, for: script)
+    private func saveAsync(_ manifest: ScriptManifest, for script: URL) {
+        writeGeneration += 1
+        let generation = writeGeneration
+        latestGeneration[script] = generation
+        writing[script] = (generation, manifest)
+        Self.writeQueue.async { [weak self] in
+            let result = Result { try Self.write(manifest, for: script) }
+            guard let self else { return }
+            self.completedWrites.withLock {
+                $0.append(CompletedWrite(script: script, generation: generation, manifest: manifest, result: result))
+            }
+            Task { @MainActor [weak self] in
+                self?.drainCompletedWrites()
+            }
+        }
+    }
+
+    private func drainCompletedWrites() {
+        let completed = completedWrites.withLock { queue -> [CompletedWrite] in
+            let drained = queue
+            queue.removeAll(keepingCapacity: true)
+            return drained
+        }
+        for item in completed {
+            if writing[item.script]?.generation == item.generation {
+                writing[item.script] = nil
+            }
+            finishSave(item.result, manifest: item.manifest, for: item.script, generation: item.generation)
+        }
     }
 
     private nonisolated static func write(_ manifest: ScriptManifest, for script: URL) throws {
@@ -175,7 +284,8 @@ final class ScriptOptions {
         }
     }
 
-    private func finishSave(_ result: Result<Void, Error>, manifest: ScriptManifest, for script: URL) {
+    private func finishSave(_ result: Result<Void, Error>, manifest: ScriptManifest, for script: URL, generation: Int) {
+        guard latestGeneration[script] == generation else { return }
         switch result {
         case .success:
             failures[script] = nil
@@ -193,7 +303,7 @@ final class ScriptOptions {
             }
         case let .failure(error):
             let problem = Problem(error)
-            failures[script] = (manifest, "Couldn’t save \(Self.manifestURL(for: script).lastPathComponent)’s options: \(problem.message) \(problem.advice)")
+            failures[script] = (manifest, "Couldn’t save \(Self.manifestURL(for: script).lastPathComponent)’s options: \(problem.message) \(problem.advice)", generation)
         }
     }
 }
@@ -221,13 +331,14 @@ struct ScriptsPane: View {
         nonmutating set { app.scriptSelection = newValue }
     }
 
+    private var showingDiskScripts: Bool {
+        lastDiskReloadRevision == app.publisher.scriptsRevision
+            || (lastDiskReloadRevision != nil && app.paneFiles.changesInProgress > 0)
+    }
+
     private var scripts: [Script] {
         // A local action can read disk before the publisher finishes its refresh.
-        if lastDiskReloadRevision == app.publisher.revision
-            || (lastDiskReloadRevision != nil && app.paneFiles.changesInProgress > 0) {
-            return diskScripts
-        }
-        return app.publisher.currentContext().scripts
+        showingDiskScripts ? diskScripts : app.publisher.currentContext().scripts
     }
 
     var body: some View {
@@ -280,7 +391,8 @@ struct ScriptsPane: View {
             Divider()
             Group {
                 if let script = selected {
-                    ScriptEditor(app: app, script: script, choosingSymbol: $choosingSymbol).id(script.url)
+                    ScriptEditor(app: app, script: script, fromDiskSnapshot: showingDiskScripts,
+                                 choosingSymbol: $choosingSymbol).id(script.url)
                         .disabled(app.scriptOptions.isChangingFile(script.url))
                 } else {
                     EmptyState("No Script Selected", systemImage: "chevron.left.forwardslash.chevron.right",
@@ -315,7 +427,7 @@ struct ScriptsPane: View {
             reload()
             handle(app.paneRequest)
         }
-        .onChange(of: app.publisher.revision) {
+        .onChange(of: app.publisher.scriptsRevision) {
             if app.paneFiles.changesInProgress == 0 { selectAvailableScript() }
         }
         .onChange(of: app.paneFiles.changesInProgress) { _, count in
@@ -356,9 +468,10 @@ struct ScriptsPane: View {
     }
 
     private func reloadFromDisk() async {
-        let revision = app.publisher.revision
+        let revision = app.publisher.scriptsRevision
         diskScripts = await Task.detached(priority: .userInitiated) { ScriptCatalog.load() }.value
         lastDiskReloadRevision = revision
+        app.scriptOptions.updateDiskSnapshot(diskScripts, revision: revision)
         selectAvailableScript()
     }
 
@@ -496,20 +609,26 @@ struct ScriptsPane: View {
 
 /// One script’s options, saved to `<script file>.json` as they change.
 struct ScriptEditor: View {
+    private enum Field { case title, extensions }
+
     static let defaultSymbol = "chevron.left.forwardslash.chevron.right"
     /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
     @AppStorage(Editing.editorKey) private var editorPath = ""
 
     let app: AppModel
     let script: Script
+    let fromDiskSnapshot: Bool
     @Environment(\.undoManager) private var undoManager
     @AppStorage("showsScriptEnvironment") private var showsEnvironment = false
+    @State private var titleDraft: String?
     @State private var extensionsDraft: String?
+    @State private var draftCommitTask: Task<Void, Never>?
+    @FocusState private var focusedField: Field?
     /// Kept by the pane, so File ▸ Choose Script Icon… can open the picker.
     @Binding var choosingSymbol: Bool
 
     private var manifest: ScriptManifest {
-        get { app.scriptOptions.draft(for: script.url) ?? script.manifest }
+        get { app.scriptOptions.currentManifest(for: script.url, fallback: script.manifest, preferFallback: fromDiskSnapshot) }
         nonmutating set {
             app.scriptOptions.change(newValue, from: manifest, for: script.url, undoManager: undoManager)
         }
@@ -532,6 +651,8 @@ struct ScriptEditor: View {
                     VStack(alignment: .trailing, spacing: 3) {
                         TextField("File types", text: extensionBinding, prompt: .hint("Any"))
                             .accessibilityIdentifier("script-extensions")
+                            .focused($focusedField, equals: .extensions)
+                            .onSubmit { commitDrafts(clearing: true) }
                             .returnFinishesEditing()
                         Text("Leave empty for any file, or list extensions such as jpg, png.")
                             .font(.caption).foregroundStyle(Color.secondaryText)
@@ -581,6 +702,7 @@ struct ScriptEditor: View {
         // File ▸ Use Default Script Icon, Script Shows For/In and Script Output Window, from the menu bar.
         .onChange(of: app.paneRequest) {
             guard app.scriptSelection == script.url else { return }
+            commitDrafts()
             switch app.paneRequest {
             case .useDefaultIcon: manifest.symbol = nil
             case let .outputWindow(always)?: manifest.showOutput = always ? true : nil
@@ -590,6 +712,28 @@ struct ScriptEditor: View {
             default: return
             }
             app.paneRequest = nil
+        }
+        .onAppear {
+            app.scriptOptions.registerDraftCommitter(for: script.url) { commitDrafts() }
+        }
+        .onChange(of: script) { _, _ in
+            app.scriptOptions.registerDraftCommitter(for: script.url) { commitDrafts() }
+        }
+        .onChange(of: fromDiskSnapshot) { _, _ in
+            app.scriptOptions.registerDraftCommitter(for: script.url) { commitDrafts() }
+        }
+        .onChange(of: focusedField) { _, _ in commitDrafts() }
+        .onDisappear {
+            commitDrafts(clearing: true)
+            app.scriptOptions.unregisterDraftCommitter(for: script.url)
+        }
+        .onChange(of: manifest.title) { _, value in
+            if let titleDraft {
+                let fileName = script.url.deletingPathExtension().lastPathComponent
+                let trimmed = titleDraft.trimmingCharacters(in: .whitespaces)
+                let parsed = trimmed.isEmpty || trimmed == fileName ? nil : titleDraft
+                if parsed != value { self.titleDraft = nil }
+            }
         }
         .onChange(of: manifest.extensions) { _, value in
             if let extensionsDraft, Self.parseExtensions(extensionsDraft) != value {
@@ -617,6 +761,8 @@ struct ScriptEditor: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.title3.weight(.semibold))
                     .accessibilityIdentifier("script-title")
+                    .focused($focusedField, equals: .title)
+                    .onSubmit { commitDrafts(clearing: true) }
                     .returnFinishesEditing()
                 // One line: in a narrow window the file name shortens rather than the line breaking at "·".
                 Text("\(script.url.lastPathComponent) · \(script.kind.title)")
@@ -645,17 +791,49 @@ struct ScriptEditor: View {
     /// The script’s title in Finder’s menu: its own, or the file name.
     private var titleBinding: Binding<String> {
         let fileName = script.url.deletingPathExtension().lastPathComponent
-        return Binding(get: { manifest.title ?? fileName },
+        return Binding(get: { titleDraft ?? manifest.title ?? fileName },
                        set: { value in
-                           let trimmed = value.trimmingCharacters(in: .whitespaces)
-                           manifest.title = trimmed.isEmpty || trimmed == fileName ? nil : value
+                           titleDraft = value
+                           scheduleDraftCommit()
                        })
     }
 
-    /// An empty field means "not set", so the default applies.
-    private func optional(_ key: WritableKeyPath<ScriptManifest, String?>) -> Binding<String> {
-        Binding(get: { manifest[keyPath: key] ?? "" },
-                set: { manifest[keyPath: key] = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 })
+    private func scheduleDraftCommit() {
+        let url = script.url
+        let options = app.scriptOptions
+        draftCommitTask?.cancel()
+        draftCommitTask = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            // Invoke the currently registered committer so a fresher ScriptEditor value is used.
+            options.commitDraft(for: url)
+        }
+    }
+
+    private func commitDrafts(clearing: Bool = false) {
+        draftCommitTask?.cancel()
+        draftCommitTask = nil
+        var updated = manifest
+        var changed = false
+        if let titleDraft {
+            let fileName = script.url.deletingPathExtension().lastPathComponent
+            let trimmed = titleDraft.trimmingCharacters(in: .whitespaces)
+            let nextTitle = trimmed.isEmpty || trimmed == fileName ? nil : titleDraft
+            if updated.title != nextTitle {
+                updated.title = nextTitle
+                changed = true
+            }
+            if clearing || focusedField != .title { self.titleDraft = nil }
+        }
+        if let extensionsDraft {
+            let nextExtensions = Self.parseExtensions(extensionsDraft)
+            if updated.extensions != nextExtensions {
+                updated.extensions = nextExtensions
+                changed = true
+            }
+            if clearing || focusedField != .extensions { self.extensionsDraft = nil }
+        }
+        if changed { manifest = updated }
     }
 
     /// No menus chosen at all means every menu.
@@ -678,7 +856,7 @@ struct ScriptEditor: View {
     private var extensionBinding: Binding<String> {
         Binding(get: { extensionsDraft ?? (manifest.extensions ?? []).joined(separator: ", ") }, set: { text in
             extensionsDraft = text
-            manifest.extensions = Self.parseExtensions(text)
+            scheduleDraftCommit()
         })
     }
 
@@ -703,14 +881,22 @@ private struct SymbolPicker: View {
     @Binding var symbol: String?
     /// A symbol name being typed; kept when the popover closes, until it names a symbol.
     @MainActor private static var customDraft = ""
-    @State private var custom = SymbolPicker.customDraft
-    private var customIsSymbol: Bool { NSImage(systemSymbolName: custom, accessibilityDescription: nil) != nil }
+    @State private var custom: String
+    @State private var customIsSymbol: Bool
+
+    init(symbol: Binding<String?>) {
+        _symbol = symbol
+        let draft = Self.customDraft
+        _custom = State(initialValue: draft)
+        _customIsSymbol = State(initialValue: !draft.isEmpty && NSImage(systemSymbolName: draft, accessibilityDescription: nil) != nil)
+    }
 
     private var customBinding: Binding<String> {
         Binding(get: { custom }, set: { name in
             custom = name
             // Use a valid name as soon as it's typed so clicking away keeps it.
-            let valid = customIsSymbol
+            let valid = !name.isEmpty && NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+            customIsSymbol = valid
             Self.customDraft = valid ? "" : name
             if valid { symbol = name }
         })

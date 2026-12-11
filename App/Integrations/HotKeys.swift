@@ -70,6 +70,34 @@ struct KeyCombo: Codable, Equatable, Sendable {
         return KeyboardShortcut(key, modifiers: flags)
     }
 
+    /// The same keys in AppKit's form, for native `NSMenuItem` shortcuts.
+    var appKitKeyEquivalent: (key: String, modifiers: NSEvent.ModifierFlags)? {
+        var flags: NSEvent.ModifierFlags = []
+        if has(UInt32(controlKey)) { flags.insert(.control) }
+        if has(UInt32(optionKey)) { flags.insert(.option) }
+        if has(UInt32(shiftKey)) { flags.insert(.shift) }
+        if has(UInt32(cmdKey)) { flags.insert(.command) }
+        let key: String
+        switch Int(keyCode) {
+        case kVK_Return: key = "\r"
+        case kVK_Space: key = " "
+        case kVK_Tab: key = "\t"
+        case kVK_LeftArrow: key = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
+        case kVK_RightArrow: key = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        case kVK_UpArrow: key = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        case kVK_DownArrow: key = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        default:
+            if let number = Self.functionKeys[Int(keyCode)], let scalar = UnicodeScalar(NSF1FunctionKey + number - 1) {
+                key = String(scalar)
+            } else {
+                let symbols: Set<Character> = ["⌃", "⌥", "⇧", "⌘"]
+                guard let last = display.filter({ !symbols.contains($0) }).lowercased().first else { return nil }
+                key = String(last)
+            }
+        }
+        return (key, flags)
+    }
+
     private func has(_ flag: UInt32) -> Bool { modifiers & flag != 0 }
 
     private static let functionKeys: [Int: Int] = [
@@ -123,11 +151,13 @@ final class HotKeyCenter {
     @ObservationIgnored private unowned let app: AppModel
     @ObservationIgnored private var registered: [HotKeyCommand: EventHotKeyRef] = [:]
     @ObservationIgnored private var handler: EventHandlerRef?
-    @ObservationIgnored private var cachedCombos: (data: Data, combos: [HotKeyCommand: KeyCombo])?
+    @ObservationIgnored private var loadedCombos: [HotKeyCommand: KeyCombo]?
+    @ObservationIgnored private var cachedShortcuts: (revision: Int, terminalPath: String, map: [MenuAction: KeyboardShortcut])?
+    @ObservationIgnored private var cachedAppKitShortcuts: (revision: Int, terminalPath: String, map: [MenuAction: (key: String, modifiers: NSEvent.ModifierFlags)])?
     /// Shortcuts macOS refused, usually because another app already uses them.
     private(set) var unavailable: Set<HotKeyCommand> = []
-    /// Bumped when the shortcuts change, so views showing `combos` refresh.
-    private var revision = 0
+    /// Bumped when the shortcuts change, so views and menus showing `combos` refresh.
+    private(set) var revision = 0
 
     init(app: AppModel) {
         self.app = app
@@ -136,21 +166,56 @@ final class HotKeyCenter {
     var combos: [HotKeyCommand: KeyCombo] {
         get {
             _ = revision
-            guard let data = UserDefaults.standard.data(forKey: Self.defaultsKey) else { return [:] }
-            if let cachedCombos, cachedCombos.data == data { return cachedCombos.combos }
-            let stored = (try? JSONDecoder().decode([String: KeyCombo].self, from: data)) ?? [:]
-            let combos = Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in HotKeyCommand(rawValue: key).map { ($0, value) } })
-            cachedCombos = (data, combos)
+            if let loadedCombos { return loadedCombos }
+            let combos: [HotKeyCommand: KeyCombo]
+            if let data = UserDefaults.standard.data(forKey: Self.defaultsKey) {
+                let stored = (try? JSONDecoder().decode([String: KeyCombo].self, from: data)) ?? [:]
+                combos = Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in HotKeyCommand(rawValue: key).map { ($0, value) } })
+            } else {
+                combos = [:]
+            }
+            loadedCombos = combos
             return combos
         }
         set {
+            guard newValue != loadedCombos else { return }
+            loadedCombos = newValue
+            cachedShortcuts = nil
+            cachedAppKitShortcuts = nil
             let stored = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) })
             let data = try? JSONEncoder().encode(stored)
-            cachedCombos = data.map { ($0, newValue) }
             UserDefaults.standard.set(data, forKey: Self.defaultsKey)
             revision += 1
             registerAll()
         }
+    }
+
+    /// Cached SwiftUI shortcuts keyed by action for Finder Selection menus.
+    func keyboardShortcuts(terminal: AppRef) -> [MenuAction: KeyboardShortcut] {
+        let currentRevision = revision
+        if let cachedShortcuts, cachedShortcuts.revision == currentRevision, cachedShortcuts.terminalPath == terminal.path {
+            return cachedShortcuts.map
+        }
+        let map: [MenuAction: KeyboardShortcut] = Dictionary(uniqueKeysWithValues: combos.compactMap { command, combo in
+            guard let action = command.action(terminal: terminal), let shortcut = combo.keyboardShortcut else { return nil }
+            return (action, shortcut)
+        })
+        cachedShortcuts = (currentRevision, terminal.path, map)
+        return map
+    }
+
+    /// Cached AppKit shortcuts keyed by action for the native status bar submenu.
+    func appKitShortcuts(terminal: AppRef) -> [MenuAction: (key: String, modifiers: NSEvent.ModifierFlags)] {
+        let currentRevision = revision
+        if let cachedAppKitShortcuts, cachedAppKitShortcuts.revision == currentRevision, cachedAppKitShortcuts.terminalPath == terminal.path {
+            return cachedAppKitShortcuts.map
+        }
+        let map: [MenuAction: (key: String, modifiers: NSEvent.ModifierFlags)] = Dictionary(uniqueKeysWithValues: combos.compactMap { command, combo in
+            guard let action = command.action(terminal: terminal), let shortcut = combo.appKitKeyEquivalent else { return nil }
+            return (action, shortcut)
+        })
+        cachedAppKitShortcuts = (currentRevision, terminal.path, map)
+        return map
     }
 
     func registerAll() {
@@ -191,7 +256,8 @@ final class HotKeyCenter {
             app.showMain()
             return
         }
-        app.runOnFinderSelection(command.action(terminal: ConfigPublisher.selectedTerminal()), title: command.title)
+        let terminal = app.publisher.currentContext().terminal
+        app.runOnFinderSelection(command.action(terminal: terminal), title: command.title)
     }
 }
 

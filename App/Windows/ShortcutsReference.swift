@@ -8,7 +8,7 @@ struct ShortcutsReference: View {
         var id: String { title }
     }
 
-    private let groups: [Group] = [
+    private static let groups: [Group] = [
         Group(title: "Anywhere in RightClickEntries", rows: [
             ("Settings", "⌘,"), ("New Rule", "⌘N"), ("Add Template Files", "⌥⌘N"),
             ("Undo or Redo the latest change", "⌘Z  ⇧⌘Z"), ("Undo or Redo a file operation", "⌥⌘Z  ⌥⇧⌘Z"),
@@ -39,7 +39,7 @@ struct ShortcutsReference: View {
 
     var body: some View {
         Form {
-            ForEach(groups) { group in
+            ForEach(Self.groups) { group in
                 Section {
                     ForEach(group.rows, id: \.0) { row in
                         LabeledContent(row.0) {

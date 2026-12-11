@@ -17,6 +17,12 @@ struct MenuBarCommands: Commands {
             }
         }
 
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { app?.showSettings() }
+                .keyboardShortcut(",")
+                .disabled(app == nil)
+        }
+
         if let app { menus(for: app) }
     }
 
@@ -28,11 +34,6 @@ struct MenuBarCommands: Commands {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton(updates: app.updates)
             }
-        }
-
-        CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { app.showSettings() }
-                .keyboardShortcut(",")
         }
 
         // MARK: Edit
@@ -64,7 +65,7 @@ struct MenuBarCommands: Commands {
 
         // The same Rule menu in every section, dimmed outside Finder Menu; the other sections'
         // commands are in File, Edit, View and Help, which keep their items too.
-        CommandMenu(app.keyWindowMenu?.title ?? "Rule") {
+        CommandMenu(app.fifthMenuTitle) {
             FifthMenuItems(app: app)
         }
 
@@ -224,7 +225,7 @@ private struct ScriptOptionCommands: View {
     var body: some View {
         let selected = app.section == .scripts
             && app.scriptSelection.map { !app.scriptOptions.isChangingFile($0) } == true
-        let manifest = app.scriptSelection.flatMap { app.scriptOptions.draft(for: $0) }
+        let manifest = app.scriptSelection.flatMap { app.scriptOptions.liveManifest(for: $0) }
             ?? app.menuEditor.context.scripts.first { $0.url == app.scriptSelection }?.manifest
         let always = manifest?.showOutput == true
         Button("Choose Script Icon…") { app.request(.chooseIcon, in: .scripts) }.disabled(!selected)
@@ -378,7 +379,7 @@ private struct ViewMenuItems: View {
     let app: AppModel
     /// The Finder Menu editor's preview is on screen, so its controls apply.
     private var previewShown: Bool {
-        app.section == .menu && app.keyWindowMenu == nil && app.showsMenuPreview && app.menuEditor.previewFits
+        app.section == .menu && !app.hasKeyWindowMenu && app.showsMenuPreview && app.menuEditor.previewFits
     }
 
     var body: some View {
@@ -394,7 +395,7 @@ private struct ViewMenuItems: View {
         Divider()
         Button(app.showsMenuPreview && app.menuEditor.previewFits ? "Hide Menu Preview" : "Show Menu Preview") { app.showsMenuPreview.toggle() }
             .keyboardShortcut("p", modifiers: [.command, .option])
-            .disabled(app.section != .menu || app.keyWindowMenu != nil || !app.menuEditor.previewFits)
+            .disabled(app.section != .menu || app.hasKeyWindowMenu || !app.menuEditor.previewFits)
         // The preview's own controls, so they can be found from the menu bar too.
         DimmableMenu("Preview Selection", enabled: previewShown) {
             ForEach(MenuEditorModel.builtInSamples, id: \.self) { path in
@@ -426,7 +427,7 @@ private struct ViewMenuItems: View {
             app.showSetup()
         }
         // A command window's own ⌘R (Scan Again, Compare Again) wins while it's in front.
-        .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut("r") : nil)
+        .keyboardShortcut(!app.hasKeyWindowMenu ? KeyboardShortcut("r") : nil)
         // Setup's Fix buttons, for whatever needs attention.
         let fixes = app.health.checks.compactMap { check in check.fix.map { (check.title, $0) } }
         DimmableMenu("Fix Setup", enabled: !fixes.isEmpty) {
@@ -442,7 +443,7 @@ private struct ViewMenuItems: View {
         let stoppable = app.jobs.jobs.first(where: \.canStop)
         Button(stoppable.map { "Stop \($0.title)" } ?? "Stop") { stoppable?.cancel.cancel() }
             .disabled(stoppable == nil)
-            .keyboardShortcut(app.keyWindowMenu == nil ? KeyboardShortcut(".") : nil)
+            .keyboardShortcut(!app.hasKeyWindowMenu ? KeyboardShortcut(".") : nil)
         // Every operation that can stop, each on its own (the progress window's Stop buttons).
         DimmableMenu("Stop Operation", enabled: app.jobs.jobs.contains(where: \.canStop)) {
             ForEach(app.jobs.jobs) { job in
@@ -461,8 +462,10 @@ private struct FifthMenuItems: View {
     let app: AppModel
 
     var body: some View {
-        if let menu = app.keyWindowMenu {
-            WindowMenuItems(items: menu.items)
+        let _ = app.keyWindowMenuToken
+        if app.hasKeyWindowMenu {
+            WindowMenuItems(items: app.keyWindowMenuItems)
+                .id(app.keyWindowMenuToken)
         } else {
             RuleCommands(app: app, editor: app.menuEditor)
         }

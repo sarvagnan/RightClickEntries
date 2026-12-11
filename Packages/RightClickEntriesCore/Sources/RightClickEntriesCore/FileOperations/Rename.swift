@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import Synchronization
 
 public enum RenameTarget: String, Codable, CaseIterable, Sendable {
     case name, fileExtension, both
@@ -104,12 +106,46 @@ public struct RenameInput: Equatable, Sendable {
         self.modified = modified
     }
 
+    private init(normalizedURL: URL, isDirectory: Bool, created: Date?, modified: Date?) {
+        self.url = normalizedURL
+        self.isDirectory = isDirectory
+        self.created = created
+        self.modified = modified
+    }
+
     /// Reads the dates rules can use.
     public static func read(_ url: URL) -> RenameInput {
-        let values = try? URL(filePath: PathFormat.posixPath(url))
-            .resourceValues(forKeys: [.isDirectoryKey, .creationDateKey, .contentModificationDateKey])
-        return RenameInput(url: url, isDirectory: values?.isDirectory, created: values?.creationDate,
-                           modified: values?.contentModificationDate)
+        let path = FileAttributes.fastPosixPath(url)
+        let normalized = URL(filePath: path)
+        var st = stat()
+        if stat(path, &st) == 0 || lstat(path, &st) == 0 {
+            return RenameInput(normalizedURL: normalized,
+                               isDirectory: (st.st_mode & S_IFMT) == S_IFDIR,
+                               created: FileAttributes.date(from: st.st_birthtimespec),
+                               modified: FileAttributes.date(from: st.st_mtimespec))
+        }
+        return RenameInput(normalizedURL: normalized, isDirectory: url.hasDirectoryPath, created: nil, modified: nil)
+    }
+
+    /// Reads a batch of inputs in order, using a bounded worker pool for large selections.
+    public static func read(_ urls: [URL]) -> [RenameInput] {
+        guard urls.count > 32 else { return urls.map { read($0) } }
+        let workers = ParallelWork.workerCount(for: urls.count)
+        let slices = Mutex<[[RenameInput]]>(Array(repeating: [], count: workers))
+        ParallelWork.runChunks(count: urls.count) { worker, range in
+            var local: [RenameInput] = []
+            local.reserveCapacity(range.count)
+            for index in range {
+                local.append(read(urls[index]))
+            }
+            slices.withLock { $0[worker] = local }
+        }
+        var combined: [RenameInput] = []
+        combined.reserveCapacity(urls.count)
+        slices.withLock { all in
+            for slice in all { combined.append(contentsOf: slice) }
+        }
+        return combined
     }
 
     public var name: String { url.lastPathComponent }
@@ -152,7 +188,7 @@ public struct RenamePlan: Equatable, Sendable {
     public init(items: [Item]) { self.items = items }
 
     public var changes: [Item] { items.filter(\.isChange) }
-    public var canApply: Bool { !changes.isEmpty && items.allSatisfy { $0.issue == nil } }
+    public var canApply: Bool { items.contains(where: \.isChange) && items.allSatisfy { $0.issue == nil } }
 }
 
 public enum Renamer {
@@ -169,60 +205,190 @@ public enum Renamer {
                             caseSensitive: Bool = false, checkCancellation: () throws -> Void,
                             exists: (URL) -> Bool) rethrows -> RenamePlan {
         try checkCancellation()
-        let prepared = Result { try rules.map { try prepare($0, now: now) } }
-        var items = try inputs.enumerated().map { index, input -> RenamePlan.Item in
+        let preparedRules: [PreparedRule]?
+        let prepareIssue: RenameIssue?
+        do {
+            preparedRules = try rules.map { try prepare($0, now: now) }
+            prepareIssue = nil
+        } catch let issue as RenameIssue {
+            preparedRules = nil
+            prepareIssue = issue
+        } catch {
+            preparedRules = nil
+            prepareIssue = .badPattern("\(error)")
+        }
+
+        let count = inputs.count
+        var items: [RenamePlan.Item] = []
+        items.reserveCapacity(count)
+        var folderPaths: [String] = []
+        folderPaths.reserveCapacity(count)
+        var sourceNames: [String] = []
+        sourceNames.reserveCapacity(count)
+        var isChanged: [Bool] = []
+        isChanged.reserveCapacity(count)
+
+        for index in 0..<count {
             try checkCancellation()
-            do {
-                let name = newName(for: input, index: index, prepared: try prepared.get())
-                return RenamePlan.Item(id: index, source: input.url, newName: name, issue: validate(name))
-            } catch let issue as RenameIssue {
-                return RenamePlan.Item(id: index, source: input.url, newName: input.name, issue: issue)
-            } catch {
-                return RenamePlan.Item(id: index, source: input.url, newName: input.name, issue: .badPattern("\(error)"))
+            let input = inputs[index]
+            let fullPath = input.url.path(percentEncoded: false)
+            let (folderPath, sourceName) = splitParentAndName(fullPath)
+            folderPaths.append(folderPath)
+            sourceNames.append(sourceName)
+            if let preparedRules {
+                let name = newName(for: input, name: sourceName, index: index, prepared: preparedRules)
+                let issue = validate(name)
+                items.append(RenamePlan.Item(id: index, source: input.url, newName: name, issue: issue))
+                isChanged.append(name != sourceName)
+            } else {
+                items.append(RenamePlan.Item(id: index, source: input.url, newName: sourceName, issue: prepareIssue))
+                isChanged.append(false)
             }
         }
 
-        func key(_ url: URL) -> String {
-            let path = url.path(percentEncoded: false).precomposedStringWithCanonicalMapping
-            return caseSensitive ? path : path.lowercased()
+        struct PathKey: Hashable {
+            var folderID: Int
+            var name: String
         }
+
+        // Map each unique normalized parent folder to a compact Int ID so keys don't allocate full paths.
+        var folderKeyToID: [String: Int] = [:]
+        var rawFolderToID: [String: Int] = [:]
+        var nextFolderID = 1
+        var lastFolderPath = ""
+        var lastFolderID = 0
+        var hasLastFolder = false
+
+        func folderID(for folderPath: String) -> Int {
+            if hasLastFolder, folderPath == lastFolderPath { return lastFolderID }
+            let id: Int
+            if let cached = rawFolderToID[folderPath] {
+                id = cached
+            } else {
+                let normalizedFolder = folderPath == "/" || folderPath.isEmpty
+                    ? "/"
+                    : normalizeKey(folderPath, caseSensitive: caseSensitive)
+                if let existing = folderKeyToID[normalizedFolder] {
+                    id = existing
+                } else {
+                    id = nextFolderID
+                    nextFolderID += 1
+                    folderKeyToID[normalizedFolder] = id
+                }
+                rawFolderToID[folderPath] = id
+            }
+            lastFolderPath = folderPath
+            lastFolderID = id
+            hasLastFolder = true
+            return id
+        }
+
         // Count destinations and collect the places that will free up.
-        var counts: [String: Int] = [:]
-        var leaving: Set<String> = []
-        for item in items {
+        var counts = [PathKey: Int](minimumCapacity: count)
+        var leaving = Set<PathKey>(minimumCapacity: count)
+        var destKeys: [PathKey] = []
+        destKeys.reserveCapacity(count)
+        var srcKeys: [PathKey] = []
+        srcKeys.reserveCapacity(count)
+
+        for index in 0..<count {
             try checkCancellation()
-            counts[key(item.destination), default: 0] += 1
-            if item.isChange { leaving.insert(key(item.source)) }
+            let item = items[index]
+            let fID = folderID(for: folderPaths[index])
+            let destKey: PathKey
+            if item.issue == nil {
+                destKey = PathKey(folderID: fID, name: normalizeKey(item.newName, caseSensitive: caseSensitive))
+            } else {
+                // Invalid names may resolve to another folder (e.g., "..", "a/b"); key by resolved parent + name.
+                let (destFolder, destName) = splitParentAndName(item.destination.path(percentEncoded: false))
+                destKey = PathKey(folderID: folderID(for: destFolder),
+                                  name: normalizeKey(destName, caseSensitive: caseSensitive))
+            }
+            destKeys.append(destKey)
+            counts[destKey, default: 0] += 1
+            if isChanged[index] {
+                let srcKey = PathKey(folderID: fID, name: normalizeKey(sourceNames[index], caseSensitive: caseSensitive))
+                srcKeys.append(srcKey)
+                leaving.insert(srcKey)
+            } else {
+                srcKeys.append(PathKey(folderID: 0, name: ""))
+            }
         }
-        for index in items.indices {
+
+        for index in 0..<count {
             try checkCancellation()
-            guard items[index].issue == nil && items[index].isChange else { continue }
-            let destination = items[index].destination
-            let destinationKey = key(destination)
+            guard items[index].issue == nil, isChanged[index] else { continue }
+            let destinationKey = destKeys[index]
             if counts[destinationKey, default: 0] > 1 {
                 items[index].issue = .duplicate
-            } else if destinationKey != key(items[index].source), !leaving.contains(destinationKey), exists(destination) {
-                items[index].issue = .exists
+            } else if destinationKey != srcKeys[index], !leaving.contains(destinationKey) {
+                let folder = folderPaths[index]
+                let destPath = folder == "/" || folder.isEmpty ? "/" + items[index].newName : folder + "/" + items[index].newName
+                if exists(URL(filePath: destPath)) {
+                    items[index].issue = .exists
+                }
             }
         }
         return RenamePlan(items: items)
     }
 
+    private static func splitParentAndName(_ path: String) -> (folder: String, name: String) {
+        if path == "/" { return ("", "/") }
+        let utf8 = path.utf8
+        var index = utf8.endIndex
+        while index > utf8.startIndex {
+            index = utf8.index(before: index)
+            if utf8[index] == 0x2F {  // '/'
+                let nameStart = utf8.index(after: index)
+                let folder = index == utf8.startIndex ? "/" : String(path[..<index])
+                return (folder, String(path[nameStart...]))
+            }
+        }
+        return ("", path)
+    }
+
+    private static func normalizeKey(_ text: String, caseSensitive: Bool) -> String {
+        var isASCII = true
+        var hasUpperASCII = false
+        for byte in text.utf8 {
+            if byte >= 0x80 {
+                isASCII = false
+                break
+            }
+            if !caseSensitive, byte >= 65 && byte <= 90 {
+                hasUpperASCII = true
+            }
+        }
+        if isASCII {
+            if caseSensitive || !hasUpperASCII { return text }
+            return String(unsafeUninitializedCapacity: text.utf8.count) { buffer in
+                var i = 0
+                for byte in text.utf8 {
+                    buffer[i] = (byte >= 65 && byte <= 90) ? (byte &+ 32) : byte
+                    i += 1
+                }
+                return i
+            }
+        }
+        let precomposed = text.precomposedStringWithCanonicalMapping
+        return caseSensitive ? precomposed : precomposed.lowercased()
+    }
+
     static func validate(_ name: String) -> RenameIssue? {
         if name.isEmpty || name == "." || name == ".." { return .empty }
-        if name.contains("/") { return .slash }
+        if name.utf8.contains(0x2F) { return .slash }
         if name.utf8.count > 255 { return .tooLong }
         return nil
     }
 
     public static func newName(for input: RenameInput, index: Int, rules: [RenameRule], now: Date) throws -> String {
-        newName(for: input, index: index, prepared: try rules.map { try prepare($0, now: now) })
+        newName(for: input, name: input.name, index: index, prepared: try rules.map { try prepare($0, now: now) })
     }
 
     private typealias PreparedRule = (inout NameParts, RenameInput, Int) -> Void
 
-    private static func newName(for input: RenameInput, index: Int, prepared: [PreparedRule]) -> String {
-        var parts = NameParts(input.name, isDirectory: input.isDirectory)
+    private static func newName(for input: RenameInput, name: String, index: Int, prepared: [PreparedRule]) -> String {
+        var parts = NameParts(name, isDirectory: input.isDirectory)
         for apply in prepared { apply(&parts, input, index) }
         return parts.full
     }
@@ -234,9 +400,56 @@ public enum Renamer {
 
         init(_ name: String, isDirectory: Bool) {
             self.isDirectory = isDirectory
-            let ext = isDirectory ? "" : (name as NSString).pathExtension
-            self.ext = ext
-            base = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
+            guard !isDirectory, !name.isEmpty else {
+                self.base = name
+                self.ext = ""
+                return
+            }
+            let utf8 = name.utf8
+            // Fall back to NSString if the name contains slashes (rare invalid-name edge case).
+            if utf8.contains(0x2F) {
+                let ext = (name as NSString).pathExtension
+                self.ext = ext
+                self.base = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
+                return
+            }
+            // Match NSString.pathExtension: find last '.', require non-empty tail and at least one non-'.' before it.
+            var dotIndex: String.UTF8View.Index?
+            var cursor = utf8.endIndex
+            while cursor > utf8.startIndex {
+                cursor = utf8.index(before: cursor)
+                if utf8[cursor] == 0x2E {  // '.'
+                    dotIndex = cursor
+                    break
+                }
+            }
+            guard let dot = dotIndex else {
+                self.base = name
+                self.ext = ""
+                return
+            }
+            let afterDot = utf8.index(after: dot)
+            guard afterDot < utf8.endIndex else {
+                self.base = name
+                self.ext = ""
+                return
+            }
+            var hasNonDotBefore = false
+            var check = utf8.startIndex
+            while check < dot {
+                if utf8[check] != 0x2E {
+                    hasNonDotBefore = true
+                    break
+                }
+                check = utf8.index(after: check)
+            }
+            if hasNonDotBefore {
+                self.base = String(name[..<dot])
+                self.ext = String(name[afterDot...])
+            } else {
+                self.base = name
+                self.ext = ""
+            }
         }
 
         var full: String { ext.isEmpty ? base : "\(base).\(ext)" }
@@ -253,6 +466,103 @@ public enum Renamer {
                 ext = reparsed.ext
             }
         }
+    }
+
+    private static func trimAndCollapseWhitespace(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        let utf8 = text.utf8
+        var isASCII = true
+        var needsCollapse = false
+        var prevWasSpace = false
+        var firstByte: UInt8 = 0
+        var lastByte: UInt8 = 0
+        var seenAny = false
+        for byte in utf8 {
+            if byte >= 0x80 {
+                isASCII = false
+                break
+            }
+            if !seenAny {
+                firstByte = byte
+                seenAny = true
+            }
+            lastByte = byte
+            let isSpace = byte == 0x20 || (byte >= 0x09 && byte <= 0x0D)
+            if isSpace && prevWasSpace { needsCollapse = true }
+            prevWasSpace = isSpace
+        }
+        if isASCII {
+            let trimLeading = firstByte == 0x20 || firstByte == 0x09
+            let trimTrailing = lastByte == 0x20 || lastByte == 0x09
+            if !trimLeading && !trimTrailing && !needsCollapse { return text }
+            var start = utf8.startIndex
+            var end = utf8.endIndex
+            while start < end, utf8[start] == 0x20 || utf8[start] == 0x09 {
+                start = utf8.index(after: start)
+            }
+            while end > start {
+                let prev = utf8.index(before: end)
+                if utf8[prev] == 0x20 || utf8[prev] == 0x09 {
+                    end = prev
+                } else {
+                    break
+                }
+            }
+            if start == end { return "" }
+            if !needsCollapse { return String(text[start..<end]) }
+            var out: [UInt8] = []
+            out.reserveCapacity(utf8.distance(from: start, to: end))
+            var index = start
+            while index < end {
+                let byte = utf8[index]
+                let isSpace = byte == 0x20 || (byte >= 0x09 && byte <= 0x0D)
+                if isSpace {
+                    var next = utf8.index(after: index)
+                    var runLength = 1
+                    while next < end {
+                        let nextByte = utf8[next]
+                        if nextByte == 0x20 || (nextByte >= 0x09 && nextByte <= 0x0D) {
+                            runLength += 1
+                            next = utf8.index(after: next)
+                        } else {
+                            break
+                        }
+                    }
+                    out.append(runLength >= 2 ? 0x20 : byte)
+                    index = next
+                } else {
+                    out.append(byte)
+                    index = utf8.index(after: index)
+                }
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        var out = ""
+        out.reserveCapacity(trimmed.utf8.count)
+        let scalars = trimmed.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            if scalar.properties.isWhitespace {
+                var next = scalars.index(after: index)
+                var runLength = 1
+                while next < scalars.endIndex, scalars[next].properties.isWhitespace {
+                    runLength += 1
+                    next = scalars.index(after: next)
+                }
+                if runLength >= 2 {
+                    out.append(" ")
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+                index = next
+            } else {
+                out.unicodeScalars.append(scalar)
+                index = scalars.index(after: index)
+            }
+        }
+        return out
     }
 
     /// Builds the regexes and date formatters once per plan, outside the per-file loop.
@@ -293,11 +603,8 @@ public enum Renamer {
             return { parts, _, _ in parts.edit(target) { change($0, to: textCase) } }
 
         case .trimWhitespace:
-            let repeated = try NSRegularExpression(pattern: #"\s{2,}"#)
             return { parts, _, _ in
-                let trimmed = parts.base.trimmingCharacters(in: .whitespaces)
-                parts.base = repeated.stringByReplacingMatches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed),
-                                                               withTemplate: " ")
+                parts.base = trimAndCollapseWhitespace(parts.base)
             }
 
         case let .sequence(start, step, padding, separator, position):
@@ -332,6 +639,9 @@ public enum Renamer {
 
     static func replace(_ find: String, with replacement: String, in text: String, caseSensitive: Bool,
                         occurrence: Occurrence) -> String {
+        if find.utf8.allSatisfy({ $0 < 0x80 }), text.utf8.allSatisfy({ $0 < 0x80 }) {
+            return replaceASCII(find, with: replacement, in: text, caseSensitive: caseSensitive, occurrence: occurrence)
+        }
         let options: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
         switch occurrence {
         case .all:
@@ -340,6 +650,73 @@ public enum Renamer {
             let backwards: String.CompareOptions = occurrence == .last ? [.backwards] : []
             guard let range = text.range(of: find, options: options.union(backwards)) else { return text }
             return text.replacingCharacters(in: range, with: replacement)
+        }
+    }
+
+    private static func asciiLower(_ byte: UInt8) -> UInt8 {
+        (byte >= 65 && byte <= 90) ? (byte &+ 32) : byte
+    }
+
+    private static func replaceASCII(_ find: String, with replacement: String, in text: String,
+                                     caseSensitive: Bool, occurrence: Occurrence) -> String {
+        let needle = caseSensitive ? Array(find.utf8) : find.utf8.map(asciiLower)
+        let needleCount = needle.count
+        let hay = Array(text.utf8)
+        let hayCount = hay.count
+        guard needleCount > 0, hayCount >= needleCount else { return text }
+
+        func matches(at start: Int) -> Bool {
+            if caseSensitive {
+                for j in 0..<needleCount where hay[start + j] != needle[j] { return false }
+            } else {
+                for j in 0..<needleCount where asciiLower(hay[start + j]) != needle[j] { return false }
+            }
+            return true
+        }
+
+        let repl = Array(replacement.utf8)
+        switch occurrence {
+        case .first:
+            for i in 0...(hayCount - needleCount) where matches(at: i) {
+                var out: [UInt8] = []
+                out.reserveCapacity(hayCount - needleCount + repl.count)
+                out.append(contentsOf: hay[0..<i])
+                out.append(contentsOf: repl)
+                out.append(contentsOf: hay[(i + needleCount)..<hayCount])
+                return String(decoding: out, as: UTF8.self)
+            }
+            return text
+        case .last:
+            for i in stride(from: hayCount - needleCount, through: 0, by: -1) where matches(at: i) {
+                var out: [UInt8] = []
+                out.reserveCapacity(hayCount - needleCount + repl.count)
+                out.append(contentsOf: hay[0..<i])
+                out.append(contentsOf: repl)
+                out.append(contentsOf: hay[(i + needleCount)..<hayCount])
+                return String(decoding: out, as: UTF8.self)
+            }
+            return text
+        case .all:
+            var out: [UInt8] = []
+            var cursor = 0
+            var matched = false
+            while cursor <= hayCount - needleCount {
+                if matches(at: cursor) {
+                    if !matched {
+                        out.reserveCapacity(hayCount)
+                        out.append(contentsOf: hay[0..<cursor])
+                        matched = true
+                    }
+                    out.append(contentsOf: repl)
+                    cursor += needleCount
+                } else {
+                    if matched { out.append(hay[cursor]) }
+                    cursor += 1
+                }
+            }
+            guard matched else { return text }
+            if cursor < hayCount { out.append(contentsOf: hay[cursor..<hayCount]) }
+            return String(decoding: out, as: UTF8.self)
         }
     }
 

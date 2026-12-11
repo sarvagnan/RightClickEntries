@@ -21,8 +21,17 @@ struct TemplatesPane: View {
         let name: String
     }
 
+    private struct TemplateEntry: Identifiable, Equatable {
+        let name: String
+        let stem: String
+        let ext: String
+        let url: URL
+        var id: String { name }
+    }
+
     let app: AppModel
     @State private var names: [String] = []
+    @State private var entries: [TemplateEntry] = []
     @State private var lastDiskReloadRevision: Int?
     @State private var renaming: String? {
         didSet { app.templateRenaming = renaming != nil }
@@ -68,9 +77,8 @@ struct TemplatesPane: View {
         added = []
     }
     /// Kept between launches with the anchor, so a multiple selection comes back whole.
-    @State private var added: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "templateExtraSelection") ?? []) {
-        didSet { UserDefaults.standard.set(Array(added), forKey: "templateExtraSelection") }
-    }
+    @State private var added: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "templateExtraSelection") ?? [])
+    @State private var saveAddedTask: Task<Void, Never>?
     /// The moving end of a ⇧-arrow selection (the anchor is `selection`).
     @State private var cursor: String?
     /// Every selected template, in grid order.
@@ -101,10 +109,51 @@ struct TemplatesPane: View {
     }
 
     var body: some View {
+        let _ = editorPath
+        let editorName = Editing.editorName
+        let emphasizedSelection = windowIsKey && gridFocused
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 116, maximum: 140), spacing: 14)], spacing: 14) {
-                ForEach(names, id: \.self) { name in
-                    tile(name)
+                ForEach(entries) { entry in
+                    let isSelected = selection == entry.name || added.contains(entry.name)
+                    if renaming == entry.name {
+                        renamingTile(entry, selected: isSelected)
+                    } else {
+                        TemplateTile(entry: entry, isSelected: isSelected,
+                                     emphasized: isSelected && emphasizedSelection,
+                                     editorName: editorName,
+                                     onTap: {
+                                         guard renaming != entry.name, commitRename() else { return }
+                                         click(entry.name)
+                                         gridFocused = true
+                                     },
+                                     onDoubleTap: { Editing.open(entry.url) },
+                                     onSelect: { selection = entry.name },
+                                     onToggleSelection: {
+                                         selectionRevision += 1
+                                         if selection == nil {
+                                             selection = entry.name
+                                         } else if added.contains(entry.name) {
+                                             added.remove(entry.name)
+                                         } else if selection != entry.name {
+                                             added.insert(entry.name)
+                                         }
+                                     },
+                                     onOpen: { Editing.open(entry.url) },
+                                     onRename: { startRename(entry.name) },
+                                     onDuplicate: { duplicate(entry.name) },
+                                     onReveal: { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) },
+                                     onTrash: { trash([entry.name]) },
+                                     contextGroup: {
+                                         let currentlySelected = selection == entry.name || added.contains(entry.name)
+                                         return currentlySelected && selectedNames.count > 1 ? selectedNames : [entry.name]
+                                     },
+                                     onRevealGroup: { group in
+                                         NSWorkspace.shared.activateFileViewerSelecting(group.map { folder.appending(path: $0) })
+                                     },
+                                     onTrashGroup: { trash($0) })
+                            .equatable()
+                    }
                 }
                 ForEach(pending) { item in
                     pendingTile(item.name)
@@ -184,12 +233,32 @@ struct TemplatesPane: View {
                 handle(app.paneRequest)
             } else if wasActive {
                 finishRename()
+                flushSaveAdded()
             }
         }
         // Closing the window ends the pane.
-        .onDisappear { finishRename() }
-        .onChange(of: app.publisher.revision) { reloadPublishedNames() }
+        .onDisappear {
+            finishRename()
+            flushSaveAdded()
+        }
+        .onChange(of: added) { scheduleSaveAdded() }
+        .onChange(of: app.publisher.templatesRevision) { reloadPublishedNames() }
         .onChange(of: app.paneFiles.changesInProgress) { reloadPublishedNames() }
+    }
+
+    private func scheduleSaveAdded() {
+        saveAddedTask?.cancel()
+        saveAddedTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            flushSaveAdded()
+        }
+    }
+
+    private func flushSaveAdded() {
+        saveAddedTask?.cancel()
+        saveAddedTask = nil
+        UserDefaults.standard.set(Array(added), forKey: "templateExtraSelection")
     }
 
     /// Resumes a rename that was still being typed when the window closed, or that couldn't
@@ -253,78 +322,117 @@ struct TemplatesPane: View {
         }
     }
 
-    private func tile(_ name: String) -> some View {
-        let url = folder.appending(path: name)
-        let selected = selection == name || added.contains(name)
-        return VStack(spacing: 6) {
-            FileIcon(url: url, size: 56)
-            if renaming == name {
-                // A visible label while the field is filled (the prompt disappears once typed in).
-                Text("Template name").font(.caption).foregroundStyle(Color.secondaryText)
-                TextField("Name", text: $newName, prompt: .hint("Name"))
+    private func renamingTile(_ entry: TemplateEntry, selected: Bool) -> some View {
+        VStack(spacing: 6) {
+            FileIcon(url: entry.url, size: 56)
+            // A visible label while the field is filled (the prompt disappears once typed in).
+            Text("Template name").font(.caption).foregroundStyle(Color.secondaryText)
+            TextField("Name", text: $newName, prompt: .hint("Name"))
+                .multilineTextAlignment(.center)
+                .disabled(renameInFlight)
+                .accessibilityLabel("Name of the \(entry.stem) template")
+                .onSubmit { commitRename() }
+                .onExitCommand { cancelRename() }
+                .onChange(of: newName) { renameProblem = nil }
+            if let renameProblem {
+                Text(renameProblem)
+                    .font(.caption).foregroundStyle(Color.dangerText)
                     .multilineTextAlignment(.center)
-                    .disabled(renameInFlight)
-                    .accessibilityLabel("Name of the \((name as NSString).deletingPathExtension) template")
-                    .onSubmit { commitRename() }
-                    .onExitCommand { cancelRename() }
-                    .onChange(of: newName) { renameProblem = nil }
-                if let renameProblem {
-                    Text(renameProblem)
-                        .font(.caption).foregroundStyle(Color.dangerText)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Text((name as NSString).deletingPathExtension)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 4)
-                    // Like a selected name in Finder: accent while the grid has focus, gray when not.
-                    .background(selected ? (windowIsKey && gridFocused ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)) : .clear,
-                                in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(selected && windowIsKey && gridFocused ? .white : .primary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(url.pathExtension.isEmpty ? "no extension" : ".\(url.pathExtension)")
+            Text(entry.ext.isEmpty ? "no extension" : ".\(entry.ext)")
                 .font(.caption).foregroundStyle(Color.secondaryText)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .selectionBackground(selected, cornerRadius: 10, emphasized: gridFocused)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { Editing.open(url) }
-        .onTapGesture {
-            guard renaming != name, commitRename() else { return }
-            click(name)
-            gridFocused = true
-        }
-        // Drag templates out to put copies of them in Finder or another app.
-        .draggable(containerItemID: name)
-        // One element for VoiceOver: the template's name, whether it's selected, and its actions.
-        // While it's being renamed, its name field is reachable instead.
-        .accessibilityElement(children: renaming == name ? .contain : .ignore)
-        .accessibilityLabel("\((name as NSString).deletingPathExtension), \(url.pathExtension.isEmpty ? "no extension" : url.pathExtension) template")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(entry.stem), \(entry.ext.isEmpty ? "no extension" : entry.ext) template")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { selection = name }
-        .accessibilityAction(named: selected ? "Remove from Selection" : "Add to Selection") {
-            selectionRevision += 1
-            if selection == nil { selection = name } else if added.contains(name) { added.remove(name) } else if selection != name { added.insert(name) }
+    }
+
+    private struct TemplateTile: View, Equatable {
+        let entry: TemplateEntry
+        let isSelected: Bool
+        let emphasized: Bool
+        let editorName: String
+        let onTap: () -> Void
+        let onDoubleTap: () -> Void
+        let onSelect: () -> Void
+        let onToggleSelection: () -> Void
+        let onOpen: () -> Void
+        let onRename: () -> Void
+        let onDuplicate: () -> Void
+        let onReveal: () -> Void
+        let onTrash: () -> Void
+        let contextGroup: () -> [String]
+        let onRevealGroup: ([String]) -> Void
+        let onTrashGroup: ([String]) -> Void
+
+        nonisolated static func == (lhs: TemplateTile, rhs: TemplateTile) -> Bool {
+            lhs.entry == rhs.entry
+                && lhs.isSelected == rhs.isSelected
+                && lhs.emphasized == rhs.emphasized
+                && lhs.editorName == rhs.editorName
         }
-        .accessibilityAction(named: "Open in \(Editing.editorName)") { Editing.open(url) }
-        .accessibilityAction(named: "Rename") { startRename(name) }
-        .accessibilityAction(named: "Duplicate") { duplicate(name) }
-        .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        .accessibilityAction(named: "Move to Trash") { trash([name]) }
-        .contextMenu {
-            // On a template in a multiple selection, the commands that can act on several do.
-            let group = selected && selectedNames.count > 1 ? selectedNames : [name]
-            if group.count == 1 {
-                Button("Open in \(Editing.editorName)") { Editing.open(url) }
-                Button("Rename…") { startRename(name) }
-                Button("Duplicate") { duplicate(name) }
+
+        var body: some View {
+            tileContent
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .selectionBackground(isSelected, cornerRadius: 10, emphasized: emphasized)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2, perform: onDoubleTap)
+                .onTapGesture(perform: onTap)
+                // Drag templates out to put copies of them in Finder or another app.
+                .draggable(containerItemID: entry.name)
+                // One element for VoiceOver: the template's name, whether it's selected, and its actions.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(entry.stem), \(entry.ext.isEmpty ? "no extension" : entry.ext) template")
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { onSelect() }
+                .accessibilityAction(named: isSelected ? "Remove from Selection" : "Add to Selection", onToggleSelection)
+                .accessibilityAction(named: "Open in \(editorName)", onOpen)
+                .accessibilityAction(named: "Rename", onRename)
+                .accessibilityAction(named: "Duplicate", onDuplicate)
+                .accessibilityAction(named: "Show in Finder", onReveal)
+                .accessibilityAction(named: "Move to Trash", onTrash)
+                .contextMenu { contextMenuContent }
+        }
+
+        private var tileContent: some View {
+            let nameBackground: Color = if isSelected {
+                emphasized ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+            } else {
+                .clear
             }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(group.map { folder.appending(path: $0) }) }
+            return VStack(spacing: 6) {
+                FileIcon(url: entry.url, size: 56)
+                Text(entry.stem)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 4)
+                    // Like a selected name in Finder: accent while the grid has focus, gray when not.
+                    .background(nameBackground, in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(isSelected && emphasized ? .white : .primary)
+                Text(entry.ext.isEmpty ? "no extension" : ".\(entry.ext)")
+                    .font(.caption).foregroundStyle(Color.secondaryText)
+            }
+        }
+
+        @ViewBuilder
+        private var contextMenuContent: some View {
+            // On a template in a multiple selection, the commands that can act on several do.
+            let group = contextGroup()
+            if group.count == 1 {
+                Button("Open in \(editorName)", action: onOpen)
+                Button("Rename…", action: onRename)
+                Button("Duplicate", action: onDuplicate)
+            }
+            Button("Show in Finder") { onRevealGroup(group) }
             Divider()
-            Button(group.count == 1 ? "Move to Trash" : "Move \(group.count) Templates to Trash") { trash(group) }
+            Button(group.count == 1 ? "Move to Trash" : "Move \(group.count) Templates to Trash") { onTrashGroup(group) }
         }
     }
 
@@ -364,7 +472,7 @@ struct TemplatesPane: View {
 
     private func reloadPublishedNames() {
         let publishedNames = app.publisher.currentContext().templates
-        guard app.paneFiles.changesInProgress == 0, lastDiskReloadRevision != app.publisher.revision,
+        guard app.paneFiles.changesInProgress == 0, lastDiskReloadRevision != app.publisher.templatesRevision,
               publishedNames != names else { return }
         applyNames(publishedNames)
     }
@@ -383,13 +491,13 @@ struct TemplatesPane: View {
     }
 
     private func reloadFromDisk() async {
-        let revision = app.publisher.revision
+        let revision = app.publisher.templatesRevision
         applyDiskNames(await readNames(), at: revision)
     }
 
     private func applyDiskNames(_ names: [String], at revision: Int) {
         lastDiskReloadRevision = revision
-        if app.paneFiles.changesInProgress == 0, app.publisher.revision != revision {
+        if app.paneFiles.changesInProgress == 0, app.publisher.templatesRevision != revision {
             applyNames(app.publisher.currentContext().templates)
         } else {
             applyNames(names)
@@ -398,6 +506,12 @@ struct TemplatesPane: View {
 
     private func applyNames(_ names: [String]) {
         self.names = names
+        let folder = folder
+        entries = names.map { name in
+            let url = folder.appending(path: name)
+            return TemplateEntry(name: name, stem: (name as NSString).deletingPathExtension,
+                                 ext: url.pathExtension, url: url)
+        }
         if let selection, !names.contains(selection) { selectAutomatically(nil) }
         added.formIntersection(names)
     }
@@ -460,7 +574,7 @@ struct TemplatesPane: View {
                 guard let entry else { return nil }
                 let (inverse, failures) = await Task.detached(priority: .userInitiated) { Undo.reverse(entry) }.value
                 app.publisher.catalogChanged()
-                let revision = app.publisher.revision
+                let revision = app.publisher.templatesRevision
                 let names = await readNames()
                 applyDiskNames(names, at: revision)
                 if selectionRevision == selectionAtStart, let name = select.first(where: names.contains) {
@@ -796,9 +910,12 @@ struct GeneralSettings: View {
                 }
             }
             if let installed {
-                OpenInEditorSection(app: app, known: installed.knownEditors) {
+                OpenInEditorSection(app: app, known: installed.knownEditors, resolvedApps: installed.editors) {
                     // Apps added there are choices for editing scripts too.
-                    self.installed?.editors = ConfigPublisher.installedEditors()
+                    Task {
+                        let editors = await Task.detached(priority: .userInitiated) { ConfigPublisher.installedEditors() }.value
+                        if self.installed?.editors != editors { self.installed?.editors = editors }
+                    }
                 }
             }
             if let installed {
@@ -842,6 +959,19 @@ struct GeneralSettings: View {
         }
     }
 
+    private func setOpensAtLogin(_ on: Bool) {
+        let service = SMAppService.mainApp
+        guard on != (service.status == .enabled) else { return }
+        do {
+            if on { try service.register() } else { try service.unregister() }
+            loginNote = service.status == .requiresApproval
+                ? "Allow RightClickEntries in System Settings ▸ General ▸ Login Items to finish." : nil
+        } catch {
+            loginNote = "Couldn’t change the login item: \(error.localizedDescription) Try again, or add RightClickEntries in System Settings ▸ General ▸ Login Items & Extensions."
+            opensAtLogin = service.status == .enabled
+        }
+    }
+
     /// The Other… item's tag: it opens a panel for any app instead of being chosen.
     private static let other = "\u{0}other"
 
@@ -863,19 +993,6 @@ struct GeneralSettings: View {
             guard let chosen = await ConfigPublisher.chooseApp(prompt: "Choose", message: "Choose the app scripts and templates open in.") else { return }
             if installed?.editors.contains(where: { $0.path == chosen.path }) == false { installed?.editors.append(chosen) }
             editorPath = chosen.path
-        }
-    }
-
-    private func setOpensAtLogin(_ on: Bool) {
-        let service = SMAppService.mainApp
-        guard on != (service.status == .enabled) else { return }
-        do {
-            if on { try service.register() } else { try service.unregister() }
-            loginNote = service.status == .requiresApproval
-                ? "Allow RightClickEntries in System Settings ▸ General ▸ Login Items to finish." : nil
-        } catch {
-            loginNote = "Couldn’t change the login item: \(error.localizedDescription) Try again, or add RightClickEntries in System Settings ▸ General ▸ Login Items & Extensions."
-            opensAtLogin = service.status == .enabled
         }
     }
 }
@@ -903,25 +1020,43 @@ private struct OpenInEditorSection: View {
     let app: AppModel
     /// The known editors on this Mac, in their default order.
     let known: [String]
+    /// Editors already resolved off-main by `GeneralSettings`, used to seed caches without disk I/O.
+    let resolvedApps: [AppRef]
     let changed: () -> Void
     @State private var list = ConfigPublisher.editorList()
     @State private var rows: [Row] = []
+    @State private var appCache: [String: AppRef] = [:]
+    @State private var existsCache: Set<String> = []
+    @State private var activeKnown: [String] = []
     /// The row a dragged app would land beside; "" for the end.
     @State private var dropTarget: String?
     @State private var dragging: String?
     @State private var confirmingReset = false
 
-    private struct Row: Identifiable {
+    private struct Row: Identifiable, Equatable {
         let app: AppRef
         let isOn: Bool
         var id: String { app.path }
     }
 
+    private var activeApps: [AppRef] { rows.filter(\.isOn).map(\.app) }
+
     var body: some View {
         Section {
             Text("Finder’s Open in Editor submenu lists the apps turned on here, in this order. Drag to reorder.")
                 .foregroundStyle(Color.secondaryText)
-            ForEach(rows) { row in rowView(row) }
+            ForEach(rows) { row in
+                let isDropTarget = dropTarget == row.id && dragging != row.id
+                let dropEdge = isDropTarget ? insertionEdge(at: row.id) : .top
+                OpenInEditorRow(row: row, isDropTarget: isDropTarget, dropEdge: dropEdge,
+                                onToggle: { toggle(row.id, isOn: $0) },
+                                onMove: { move(row.id, by: $0) },
+                                onRemove: { remove(row.id) },
+                                onDragStart: { dragging = row.id },
+                                onDrop: { drop($0, before: row.id) },
+                                onTarget: { target(row.id, $0) })
+                    .equatable()
+            }
             HStack {
                 Spacer()
                 Button("Reset") { confirmingReset = true }
@@ -934,52 +1069,77 @@ private struct OpenInEditorSection: View {
         } header: {
             Text("Open in Editor")
         }
-        .onAppear(perform: reload)
-        .onChange(of: known) { reload() }
+        .onAppear(perform: syncFromResolved)
+        .onChange(of: known) { syncFromResolved() }
+        .onChange(of: resolvedApps) { syncFromResolved() }
         .confirmationDialog("Reset Open in Editor?", isPresented: $confirmingReset) {
             Button("Reset", role: .destructive) {
                 list = EditorList()
                 ConfigPublisher.saveEditorList(nil)
-                applied()
+                reload()
+                app.publisher.openInEditorChanged(activeApps)
+                changed()
             }
         } message: {
             Text("The list goes back to the editors found on this Mac, all turned on, in the default order.")
         }
     }
 
-    private func rowView(_ row: Row) -> some View {
-        let name = row.app.name
-        return HStack(spacing: 8) {
-            Image(systemName: "line.3.horizontal")
-                .foregroundStyle(Color.secondaryText)
-                .accessibilityHidden(true)
-            FileIcon(url: URL(filePath: row.app.path), size: 20)
-                .accessibilityHidden(true)
-            Toggle(isOn: Binding(get: { row.isOn }, set: { on in edit { $0.setOn(on, for: row.id, known: known, exists: ConfigPublisher.appExists) } })) {
-                Text(name).foregroundStyle(row.isOn ? Color.primary : Color.secondaryText)
-            }
-            .accessibilityIdentifier("open-in-editor-\(name)")
-            .accessibilityActions {
-                Button("Move Up") { move(row, by: -1) }
-                Button("Move Down") { move(row, by: 1) }
-                Button("Remove") { remove(row) }
-            }
-            Button { remove(row) } label: {
-                Image(systemName: "minus.circle").foregroundStyle(Color.secondaryText)
-            }
-            .buttonStyle(.borderless)
-            .help("Remove \(name) from Open in Editor")
-            .accessibilityLabel("Remove \(name)")
-            .accessibilityIdentifier("open-in-editor-remove-\(name)")
+    private struct OpenInEditorRow: View, Equatable {
+        let row: Row
+        let isDropTarget: Bool
+        let dropEdge: Alignment
+        let onToggle: (Bool) -> Void
+        let onMove: (Int) -> Void
+        let onRemove: () -> Void
+        let onDragStart: () -> Void
+        let onDrop: ([String]) -> Bool
+        let onTarget: (Bool) -> Void
+
+        nonisolated static func == (lhs: OpenInEditorRow, rhs: OpenInEditorRow) -> Bool {
+            lhs.row == rhs.row && lhs.isDropTarget == rhs.isDropTarget && lhs.dropEdge == rhs.dropEdge
         }
-        .overlay(alignment: insertionEdge(at: row.id)) { dropLine(for: row.id) }
-        // A container, so the switch and Remove keep their own identifiers.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("open-in-editor-row-\(name)")
-        .draggable(row.id) {
-            Label(name, systemImage: "line.3.horizontal").padding(4).onAppear { dragging = row.id }
+
+        var body: some View {
+            let name = row.app.name
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal")
+                    .foregroundStyle(Color.secondaryText)
+                    .accessibilityHidden(true)
+                FileIcon(url: URL(filePath: row.app.path), size: 20)
+                    .accessibilityHidden(true)
+                Toggle(isOn: Binding(get: { row.isOn }, set: { onToggle($0) })) {
+                    Text(name).foregroundStyle(row.isOn ? Color.primary : Color.secondaryText)
+                }
+                .accessibilityIdentifier("open-in-editor-\(name)")
+                .accessibilityActions {
+                    Button("Move Up") { onMove(-1) }
+                    Button("Move Down") { onMove(1) }
+                    Button("Remove", action: onRemove)
+                }
+                Button(action: onRemove) {
+                    Image(systemName: "minus.circle").foregroundStyle(Color.secondaryText)
+                }
+                .buttonStyle(.borderless)
+                .help("Remove \(name) from Open in Editor")
+                .accessibilityLabel("Remove \(name)")
+                .accessibilityIdentifier("open-in-editor-remove-\(name)")
+            }
+            .overlay(alignment: dropEdge) {
+                if isDropTarget {
+                    Capsule().fill(Color.accentColor).frame(height: 3)
+                        .offset(y: dropEdge == .top ? -6 : 6)
+                        .accessibilityHidden(true)
+                }
+            }
+            // A container, so the switch and Remove keep their own identifiers.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("open-in-editor-row-\(name)")
+            .draggable(row.id) {
+                Label(name, systemImage: "line.3.horizontal").padding(4).onAppear(perform: onDragStart)
+            }
+            .dropDestination(for: String.self) { paths, _ in onDrop(paths) } isTargeted: { onTarget($0) }
         }
-        .dropDestination(for: String.self) { paths, _ in drop(paths, before: row.id) } isTargeted: { target(row.id, $0) }
     }
 
     /// Where a dragged row would land: above the row, or below it when moving down.
@@ -1014,45 +1174,91 @@ private struct OpenInEditorSection: View {
         if let target, let to = rows.firstIndex(where: { $0.id == target }), from < to {
             before = rows.indices.contains(to + 1) ? rows[to + 1].id : nil
         }
-        edit { $0.move(path, before: before, known: known, exists: ConfigPublisher.appExists) }
+        reorder(path, before: before)
         return true
     }
 
-    private func move(_ row: Row, by offset: Int) {
-        guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
+    private func move(_ id: String, by offset: Int) {
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
         let destination = index + offset
         guard rows.indices.contains(destination) else { return }
         // In front of the row above, or of the one after the row below.
         let target = offset < 0 ? rows[destination].id : rows.indices.contains(destination + 1) ? rows[destination + 1].id : nil
-        edit { $0.move(row.id, before: target, known: known, exists: ConfigPublisher.appExists) }
+        reorder(id, before: target)
     }
 
-    private func remove(_ row: Row) {
-        edit { $0.remove(row.id, known: known, exists: ConfigPublisher.appExists) }
+    private func toggle(_ id: String, isOn: Bool) {
+        guard let index = rows.firstIndex(where: { $0.id == id }), rows[index].isOn != isOn else { return }
+        let cached = existsCache
+        list.setOn(isOn, for: id, known: activeKnown, exists: { cached.contains($0) })
+        rows[index] = Row(app: rows[index].app, isOn: isOn)
+        ConfigPublisher.saveEditorList(list)
+        app.publisher.openInEditorChanged(activeApps)
+    }
+
+    private func reorder(_ path: String, before target: String?) {
+        let cached = existsCache
+        list.move(path, before: target, known: activeKnown, exists: { cached.contains($0) })
+        rebuildRowsFromCache()
+        ConfigPublisher.saveEditorList(list)
+        app.publisher.openInEditorChanged(activeApps)
+    }
+
+    private func remove(_ id: String) {
+        let cached = existsCache
+        list.remove(id, known: activeKnown, exists: { cached.contains($0) })
+        ConfigPublisher.saveEditorList(list)
+        rebuildRowsFromCache()
+        app.publisher.openInEditorChanged(activeApps)
+        changed()
     }
 
     private func add() {
         Task {
             guard let chosen = await ConfigPublisher.chooseApp(prompt: "Add", message: "Choose an app for Finder’s Open in Editor submenu.") else { return }
-            edit { $0.add(chosen.path, known: known, exists: ConfigPublisher.appExists) }
+            appCache[chosen.path] = chosen
+            existsCache.insert(chosen.path)
+            let cached = existsCache
+            list.add(chosen.path, known: activeKnown, exists: { cached.contains($0) })
+            ConfigPublisher.saveEditorList(list)
+            rebuildRowsFromCache()
+            app.publisher.openInEditorChanged(activeApps)
+            changed()
         }
     }
 
-    private func edit(_ change: (inout EditorList) -> Void) {
-        change(&list)
-        ConfigPublisher.saveEditorList(list)
-        applied()
+    private func syncFromResolved() {
+        activeKnown = known
+        appCache = Dictionary(resolvedApps.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        existsCache = Set(resolvedApps.map(\.path))
+        reload()
     }
 
-    private func applied() {
-        reload()
-        app.publisher.publish()
-        changed()
+    private func rebuildRowsFromCache() {
+        let cached = existsCache
+        rows = list.shown(known: activeKnown, exists: { cached.contains($0) }).compactMap { entry in
+            appCache[entry.path].map { Row(app: $0, isOn: entry.isOn) }
+        }
     }
 
     private func reload() {
-        rows = list.shown(known: known, exists: ConfigPublisher.appExists).compactMap { entry in
-            ConfigPublisher.app(at: entry.path).map { Row(app: $0, isOn: entry.isOn) }
+        let checkExists: (String) -> Bool = { path in
+            if existsCache.contains(path) { return true }
+            if ConfigPublisher.appExists(path) {
+                existsCache.insert(path)
+                return true
+            }
+            return false
+        }
+        let shown = list.shown(known: activeKnown, exists: checkExists)
+        rows = shown.compactMap { entry in
+            if let cached = appCache[entry.path] {
+                return Row(app: cached, isOn: entry.isOn)
+            }
+            guard let resolved = ConfigPublisher.app(at: entry.path) else { return nil }
+            appCache[entry.path] = resolved
+            existsCache.insert(entry.path)
+            return Row(app: resolved, isOn: entry.isOn)
         }
     }
 }

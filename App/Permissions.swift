@@ -77,15 +77,17 @@ final class Permissions {
     }
 
     private func updateItems() async {
-        let authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         let isAppStore = Edition.isAppStore
-        let homeGranted = isAppStore ? await fileAccess.homeGranted : false
-        let (automation, extensionEnabled, hasFullDiskAccess) = await Task.detached {
-            let automation = isAppStore ? nil : Self.finderAutomation(ask: false)
-            let extensionEnabled = FIFinderSyncController.isExtensionEnabled
-            let hasFullDiskAccess = !isAppStore && Self.hasFullDiskAccess
-            return (automation, extensionEnabled, hasFullDiskAccess)
+        async let authorizationTask = UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        async let homeGrantedTask = isAppStore ? fileAccess.homeGranted : false
+        async let systemTask: (OSStatus?, Bool, Bool) = Task.detached {
+            async let automation: OSStatus? = isAppStore ? nil : Self.finderAutomation(ask: false)
+            async let extensionEnabled = FIFinderSyncController.isExtensionEnabled
+            async let hasFullDiskAccess = !isAppStore && Self.hasFullDiskAccess
+            return await (automation, extensionEnabled, hasFullDiskAccess)
         }.value
+        let (authorization, homeGranted, (automation, extensionEnabled, hasFullDiskAccess)) =
+            await (authorizationTask, homeGrantedTask, systemTask)
         let extensionItem = finderExtension(enabled: extensionEnabled)
         let notifications = notificationsItem(authorization)
         let updatedItems: [Item]

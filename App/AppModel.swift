@@ -59,11 +59,14 @@ final class AppModel {
 
     /// Setup problems, shown as a warning on the menu bar icon.
     var needsAttention: Bool { health.hasFailures }
-    var isBusy: Bool { !jobs.jobs.isEmpty }
+    var isBusy: Bool { jobs.isBusy }
 
     /// How much content text is enlarged (View ▸ Make Text Bigger), kept between launches.
     var textScaleStep = UserDefaults.standard.integer(forKey: TextScale.key) {
-        didSet { UserDefaults.standard.set(textScaleStep, forKey: TextScale.key) }
+        didSet {
+            guard textScaleStep != oldValue else { return }
+            UserDefaults.standard.set(textScaleStep, forKey: TextScale.key)
+        }
     }
 
     var textScale: CGFloat { TextScale.steps[min(max(textScaleStep, 0), TextScale.steps.count - 1)] }
@@ -71,13 +74,17 @@ final class AppModel {
     /// Whether Finder Menu shows its menu preview (View ▸ Show/Hide Menu Preview). It also
     /// steps aside when the window is too narrow for it.
     var showsMenuPreview = UserDefaults.standard.object(forKey: "showsMenuPreview") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(showsMenuPreview, forKey: "showsMenuPreview") }
+        didSet {
+            guard showsMenuPreview != oldValue else { return }
+            UserDefaults.standard.set(showsMenuPreview, forKey: "showsMenuPreview")
+        }
     }
 
     /// The main window’s current section, restored at the next launch.
     var section: MainSection? = UserDefaults.standard.string(forKey: "mainSection").flatMap(MainSection.init(rawValue:))
         .flatMap { MainSection.sidebar.contains($0) ? $0 : nil } ?? .menu {
         didSet {
+            guard section != oldValue else { return }
             UserDefaults.standard.set(section?.rawValue, forKey: "mainSection")
             windows.setTitle(section?.title ?? "RightClickEntries", of: "main")
             if sidebarSelection != section { sidebarSelection = section }
@@ -115,7 +122,10 @@ final class AppModel {
     /// Whether the main window’s sidebar shows (View ▸ Show/Hide Sidebar), restored at launch.
     var sidebarVisibility: NavigationSplitViewVisibility =
         UserDefaults.standard.bool(forKey: "sidebarHidden") ? .detailOnly : .all {
-        didSet { UserDefaults.standard.set(sidebarVisibility == .detailOnly, forKey: "sidebarHidden") }
+        didSet {
+            guard sidebarVisibility != oldValue else { return }
+            UserDefaults.standard.set(sidebarVisibility == .detailOnly, forKey: "sidebarHidden")
+        }
     }
 
     /// Something a menu bar command asked a section to do; the section performs it and clears it.
@@ -134,20 +144,54 @@ final class AppModel {
         case focusSearch
     }
 
+    @ObservationIgnored private var _windowMenus: [String: WindowMenu] = [:]
+    private(set) var fifthMenuTitle: String = "Rule"
+    private(set) var hasKeyWindowMenu: Bool = false
+    private(set) var keyWindowMenuItems: [WindowMenu.Item] = []
+    private(set) var keyWindowMenuToken = 0
+    @ObservationIgnored private var lastSyncedKeyWindowID: String?
+
     /// Each command window's own menu, by window identifier, and the window that's key.
-    var windowMenus: [String: WindowMenu] = [:]
+    var windowMenus: [String: WindowMenu] {
+        get { _windowMenus }
+        set {
+            _windowMenus = newValue
+            syncKeyWindowMenu()
+        }
+    }
     /// The command each command window is for, so Help can open its Guide page.
     var windowCommands: [String: BuiltIn] = [:]
-    var keyWindowID: String?
+    var keyWindowID: String? {
+        didSet {
+            guard keyWindowID != oldValue else { return }
+            syncKeyWindowMenu()
+        }
+    }
 
     /// The menu of the frontmost command window, if it has one.
-    var keyWindowMenu: WindowMenu? { keyWindowID.flatMap { windowMenus[$0] } }
+    var keyWindowMenu: WindowMenu? { keyWindowID.flatMap { _windowMenus[$0] } }
+
+    private func syncKeyWindowMenu() {
+        let menu = keyWindowID.flatMap { _windowMenus[$0] }
+        let title = menu?.title ?? "Rule"
+        let hasMenu = menu != nil
+        let items = menu?.items ?? []
+        let windowChanged = keyWindowID != lastSyncedKeyWindowID
+        lastSyncedKeyWindowID = keyWindowID
+        if fifthMenuTitle != title { fifthMenuTitle = title }
+        if hasKeyWindowMenu != hasMenu { hasKeyWindowMenu = hasMenu }
+        if windowChanged || keyWindowMenuItems != items {
+            keyWindowMenuItems = items
+            keyWindowMenuToken &+= 1
+        }
+    }
 
     /// The script selected in Scripts and the template selected in Templates, for the File
     /// menu; both come back at the next launch.
     var scriptSelection: URL? = UserDefaults.standard.url(forKey: "scriptSelection") {
         didSet {
-            if let oldValue, oldValue != scriptSelection { scriptOptions.flushPending(for: oldValue) }
+            guard scriptSelection != oldValue else { return }
+            if let oldValue { scriptOptions.flushPending(for: oldValue) }
             UserDefaults.standard.set(scriptSelection, forKey: "scriptSelection")
         }
     }
@@ -158,7 +202,10 @@ final class AppModel {
     var templateRenaming = false
 
     var templateSelection: String? = UserDefaults.standard.string(forKey: "templateSelection") {
-        didSet { UserDefaults.standard.set(templateSelection, forKey: "templateSelection") }
+        didSet {
+            guard templateSelection != oldValue else { return }
+            UserDefaults.standard.set(templateSelection, forKey: "templateSelection")
+        }
     }
 
     var paneRequest: PaneRequest?
@@ -231,7 +278,10 @@ final class AppModel {
 
     /// The command the Command Guide shows, restored at launch.
     var guideCommand: BuiltIn? = UserDefaults.standard.string(forKey: "guideCommand").flatMap(BuiltIn.init(rawValue:)) ?? .copyPath {
-        didSet { UserDefaults.standard.set(guideCommand?.rawValue, forKey: "guideCommand") }
+        didSet {
+            guard guideCommand != oldValue else { return }
+            UserDefaults.standard.set(guideCommand?.rawValue, forKey: "guideCommand")
+        }
     }
 
     /// Opens the Command Guide, at `command` if one is given.

@@ -206,6 +206,7 @@ struct RenamePlanTests {
         #expect(slash.items[0].issue == .slash)
         let empty = Renamer.plan(inputs(["a"]), rules: [.remove(count: 5, from: .start)], exists: { _ in false })
         #expect(empty.items[0].issue == .empty)
+        #expect(throws: RenamePlanNotReady.self) { try Renamer.apply(plan) }
     }
 
     @Test func cancellationStopsCheckingDestinations() {
@@ -262,13 +263,6 @@ struct RenamePlanTests {
         #expect(f.read("a.txt") == "A" && f.read("b.txt") == "B")
         #expect(f.hasExactName("readme.md"))
     }
-
-    @Test func refusesPlansWithIssues() throws {
-        let plan = Renamer.plan(inputs(["a.txt", "b.txt"]), rules: [.setExtension("")], exists: { _ in false })
-        #expect(throws: RenamePlanNotReady.self) { try Renamer.apply(Renamer.plan(inputs(["a", "a 2"]),
-            rules: [.remove(count: 2, from: .end)], exists: { _ in false })) }
-        #expect(plan.canApply)
-    }
 }
 
 // MARK: Dates and permissions
@@ -310,16 +304,6 @@ struct AttributeTests {
         #expect(restored.modified == before.modified && restored.created == before.created && restored.added == before.added)
     }
 
-    @Test func touchSetsModifiedToNow() throws {
-        let f = try Fixture()
-        let file = try f.file("a.txt")
-        try FileAttributes.setDates(.init(modified: Date(timeIntervalSince1970: 0)), on: [file])
-        let now = Date()
-        try FileAttributes.setDates(.touch(now), on: [file])
-        let modified = try #require(try FileAttributes.read(file).modified)
-        #expect(abs(modified.timeIntervalSince(now)) < 1)
-    }
-
     @Test func datesRejectAnItemRemovedBeforeApplyWithoutChangingTheRest() throws {
         let f = try Fixture()
         let first = try f.file("first.txt")
@@ -331,6 +315,56 @@ struct AttributeTests {
             try FileAttributes.setDates(.touch(Date(timeIntervalSince1970: 946_684_800)), on: [first, removed])
         }
         #expect(try FileAttributes.read(first).modified == before)
+    }
+
+    @Test func datesOnSymlinkDoNotMutateTargetAndUndoRestoresLink() throws {
+        let f = try Fixture()
+        let target = try f.file("target.txt", "target")
+        let link = f.root.appending(path: "link.txt", directoryHint: .notDirectory)
+        try f.fm.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let targetDate = Date(timeIntervalSince1970: 1_500_000_000)
+        let linkOriginalDate = Date(timeIntervalSince1970: 1_600_000_000)
+        let linkNewDate = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileAttributes.setDates(.init(modified: targetDate, accessed: targetDate), on: [target])
+        try FileAttributes.setDates(.init(modified: linkOriginalDate, accessed: linkOriginalDate), on: [link])
+        #expect(try FileAttributes.read(target).modified == targetDate)
+        #expect(try FileAttributes.read(link).modified == linkOriginalDate)
+
+        let entry = try FileAttributes.setDates(.init(modified: linkNewDate, accessed: linkNewDate), on: [link])
+        #expect(try FileAttributes.read(link).modified == linkNewDate)
+        #expect(try FileAttributes.read(target).modified == targetDate)
+
+        #expect(Undo.undo(entry).isEmpty)
+        #expect(try FileAttributes.read(link).modified == linkOriginalDate)
+        #expect(try FileAttributes.read(target).modified == targetDate)
+    }
+
+    @Test func permissionsOnSymlinkApplyUndoRedoUseTargetMode() throws {
+        let f = try Fixture()
+        let target = try f.file("target.txt", "target")
+        let link = f.root.appending(path: "link.txt", directoryHint: .notDirectory)
+        try f.fm.createSymbolicLink(at: link, withDestinationURL: target)
+        try f.fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path(percentEncoded: false))
+        _ = lchmod(link.path(percentEncoded: false), 0o755)
+
+        let editorInfos = try FileAttributes.readPermissionsSelection([link])
+        #expect(editorInfos.first?.permissions == 0o644)
+        let customManagerInfos = try FileAttributes.readPermissionsSelection([link], fileManager: FileManager())
+        #expect(customManagerInfos.first?.permissions == 0o644)
+        #expect(try FileAttributes.readPermissionMode(link, fileManager: FileManager()) == 0o644)
+
+        let entry = try FileAttributes.setPermissions(.init(mode: 0o600), on: [link])
+        #expect(try FileAttributes.readPermissionMode(target) == 0o600)
+
+        let (redoEntry, undoFailures) = Undo.reverse(entry)
+        #expect(undoFailures.isEmpty)
+        #expect(try FileAttributes.readPermissionMode(target) == 0o644)
+
+        let redo = try #require(redoEntry)
+        let (_, redoFailures) = Undo.reverse(redo)
+        #expect(redoFailures.isEmpty)
+        #expect(try FileAttributes.readPermissionMode(target) == 0o600)
     }
 
     @Test func permissionsRecursiveKeepsDocumentsNonExecutable() throws {

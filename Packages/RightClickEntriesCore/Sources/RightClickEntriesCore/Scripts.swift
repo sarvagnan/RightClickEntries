@@ -70,7 +70,13 @@ extension MenuKind {
     }
 
     public static func named(_ name: String) -> MenuKind? {
-        allCases.first { $0.name == name.lowercased() }
+        switch name.lowercased() {
+        case "items": .items
+        case "container": .container
+        case "sidebar": .sidebar
+        case "toolbar": .toolbar
+        default: nil
+        }
     }
 }
 
@@ -98,34 +104,94 @@ public enum ScriptCatalog {
         return MenuConfigStore.directory.appending(path: "Scripts", directoryHint: .isDirectory)
     }
 
-    static func kind(of url: URL, fileManager: FileManager) -> Script.Kind? {
-        switch url.pathExtension.lowercased() {
-        case "sh", "bash", "zsh": return .shell
-        case "py": return .python
-        case "scpt", "applescript", "scptd": return .appleScript
-        case "jxa": return .javaScript
-        case "workflow": return .workflow
-        case "json", "md", "txt", "rtf": return nil
-        default:
-            var isDirectory: ObjCBool = false
-            let path = url.path(percentEncoded: false)
-            guard fileManager.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue,
-                  fileManager.isExecutableFile(atPath: path) else { return nil }
-            return .executable
+    private static let ignoredExtensions: Set<String> = ["json", "md", "txt", "rtf"]
+
+    private static func knownKind(forExtension ext: String) -> Script.Kind? {
+        switch ext {
+        case "sh", "bash", "zsh": .shell
+        case "py": .python
+        case "scpt", "applescript", "scptd": .appleScript
+        case "jxa": .javaScript
+        case "workflow": .workflow
+        default: nil
         }
+    }
+
+    static func kind(of url: URL, fileManager: FileManager) -> Script.Kind? {
+        let ext = url.pathExtension.lowercased()
+        if let known = knownKind(forExtension: ext) { return known }
+        if ignoredExtensions.contains(ext) { return nil }
+        var isDirectory: ObjCBool = false
+        let path = url.path(percentEncoded: false)
+        guard fileManager.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue,
+              fileManager.isExecutableFile(atPath: path) else { return nil }
+        return .executable
     }
 
     /// Every runnable script in the folder, sorted by title.
     public static func load(from folder: URL = folder, fileManager: FileManager = .default) -> [Script] {
-        let names = (try? fileManager.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
-        return names.filter { !$0.hasPrefix(".") }.compactMap { name -> Script? in
-            let url = folder.appending(path: name)
-            guard let kind = kind(of: url, fileManager: fileManager) else { return nil }
-            let manifestURL = folder.appending(path: name + ".json")
-            let manifest = (try? Data(contentsOf: manifestURL)).flatMap { try? JSONDecoder().decode(ScriptManifest.self, from: $0) }
-            return Script(url: url, kind: kind, manifest: manifest ?? ScriptManifest())
+        let folderPath = folder.path(percentEncoded: false)
+        let names = (try? fileManager.contentsOfDirectory(atPath: folderPath)) ?? []
+        guard !names.isEmpty else { return [] }
+
+        var jsonNames: Set<String> = []
+        var lowercasedJSONNames: Set<String> = []
+        for name in names where !name.hasPrefix(".") {
+            let lower = name.lowercased()
+            if lower.hasSuffix(".json") {
+                jsonNames.insert(name)
+                lowercasedJSONNames.insert(lower)
+            }
         }
-        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+
+        let decoder = JSONDecoder()
+        var keyed: [(title: String, script: Script)] = []
+        keyed.reserveCapacity(names.count)
+        for name in names {
+            guard !name.hasPrefix(".") else { continue }
+            let ext = name.lastIndex(of: ".").map { name[name.index(after: $0)...].lowercased() } ?? ""
+            if ignoredExtensions.contains(ext) { continue }
+            let url = folder.appending(path: name)
+            let kind: Script.Kind
+            if let known = knownKind(forExtension: ext) {
+                kind = known
+            } else {
+                var isDirectory: ObjCBool = false
+                let path = url.path(percentEncoded: false)
+                guard fileManager.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue,
+                      fileManager.isExecutableFile(atPath: path) else { continue }
+                kind = .executable
+            }
+            let manifestName = name + ".json"
+            let manifest: ScriptManifest
+            if jsonNames.contains(manifestName) || lowercasedJSONNames.contains(manifestName.lowercased()),
+               let data = try? Data(contentsOf: folder.appending(path: manifestName)),
+               let decoded = try? decoder.decode(ScriptManifest.self, from: data) {
+                manifest = decoded
+            } else {
+                manifest = ScriptManifest()
+            }
+            let script = Script(url: url, kind: kind, manifest: manifest)
+            keyed.append((script.title, script))
+        }
+        keyed.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        return keyed.map(\.script)
+    }
+
+    /// Loads a single script directly inside `folder` without scanning the rest of the directory.
+    public static func loadSingle(at url: URL, in folder: URL = folder, fileManager: FileManager = .default) -> Script? {
+        let normalizedFolder = PathFormat.posixPath(folder)
+        let normalizedPath = PathFormat.posixPath(url)
+        let normalizedURL = URL(filePath: normalizedPath)
+        guard PathFormat.posixPath(normalizedURL.deletingLastPathComponent()) == normalizedFolder else { return nil }
+        let name = normalizedURL.lastPathComponent
+        guard !name.isEmpty, !name.hasPrefix(".") else { return nil }
+        let scriptURL = folder.appending(path: name)
+        guard fileManager.fileExists(atPath: scriptURL.path(percentEncoded: false)),
+              let kind = kind(of: scriptURL, fileManager: fileManager) else { return nil }
+        let manifestURL = folder.appending(path: name + ".json")
+        let manifest = (try? Data(contentsOf: manifestURL)).flatMap { try? JSONDecoder().decode(ScriptManifest.self, from: $0) }
+        return Script(url: scriptURL, kind: kind, manifest: manifest ?? ScriptManifest())
     }
 
     /// A first-run example and a README explaining the conventions.
@@ -201,27 +267,53 @@ public enum ScriptCatalog {
 
 /// Decodes a byte stream while retaining a partial UTF-8 scalar between reads.
 struct ScriptUTF8Decoder {
-    private var pending = Data()
+    private var pending: [UInt8] = []
 
     mutating func decode(_ data: Data, endOfStream: Bool = false) -> String {
-        pending.append(data)
-        var end = pending.endIndex
-        if !endOfStream, let last = pending.indices.last {
-            var lead = last
-            while lead > pending.startIndex, last - lead < 3, pending[lead] & 0xC0 == 0x80 {
-                lead -= 1
-            }
-            let length = switch pending[lead] {
-            case 0xC2...0xDF: 2
-            case 0xE0...0xEF: 3
-            case 0xF0...0xF4: 4
-            default: 0
-            }
-            if end - lead < length { end = lead }
+        data.withUnsafeBytes { raw in
+            decode(raw.bindMemory(to: UInt8.self), endOfStream: endOfStream)
         }
-        let text = String(decoding: pending[..<end], as: UTF8.self)
-        pending.removeSubrange(..<end)
+    }
+
+    mutating func decode(_ bytes: UnsafeBufferPointer<UInt8>, endOfStream: Bool = false) -> String {
+        if pending.isEmpty && !endOfStream {
+            guard !bytes.isEmpty else { return "" }
+            let end = Self.completePrefixLength(of: bytes)
+            let text = end > 0 ? String(decoding: UnsafeBufferPointer(rebasing: bytes[..<end]), as: UTF8.self) : ""
+            if end < bytes.count {
+                pending.append(contentsOf: bytes[end...])
+            }
+            return text
+        }
+        if !bytes.isEmpty {
+            pending.append(contentsOf: bytes)
+        }
+        guard !pending.isEmpty else { return "" }
+        let end = endOfStream ? pending.count : pending.withUnsafeBufferPointer { Self.completePrefixLength(of: $0) }
+        let text = end > 0 ? String(decoding: pending[..<end], as: UTF8.self) : ""
+        if end == pending.count {
+            pending.removeAll(keepingCapacity: true)
+        } else if end > 0 {
+            pending.removeFirst(end)
+        }
         return text
+    }
+
+    private static func completePrefixLength(of bytes: UnsafeBufferPointer<UInt8>) -> Int {
+        let count = bytes.count
+        guard count > 0 else { return 0 }
+        let last = count - 1
+        var lead = last
+        while lead > 0, last - lead < 3, bytes[lead] & 0xC0 == 0x80 {
+            lead -= 1
+        }
+        let length = switch bytes[lead] {
+        case 0xC2...0xDF: 2
+        case 0xE0...0xEF: 3
+        case 0xF0...0xF4: 4
+        default: 0
+        }
+        return count - lead < length ? lead : count
     }
 }
 
@@ -235,6 +327,7 @@ final class ScriptPipeReader: @unchecked Sendable {
     private let handle: FileHandle
     private let output: @Sendable (String) -> Void
     private var decoder = ScriptUTF8Decoder()
+    private var buffer = [UInt8](repeating: 0, count: 16_384)
 
     init(_ handle: FileHandle, output: @escaping @Sendable (String) -> Void) throws {
         self.handle = handle
@@ -268,23 +361,24 @@ final class ScriptPipeReader: @unchecked Sendable {
                 }
                 source.cancel()
             }
-            let tail = decoder.decode(Data(), endOfStream: true)
+            let tail = decoder.decode(UnsafeBufferPointer<UInt8>(start: nil, count: 0), endOfStream: true)
             if !tail.isEmpty { output(tail) }
         }
     }
 
     private func readBytes(limit: Int) -> Int {
-        var data = Data(count: limit)
-        let count = data.withUnsafeMutableBytes { bytes in
+        let maxRead = min(limit, buffer.count)
+        let count = buffer.withUnsafeMutableBufferPointer { ptr -> Int in
             var count: Int
             repeat {
-                count = Darwin.read(handle.fileDescriptor, bytes.baseAddress, bytes.count)
+                count = Darwin.read(handle.fileDescriptor, ptr.baseAddress, maxRead)
             } while count < 0 && errno == EINTR
             return count
         }
         if count > 0 {
-            data.count = count
-            let text = decoder.decode(data)
+            let text = buffer.withUnsafeBufferPointer { ptr in
+                decoder.decode(UnsafeBufferPointer(rebasing: ptr[..<count]))
+            }
             if !text.isEmpty { output(text) }
         }
         return count
@@ -309,6 +403,8 @@ public enum ScriptRunner {
         let reader = try ScriptPipeReader(pipe.fileHandleForReading, output: output)
         defer { reader.finish() }
 
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
         try? pipe.fileHandleForWriting.close()
         var stopRequested: TimeInterval?
@@ -322,7 +418,9 @@ public enum ScriptRunner {
                 process.terminate()
                 stopRequested = ProcessInfo.processInfo.systemUptime
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            if exited.wait(timeout: .now() + .milliseconds(50)) == .success {
+                break
+            }
         }
         process.waitUntilExit()
         if stopRequested != nil { throw CancellationError() }

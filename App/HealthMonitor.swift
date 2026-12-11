@@ -8,11 +8,11 @@ import RightClickEntriesCore
 final class HealthMonitor {
     enum Status: Comparable, Sendable { case ok, info, warning, failure }
 
-    enum Fix: Sendable {
+    enum Fix: Equatable, Sendable {
         case manageExtension, openFullDiskAccess, republishConfig, registerExtension, revealApp, copySevenZipInstall, grantHome
     }
 
-    struct Check: Identifiable, Sendable {
+    struct Check: Identifiable, Equatable, Sendable {
         let id: String
         let title: String
         let status: Status
@@ -37,8 +37,10 @@ final class HealthMonitor {
     nonisolated static let extensionID = "com.sarvagnan.RightClickEntries.Extension"
 
     private(set) var checks: [Check] = []
+    private(set) var hasFailures = false
     private(set) var lastRefresh: Date?
     private var protocolMismatch: String?
+    @ObservationIgnored private var cachedCopyCheck: Check?
     @ObservationIgnored private var refreshGeneration = 0
     @ObservationIgnored private var activeRefresh: Task<Void, Never>?
     @ObservationIgnored private let publisher: ConfigPublisher
@@ -49,22 +51,27 @@ final class HealthMonitor {
         self.fileAccess = fileAccess
     }
 
-    var hasFailures: Bool { checks.contains { $0.status == .failure } }
-
     func recordProtocolMismatch(_ message: String) {
         protocolMismatch = message
         Task { await refresh() }
     }
 
-    func refresh() async {
+    func refresh(includePluginKit: Bool = true) async {
         refreshGeneration += 1
         let generation = refreshGeneration
+        let publishedEntryCount = publisher.lastPublished?.entryCount
+        let publishedStat = publisher.lastPublishedStat
+        let reuseCopyCheck = includePluginKit ? nil : cachedCopyCheck
         activeRefresh = Task {
             let isAppStore = Edition.isAppStore
-            let probes = await Self.probe(isAppStore: isAppStore)
+            async let probeTask = Self.probe(isAppStore: isAppStore,
+                                             knownConfigEntries: publishedEntryCount,
+                                             knownConfigStat: publishedStat,
+                                             reusedCopyCheck: reuseCopyCheck)
             // The App Store edition's sandbox can't run pluginkit, use Full Disk Access usefully,
             // or run 7-Zip; it checks its file access instead.
-            let homeGranted = isAppStore ? await fileAccess.homeGranted : false
+            async let homeTask = isAppStore ? fileAccess.homeGranted : false
+            let (probes, homeGranted) = await (probeTask, homeTask)
             guard generation == refreshGeneration else { return }
 
             var versions = probes.versions
@@ -72,14 +79,19 @@ final class HealthMonitor {
                 versions = Check(id: versions.id, title: versions.title, status: .failure, detail: protocolMismatch)
             }
             let config = menuConfig(savedEntries: probes.savedEntries, at: probes.configURL)
+            let updated: [Check]
             if let developerID = probes.developerID {
-                checks = [
+                cachedCopyCheck = developerID.copy
+                updated = [
                     probes.enabled, developerID.copy, versions, config,
                     developerID.fullDiskAccess, developerID.sevenZip, probes.volumes,
                 ]
             } else {
-                checks = [probes.enabled, homeAccess(granted: homeGranted), versions, config, probes.volumes]
+                updated = [probes.enabled, homeAccess(granted: homeGranted), versions, config, probes.volumes]
             }
+            if checks != updated { checks = updated }
+            let failures = updated.contains { $0.status == .failure }
+            if hasFailures != failures { hasFailures = failures }
             lastRefresh = Date()
             activeRefresh = nil
         }
@@ -133,18 +145,41 @@ final class HealthMonitor {
 
     // MARK: Checks
 
-    private nonisolated static func probe(isAppStore: Bool) async -> ProbeResults {
-        await withCheckedContinuation { continuation in
-            probeQueue.async {
-                let volumes = volumes()
-                let developerID = isAppStore ? nil : (registeredCopy(pluginkitRegistrations()), fullDiskAccess(), sevenZip())
-                let configURL = MenuConfigStore.configURL
-                let savedEntries = (try? MenuConfigStore.load(from: configURL))?.entries.count
-                continuation.resume(returning: ProbeResults(
-                    enabled: extensionEnabled(), versions: versions(), configURL: configURL,
-                    savedEntries: savedEntries, volumes: volumes, developerID: developerID
-                ))
+    private nonisolated static func probe(isAppStore: Bool, knownConfigEntries: Int?,
+                                          knownConfigStat: ConfigPublisher.FileStat?,
+                                          reusedCopyCheck: Check?) async -> ProbeResults {
+        async let volumesCheck = onProbeQueue { volumes() }
+        async let enabledCheck = onProbeQueue { extensionEnabled() }
+        async let versionsCheck = onProbeQueue { versions() }
+        async let configResult: (URL, Int?) = onProbeQueue {
+            let configURL = MenuConfigStore.configURL
+            if let knownConfigEntries, let knownConfigStat,
+               ConfigPublisher.statFile(at: configURL) == knownConfigStat {
+                return (configURL, knownConfigEntries)
             }
+            let savedEntries = (try? MenuConfigStore.load(from: configURL))?.entryCount
+            return (configURL, savedEntries)
+        }
+        async let developerIDResult: (copy: Check, fullDiskAccess: Check, sevenZip: Check)? = {
+            guard !isAppStore else { return nil }
+            async let copyCheck: Check = if let reusedCopyCheck {
+                reusedCopyCheck
+            } else {
+                await onProbeQueue { registeredCopy(pluginkitRegistrations()) }
+            }
+            async let fdaCheck = onProbeQueue { fullDiskAccess() }
+            async let sevenZipCheck = onProbeQueue { sevenZip() }
+            return await (copyCheck, fdaCheck, sevenZipCheck)
+        }()
+        let (enabled, versions, config, volumes, developerID) =
+            await (enabledCheck, versionsCheck, configResult, volumesCheck, developerIDResult)
+        return ProbeResults(enabled: enabled, versions: versions, configURL: config.0,
+                            savedEntries: config.1, volumes: volumes, developerID: developerID)
+    }
+
+    private nonisolated static func onProbeQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            probeQueue.async { continuation.resume(returning: work()) }
         }
     }
 

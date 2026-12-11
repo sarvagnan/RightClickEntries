@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// One thing an operation did, recorded so it can be reversed.
@@ -72,7 +73,10 @@ public struct Journal: Sendable {
     /// Adds an entry (ignored when it has nothing to reverse), keeping the newest `limit`.
     public mutating func append(_ entry: JournalEntry) {
         guard !entry.steps.isEmpty || !(entry.adminUndo ?? []).isEmpty else { return }
-        entries = Array((entries + [entry]).suffix(Self.limit))
+        if entries.count >= Self.limit {
+            entries.removeFirst(entries.count - Self.limit + 1)
+        }
+        entries.append(entry)
     }
 
     public mutating func remove(_ id: UUID) {
@@ -194,13 +198,18 @@ public enum Undo {
             try fileManager.moveItem(at: URL(filePath: trashedAt), to: URL(filePath: original))
             return recorded + [.created(path: original)]
         case let .attributes(path, saved):
-            let now = try FileAttributes.read(URL(filePath: path), fileManager: fileManager)
-            let current = SavedAttributes(created: saved.created == nil ? nil : now.created,
-                                          modified: saved.modified == nil ? nil : now.modified,
-                                          accessed: saved.accessed == nil ? nil : now.accessed,
-                                          added: saved.added == nil ? nil : now.added,
-                                          permissions: saved.permissions == nil ? nil : now.permissions)
-            try FileAttributes.restore(saved, on: URL(filePath: path))
+            let url = URL(filePath: path)
+            let needsDates = saved.created != nil || saved.modified != nil || saved.accessed != nil || saved.added != nil
+            let nowDates = needsDates ? try FileAttributes.read(url, fileManager: fileManager) : nil
+            let nowPermissions = saved.permissions != nil
+                ? try FileAttributes.readPermissionMode(url, fileManager: fileManager)
+                : nil
+            let current = SavedAttributes(created: saved.created == nil ? nil : nowDates?.created,
+                                          modified: saved.modified == nil ? nil : nowDates?.modified,
+                                          accessed: saved.accessed == nil ? nil : nowDates?.accessed,
+                                          added: saved.added == nil ? nil : nowDates?.added,
+                                          permissions: nowPermissions)
+            try FileAttributes.restore(saved, on: url, fileManager: fileManager)
             return [.attributes(path: path, saved: current)]
         case let .acl(path, text):
             let current = ACL.text(URL(filePath: path))
@@ -228,7 +237,7 @@ public enum Undo {
             }
             try fileManager.moveItem(at: URL(filePath: trashedAt), to: URL(filePath: original))
         case let .attributes(path, saved):
-            try FileAttributes.restore(saved, on: URL(filePath: path))
+            try FileAttributes.restore(saved, on: URL(filePath: path), fileManager: fileManager)
         case let .acl(path, text):
             try ACL.restore(text: text, on: URL(filePath: path))
         case let .flag(path, flag, was):
@@ -237,7 +246,11 @@ public enum Undo {
     }
 
     private static func exists(_ path: String, _ fileManager: FileManager) -> Bool {
-        (try? fileManager.attributesOfItem(atPath: path)) != nil
+        if fileManager === FileManager.default {
+            var info = stat()
+            return lstat(path, &info) == 0
+        }
+        return (try? fileManager.attributesOfItem(atPath: path)) != nil
     }
 
     static func describe(_ error: Error) -> String {
@@ -273,22 +286,138 @@ extension UndoStep {
 /// name), so swaps, cycles and case-only renames work. Rolls back on failure, and on Stop
 /// (`isCancelled`, checked before each move), so it's all or nothing.
 public enum BatchMove {
+    private static func tempPath(nextTo path: String, batchID: String, index: Int) -> String {
+        let name = ".ft-move-\(batchID)-\(index)"
+        let utf8 = path.utf8
+        guard let slash = utf8.lastIndex(of: 0x2F) else { return name }
+        if slash == utf8.startIndex { return "/" + name }
+        return String(decoding: utf8[..<slash], as: UTF8.self) + "/" + name
+    }
+
+    public struct RollbackPreservedError: Error, LocalizedError, Sendable {
+        public let underlying: Error
+        public let preserved: [(staged: String, original: String)]
+
+        public var errorDescription: String? {
+            let paths = preserved.map { "“\($0.staged)” (for “\($0.original)”)" }.joined(separator: ", ")
+            return "\(underlying.localizedDescription) Could not restore without overwriting newer items; preserved staged item(s): \(paths)."
+        }
+    }
+
+    private static func moveExclusive(from: String, to: String, reportOccupied: Bool) throws {
+        if renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 { return }
+        let code = errno
+        if code == EEXIST {
+            throw reportOccupied ? UndoError.occupied(to) : POSIXError(.EEXIST)
+        }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
+    private struct FileIdentity: Equatable {
+        let dev: dev_t
+        let ino: ino_t
+        let birthSec: Int
+        let birthNsec: Int
+
+        static func read(at path: String) -> FileIdentity? {
+            var st = stat()
+            guard lstat(path, &st) == 0 else { return nil }
+            return FileIdentity(dev: st.st_dev, ino: st.st_ino,
+                                birthSec: st.st_birthtimespec.tv_sec, birthNsec: st.st_birthtimespec.tv_nsec)
+        }
+    }
+
+    /// Restores a staged item without overwriting any newly created item at `to`, and without
+    /// relocating `from` if its identity could not be verified or was replaced by another process.
+    /// Returns `false` when `from` was not restored and should be reported as preserved.
+    @discardableResult
+    private static func rollbackMove(from: String, to: String, expectedIdentity: FileIdentity?) -> Bool {
+        guard let expectedIdentity, FileIdentity.read(at: from) == expectedIdentity else {
+            return false
+        }
+        return renamex_np(from, to, UInt32(RENAME_EXCL)) == 0
+    }
+
     public static func apply(_ moves: [(from: URL, to: URL)], fileManager: FileManager = .default,
                              isCancelled: () -> Bool = { false }) throws {
-        var staged: [(temp: URL, from: URL, to: URL)] = []
+        let batchID = UUID().uuidString
+        if fileManager === FileManager.default {
+            var staged: [(temp: String, from: String, to: String, id: FileIdentity?)] = []
+            staged.reserveCapacity(moves.count)
+            do {
+                for (index, move) in moves.enumerated() {
+                    if isCancelled() { throw CancellationError() }
+                    let from = FileAttributes.fastPosixPath(move.from)
+                    let temp = tempPath(nextTo: from, batchID: batchID, index: index)
+                    try moveExclusive(from: from, to: temp, reportOccupied: false)
+                    staged.append((temp, from, FileAttributes.fastPosixPath(move.to), FileIdentity.read(at: temp)))
+                }
+            } catch {
+                var preserved: [(staged: String, original: String)] = []
+                for item in staged.reversed() {
+                    if !rollbackMove(from: item.temp, to: item.from, expectedIdentity: item.id) {
+                        preserved.append((staged: item.temp, original: item.from))
+                    }
+                }
+                if !preserved.isEmpty { throw RollbackPreservedError(underlying: error, preserved: preserved) }
+                throw error
+            }
+            var done: [(temp: String, from: String, to: String, id: FileIdentity?)] = []
+            done.reserveCapacity(staged.count)
+            do {
+                for item in staged {
+                    if isCancelled() { throw CancellationError() }
+                    try moveExclusive(from: item.temp, to: item.to, reportOccupied: true)
+                    done.append(item)
+                }
+            } catch {
+                var preserved: [(staged: String, original: String)] = []
+                var inStaging = Array(repeating: true, count: staged.count)
+                for idx in (0..<done.count).reversed() {
+                    let item = staged[idx]
+                    if !rollbackMove(from: item.to, to: item.temp, expectedIdentity: item.id) {
+                        inStaging[idx] = false
+                        preserved.append((staged: item.to, original: item.from))
+                    }
+                }
+                for idx in staged.indices.reversed() where inStaging[idx] {
+                    let item = staged[idx]
+                    if !rollbackMove(from: item.temp, to: item.from, expectedIdentity: item.id) {
+                        preserved.append((staged: item.temp, original: item.from))
+                    }
+                }
+                if !preserved.isEmpty { throw RollbackPreservedError(underlying: error, preserved: preserved) }
+                throw error
+            }
+            return
+        }
+
+        var staged: [(temp: URL, from: URL, to: URL, id: FileIdentity?)] = []
+        staged.reserveCapacity(moves.count)
         do {
             for (index, move) in moves.enumerated() {
                 if isCancelled() { throw CancellationError() }
                 let from = URL(filePath: PathFormat.posixPath(move.from))
-                let temp = from.deletingLastPathComponent().appending(path: ".ft-move-\(UUID().uuidString)-\(index)")
+                let temp = from.deletingLastPathComponent().appending(path: ".ft-move-\(batchID)-\(index)")
                 try fileManager.moveItem(at: from, to: temp)
-                staged.append((temp, from, URL(filePath: PathFormat.posixPath(move.to))))
+                staged.append((temp, from, URL(filePath: PathFormat.posixPath(move.to)),
+                               FileIdentity.read(at: temp.path(percentEncoded: false))))
             }
         } catch {
-            for item in staged.reversed() { try? fileManager.moveItem(at: item.temp, to: item.from) }
+            var preserved: [(staged: String, original: String)] = []
+            for item in staged.reversed() {
+                let tempPath = item.temp.path(percentEncoded: false)
+                let identityMatches = item.id != nil && FileIdentity.read(at: tempPath) == item.id
+                if !identityMatches || (try? fileManager.moveItem(at: item.temp, to: item.from)) == nil {
+                    preserved.append((staged: tempPath,
+                                      original: item.from.path(percentEncoded: false)))
+                }
+            }
+            if !preserved.isEmpty { throw RollbackPreservedError(underlying: error, preserved: preserved) }
             throw error
         }
-        var done: [(temp: URL, from: URL, to: URL)] = []
+        var done: [(temp: URL, from: URL, to: URL, id: FileIdentity?)] = []
+        done.reserveCapacity(staged.count)
         do {
             for item in staged {
                 if isCancelled() { throw CancellationError() }
@@ -299,8 +428,28 @@ public enum BatchMove {
                 done.append(item)
             }
         } catch {
-            for item in done.reversed() { try? fileManager.moveItem(at: item.to, to: item.temp) }
-            for item in staged.reversed() { try? fileManager.moveItem(at: item.temp, to: item.from) }
+            var preserved: [(staged: String, original: String)] = []
+            var inStaging = Array(repeating: true, count: staged.count)
+            for idx in (0..<done.count).reversed() {
+                let item = staged[idx]
+                let toPath = item.to.path(percentEncoded: false)
+                let identityMatches = item.id != nil && FileIdentity.read(at: toPath) == item.id
+                if !identityMatches || (try? fileManager.moveItem(at: item.to, to: item.temp)) == nil {
+                    inStaging[idx] = false
+                    preserved.append((staged: toPath,
+                                      original: item.from.path(percentEncoded: false)))
+                }
+            }
+            for idx in staged.indices.reversed() where inStaging[idx] {
+                let item = staged[idx]
+                let tempPath = item.temp.path(percentEncoded: false)
+                let identityMatches = item.id != nil && FileIdentity.read(at: tempPath) == item.id
+                if !identityMatches || (try? fileManager.moveItem(at: item.temp, to: item.from)) == nil {
+                    preserved.append((staged: tempPath,
+                                      original: item.from.path(percentEncoded: false)))
+                }
+            }
+            if !preserved.isEmpty { throw RollbackPreservedError(underlying: error, preserved: preserved) }
             throw error
         }
     }
