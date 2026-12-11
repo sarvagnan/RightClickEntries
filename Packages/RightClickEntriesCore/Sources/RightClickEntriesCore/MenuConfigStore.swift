@@ -24,14 +24,12 @@ public enum MenuConfigStore {
     public static var configURL: URL { directory.appending(path: "MenuConfig.json") }
     public static var templatesURL: URL { directory.appending(path: "Templates", directoryHint: .isDirectory) }
 
-    private static let cachedHomeDirectory: URL = {
+    public static var realHomeDirectory: URL {
         if let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir {
             return URL(filePath: String(cString: dir), directoryHint: .isDirectory)
         }
         return FileManager.default.homeDirectoryForCurrentUser
-    }()
-
-    public static var realHomeDirectory: URL { cachedHomeDirectory }
+    }
 
     public enum LoadError: Error {
         case unsupportedVersion(Int)
@@ -45,6 +43,8 @@ public enum MenuConfigStore {
 
     public static func save(_ config: MenuConfig, to url: URL = configURL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(config).write(to: url, options: .atomic)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(config).write(to: url, options: .atomic)
     }
 }

@@ -72,4 +72,13 @@ struct EditorListTests {
         installed.insert(other)
         #expect(list.menuPaths(known: known, exists: { installed.contains($0) }) == [other, known[0]])
     }
+
+    @Test func survivesEncoding() throws {
+        var list = EditorList()
+        list.add(other, known: known, exists: exists)
+        list.remove(known[1], known: known, exists: exists)
+        let data = try JSONEncoder().encode(list)
+        let decoded = try JSONDecoder().decode(EditorList.self, from: data)
+        #expect(decoded == list)
+    }
 }

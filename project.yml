@@ -88,7 +88,6 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleName: RightClickEntries
         RightClickEntriesAppGroup: $(RCE_APP_GROUP)
-        RightClickEntriesCommandProtocolVersion: 5
         # App Store Connect requires a category; standard encryption only (HTTPS through the
         # system), so uploads skip the export-compliance question.
         LSApplicationCategoryType: public.app-category.utilities

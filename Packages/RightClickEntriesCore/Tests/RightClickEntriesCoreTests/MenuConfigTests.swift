@@ -16,7 +16,18 @@ struct MenuConfigTests {
         }
     }
 
-    @Test func compressOffers7zOnlyWithSevenZip() {
+    @Test func itemsMenuForFilesShowsEverything() {
+        let tree = config.visibleTree(for: .items, selection: [URL(filePath: "/a.txt")])
+        #expect(titles(tree) == ["Copy Path ▸", "New File ▸", "Make Symlink", "Open in Terminal", "Open in Editor ▸", "—",
+                                 "Batch Rename…", "Change Dates…", "Permissions…", "Toggle Flag ▸", "Checksums…",
+                                 "Access Control…", "Show Sizes…", "—",
+                                 "Compress ▸"])
+    }
+
+    @Test func archivesGetNoExpandAndCompressOffers7zOnlyWithSevenZip() {
+        // Finder already unpacks archives, so there's no Expand.
+        let archives = config.visibleTree(for: .items, selection: [URL(filePath: "/a.zip"), URL(filePath: "/b.tar.gz")])
+        #expect(!titles(archives).contains("Expand"))
         func compressTitles(_ config: MenuConfig) -> [String] {
             for case let .submenu("Compress", _, children) in config.visibleTree(for: .items, selection: [URL(filePath: "/a")]) {
                 return titles(children)
@@ -87,6 +98,16 @@ struct MenuConfigTests {
         let url = FileManager.default.temporaryDirectory.appending(path: "ft-config-\(UUID().uuidString)/MenuConfig.json")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         try MenuConfigStore.save(config, to: url)
+        #expect(try MenuConfigStore.load(from: url) == config)
+    }
+
+    /// Some earlier builds wrote a `commandProtocolVersion` key, since removed.
+    @Test func loadsConfigsWithTheRetiredProtocolKey() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "ft-config-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(config)) as? [String: Any])
+        json["commandProtocolVersion"] = CommandEnvelope.currentProtocolVersion
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
         #expect(try MenuConfigStore.load(from: url) == config)
     }
 

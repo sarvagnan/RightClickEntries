@@ -10,10 +10,6 @@ import os
 /// menu, so the item’s tag resolves through a process-wide registry.
 final class FinderSync: FIFinderSync {
     private static let log = Logger(subsystem: "com.sarvagnan.RightClickEntries.Extension", category: "FinderSync")
-    private static let toolbarImage = NSImage(
-        systemSymbolName: "folder.badge.gearshape",
-        accessibilityDescription: "RightClickEntries"
-    )!
     private var log: Logger { Self.log }
 
     override init() {
@@ -27,7 +23,9 @@ final class FinderSync: FIFinderSync {
 
     override var toolbarItemName: String { "RightClickEntries" }
     override var toolbarItemToolTip: String { "RightClickEntries" }
-    override var toolbarItemImage: NSImage { Self.toolbarImage }
+    override var toolbarItemImage: NSImage {
+        NSImage(systemSymbolName: "folder.badge.gearshape", accessibilityDescription: "RightClickEntries")!
+    }
 
     // MARK: Menus
 
@@ -41,7 +39,7 @@ final class FinderSync: FIFinderSync {
         if kind != .sidebar, let undo = UndoCache.shared.current {
             MenuBuilder.addUndo(undo, to: menu, kind: kind, action: #selector(runCommand(_:)))
         }
-        log.debug("Menu \(String(describing: kind), privacy: .public): \(selection.count) selected (\(selection.prefix(5).map(\.pathExtension).joined(separator: ","), privacy: .public)), \(config.nodes.count) nodes, \(menu.numberOfItems) shown")
+        log.debug("Menu \(String(describing: kind), privacy: .public): \(selection.count) selected (\(selection.map(\.pathExtension).joined(separator: ","), privacy: .public)), \(config.entries.count) entries, \(menu.items.count) shown")
         return menu
     }
 
@@ -63,7 +61,7 @@ final class FinderSync: FIFinderSync {
             selection: selection(for: kind).map { $0.path(percentEncoded: false) },
             folder: folder?.path(percentEncoded: false)
         )
-        guard !envelope.selection.isEmpty || envelope.folder != nil else {
+        guard !envelope.items.isEmpty else {
             log.error("Nothing to act on for \(click.title, privacy: .public)")
             return
         }
