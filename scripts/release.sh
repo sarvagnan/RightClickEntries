@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds a signed, notarized RightClickEntries-<version>.dmg in build.noindex/release/<version>, and the
-# Sparkle appcast.xml that offers it as an update.
+# Builds a signed, notarized RightClickEntries-<version>.dmg in build.noindex/release/<version> (with
+# --trial, build.noindex/release/<version>-trial), and the Sparkle appcast.xml that offers it as an update.
 #
 #   scripts/release.sh 1.0.0 [--notes notes.md] [--delta-from old.app]...   # sets the version, commits, builds, notarizes, tags v1.0.0
 #   scripts/release.sh --trial [--notes notes.md] [--delta-from old.app]... # builds and notarizes the current version; no commit or tag
@@ -49,6 +49,26 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The build this run makes: a new version gets the next build number, and a retry after a failed
+# run reuses the version (and build) that run committed.
+current_version=$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)
+current_build=$(sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p' project.yml)
+[ "$trial" = 0 ] || version=$current_version
+if [ "$version" = "$current_version" ]; then build=$current_build; else build=$((current_build + 1)); fi
+
+# Each --delta-from must be an earlier build, and a different one each time. Checked before
+# anything is committed, archived or notarized.
+delta_builds=()
+for old_app in ${delta_froms[@]+"${delta_froms[@]}"}; do
+  old_build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$old_app/Contents/Info.plist" 2>/dev/null || true)
+  [ -n "$old_build" ] || { echo "No CFBundleVersion in $old_app" >&2; exit 2; }
+  [ "$old_build" != "$build" ] || { echo "--delta-from $old_app has the same build ($build) as this release" >&2; exit 2; }
+  for seen in ${delta_builds[@]+"${delta_builds[@]}"}; do
+    [ "$seen" != "$old_build" ] || { echo "Duplicate --delta-from build ($old_build): $old_app" >&2; exit 2; }
+  done
+  delta_builds+=("$old_build")
+done
+
 # Sparkle's public EdDSA key, from project.yml. Without it the app has no updater, and users of
 # this release would never be offered the next one.
 public_key=$(sed -n 's/^ *SPARKLE_PUBLIC_ED_KEY: *//p' project.yml | tr -d '"' | head -1)
@@ -82,16 +102,14 @@ keychain_key=$("$sparkle_bin/generate_keys" -p 2>/dev/null | tail -1 | tr -d '[:
 if [ "$trial" = 0 ]; then
   git diff --quiet && git diff --cached --quiet || { echo "Commit or stash your changes first" >&2; exit 1; }
   ! git rev-parse -q --verify "refs/tags/v$version" > /dev/null || { echo "Tag v$version already exists" >&2; exit 1; }
-  # A retry after a failed run reuses the version that run committed.
-  if [ "$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)" != "$version" ]; then
-    build=$(( $(sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p' project.yml) + 1 ))
+  if [ "$version" != "$current_version" ]; then
     sed -i '' -e "s/^\( *MARKETING_VERSION:\).*/\1 $version/" -e "s/^\( *CURRENT_PROJECT_VERSION:\).*/\1 $build/" project.yml
     git commit -q -m "Release $version (build $build)" project.yml
   fi
 fi
-version=$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)
-build=$(sed -n 's/^ *CURRENT_PROJECT_VERSION: *//p' project.yml)
-out=build.noindex/release/$version
+# A trial builds the version already released, so it gets a folder of its own: the shipped
+# release's stapled app, archive and dSYMs in build.noindex/release/<version> stay.
+if [ "$trial" = 1 ]; then out=build.noindex/release/$version-trial; else out=build.noindex/release/$version; fi
 rm -rf "${out:?}"
 mkdir -p "$out"
 echo "Building $APP_NAME $version ($build), signed by ${identity}…"
@@ -185,18 +203,9 @@ appcast_args=(--short-version "$version" --version "$build"
 delta_files=()
 if [ "${#delta_froms[@]}" -gt 0 ]; then
   echo "Generating and signing Sparkle binary deltas…"
-  seen_delta_builds=""
-  for old_app in "${delta_froms[@]}"; do
-    old_build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$old_app/Contents/Info.plist")
-    [ -n "$old_build" ] || { echo "No CFBundleVersion in $old_app" >&2; exit 1; }
-    [ "$old_build" != "$build" ] || { echo "--delta-from $old_app has the same build ($build) as this release" >&2; exit 1; }
-    case " $seen_delta_builds " in
-      *" $old_build "*) echo "Duplicate --delta-from build ($old_build): $old_app" >&2; exit 1 ;;
-    esac
-    seen_delta_builds="$seen_delta_builds $old_build"
-  done
-  for old_app in "${delta_froms[@]}"; do
-    old_build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$old_app/Contents/Info.plist")
+  for i in "${!delta_froms[@]}"; do
+    old_app=${delta_froms[$i]}
+    old_build=${delta_builds[$i]}
     delta_name="${APP_NAME}${build}-${old_build}.delta"
     delta_path="$out/$delta_name"
     "$sparkle_bin/BinaryDelta" create --version 4 --compression lzma "$old_app" "$app" "$delta_path"
