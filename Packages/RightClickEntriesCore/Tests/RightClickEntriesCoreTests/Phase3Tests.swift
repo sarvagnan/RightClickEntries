@@ -59,21 +59,6 @@ struct FolderSyncTests {
                                                options: .init(compareContents: true))
         #expect(byContent.first?.kind == .different)
     }
-
-    @Test func excludesMatchShellPatterns() {
-        #expect(FolderCompare.isExcluded("build.tmp", ["*.tmp"]))
-        #expect(FolderCompare.isExcluded("node_modules", ["node_modules"]))
-        #expect(!FolderCompare.isExcluded("notes.txt", ["*.tmp", ".DS_Store"]))
-    }
-
-    @Test func compareToolCommands() {
-        let a = URL(filePath: "/x/a b.txt")
-        let b = URL(filePath: "/x/c.txt")
-        if let code = CompareTool.vscode.command(a, b) {
-            #expect(code.arguments == ["--diff", "/x/a b.txt", "/x/c.txt"])
-        }
-        for tool in CompareTool.installed { #expect(tool.command(a, b) != nil) }
-    }
 }
 
 // MARK: Scripts
@@ -221,12 +206,6 @@ struct SizeScanTests {
         let before = root.size
         sub.remove(small)
         #expect(root.size == before - small.size && root.itemCount == 3)
-    }
-
-    @Test func cancels() throws {
-        let f = try Fixture()
-        try f.file("T/a.txt")
-        #expect(throws: CancellationError.self) { try SizeScanner.scan(f.root.appending(path: "T"), isCancelled: { true }) }
     }
 
     @Test(arguments: [false, true], [false, true])

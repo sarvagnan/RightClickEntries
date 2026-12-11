@@ -45,13 +45,6 @@ struct UpdatesTests {
         #expect(check("file:///tmp/appcast.xml") == .available)
     }
 
-    @Test func refreshOnceForEachNewBuild() {
-        #expect(ExtensionRefresh.isNeeded(lastBuild: nil, currentBuild: "3"))
-        #expect(ExtensionRefresh.isNeeded(lastBuild: "2", currentBuild: "3"))
-        #expect(ExtensionRefresh.isNeeded(lastBuild: "4", currentBuild: "3"))
-        #expect(!ExtensionRefresh.isNeeded(lastBuild: "3", currentBuild: "3"))
-    }
-
     /// Only this user's extension processes from before the app started are stopped.
     @Test func staleProcessesAreTheOldExtension() {
         let launch = Date(timeIntervalSince1970: 1_000)

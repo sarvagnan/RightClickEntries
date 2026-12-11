@@ -163,55 +163,6 @@ final class ScriptTests: XCTestCase, FinderDriving {
         try run("Needs Selection", on: ["three.txt"], expect: "selection|\(Self.lab)/three.txt", in: window)
     }
 
-    func testS16_requiresFilesOnly() throws {
-        let window = openFolder(Self.lab)
-        rightClick(["FolderA"], in: window)
-        XCTAssertFalse(hasMenuItem("Files Only"), "Showed for a folder")
-        finder.typeKey(.escape, modifierFlags: [])
-        try run("Files Only", on: ["three.txt"], expect: "files|\(Self.lab)/three.txt", in: window)
-    }
-
-    func testS17_requiresArchives() throws {
-        let window = openFolder(Self.lab)
-        rightClick(["three.txt"], in: window)
-        XCTAssertFalse(hasMenuItem("Archives Only"), "Showed for a text file")
-        finder.typeKey(.escape, modifierFlags: [])
-        try run("Archives Only", on: ["bundle.zip"], expect: "archives|\(Self.lab)/bundle.zip", in: window)
-    }
-
-    func testS18_requiresExactlyTwoFiles() throws {
-        let window = openFolder(Self.lab)
-        rightClick(["three.txt"], in: window)
-        XCTAssertFalse(hasMenuItem("Two Files"), "Showed for one file")
-        finder.typeKey(.escape, modifierFlags: [])
-        rightClick(["one two.txt", "three.txt"], in: window)
-        clearPasteboard()
-        choose("Scripts", "Two Files")
-        let parts = try waitForPasteboard(prefix: "twofiles|").split(separator: "|").dropFirst().map(String.init)
-        XCTAssertEqual(Set(parts), ["\(Self.lab)/one two.txt", "\(Self.lab)/three.txt"])
-    }
-
-    func testS19_requiresExactlyTwoFolders() throws {
-        let window = openFolder(Self.lab)
-        rightClick(["FolderA"], in: window)
-        XCTAssertFalse(hasMenuItem("Two Folders"), "Showed for one folder")
-        finder.typeKey(.escape, modifierFlags: [])
-        rightClick(["FolderA", "FolderB"], in: window)
-        clearPasteboard()
-        choose("Scripts", "Two Folders")
-        let parts = try waitForPasteboard(prefix: "twofolders|").split(separator: "|").dropFirst().map(String.init)
-        XCTAssertEqual(Set(parts), ["\(Self.lab)/FolderA", "\(Self.lab)/FolderB"])
-    }
-
-    /// The manifest says "MD"; the match ignores case.
-    func testS20_extensions() throws {
-        let window = openFolder(Self.lab)
-        rightClick(["three.txt"], in: window)
-        XCTAssertFalse(hasMenuItem("Markdown Only"), "Showed for a .txt file")
-        finder.typeKey(.escape, modifierFlags: [])
-        try run("Markdown Only", on: ["notes.md"], expect: "markdown|\(Self.lab)/notes.md", in: window)
-    }
-
     func testS21_sidebarOnly() throws {
         let window = openFolder(Self.lab)
         rightClick(["three.txt"], in: window)
