@@ -201,24 +201,19 @@ private struct DatesEditor: View {
         .windowMenu("Dates", lockedWhile: applying, [
             .button("Set to Now", enabled: !applying) { commit(.touch()) },
             // Each row's checkbox: which dates the change sets.
-            .deferredMenu("Change") {
-                fields.indices.map { index in
-                    let field = fields[index]
-                    return .toggle(field.kind.title, isOn: field.enabled) {
-                        fields[index].enabled.toggle()
-                    }
+            .menu("Change", fields.map { field in
+                .toggle(field.kind.title, isOn: field.enabled) {
+                    if let index = fields.firstIndex(where: { $0.kind == field.kind }) { fields[index].enabled.toggle() }
                 }
-            },
+            }),
             // Each row's Now button: ticks that date and sets it to the current time, unapplied.
-            .deferredMenu("Use Current Time For") {
-                fields.indices.map { index in
-                    let field = fields[index]
-                    return .button(field.kind.title) {
-                        fields[index].enabled = true
-                        fields[index].setDate(Date())
-                    }
+            .menu("Use Current Time For", fields.map { field in
+                .button(field.kind.title) {
+                    guard let index = fields.firstIndex(where: { $0.kind == field.kind }) else { return }
+                    fields[index].enabled = true
+                    fields[index].setDate(Date())
                 }
-            },
+            }),
             .button("Apply", key: .return, enabled: canApply) { commit(change) },
         ])
     }
@@ -602,11 +597,9 @@ private struct PermissionsEditor: View {
             access("Owner", shift: 6),
             access("Group", shift: 3),
             access("Everyone", shift: 0),
-            .deferredMenu("Special Bits") {
-                [("Set User ID", 0o4000), ("Set Group ID", 0o2000), ("Sticky", 0o1000)].map { title, mask in
-                    .toggle(title, isOn: mode & mask != 0) { setMode(mode ^ mask) }
-                }
-            },
+            .menu("Special Bits", [("Set User ID", 0o4000), ("Set Group ID", 0o2000), ("Sticky", 0o1000)].map { title, mask in
+                .toggle(title, isOn: mode & mask != 0) { setMode(mode ^ mask) }
+            }),
         ] + ownershipMenu + [
             .toggle("Also Change Items Inside", isOn: recursive, enabled: metadata.hasFolders) { setRecursive(!recursive) },
             .divider("apply"),
@@ -666,12 +659,12 @@ private struct PermissionsEditor: View {
         guard !Edition.isAppStore else { return [] }
         return [
             .divider("who"),
-            .deferredMenu("Change Owner To") {
+            .deferredMenu("Change Owner To", state: owner) {
                 let selected = owner
                 return [.toggle("\(metadata.currentOwner) (Unchanged)", isOn: selected == nil) { setOwner(nil) }]
                     + metadata.ownerChoices.others.map { user in .toggle(user, isOn: selected == user) { setOwner(user) } }
             },
-            .deferredMenu("Change Group To") {
+            .deferredMenu("Change Group To", state: group) {
                 let selected = group
                 return [.toggle("\(metadata.currentGroup) (Unchanged)", isOn: selected == nil) { setGroup(nil) }]
                     + metadata.groupChoices.others.map { name in .toggle(name, isOn: selected == name) { setGroup(name) } }
@@ -736,12 +729,10 @@ private struct PermissionsEditor: View {
 
     /// Read, Write and Run for one row of the grid, as a submenu of the Permissions menu.
     private func access(_ who: String, shift: Int) -> WindowMenu.Item {
-        .deferredMenu("\(who) Can") {
-            [("Read", 4), ("Write", 2), ("Run", 1)].map { title, bit in
-                let mask = bit << shift
-                return WindowMenu.Item(id: "\(who)-\(title)", title: title, checked: mode & mask != 0, action: { setMode(mode ^ mask) })
-            }
-        }
+        .menu("\(who) Can", [("Read", 4), ("Write", 2), ("Run", 1)].map { title, bit in
+            let mask = bit << shift
+            return WindowMenu.Item(id: "\(who)-\(title)", title: title, checked: mode & mask != 0, action: { setMode(mode ^ mask) })
+        })
     }
 
     private func bit(_ title: String, _ mask: Int) -> some View {

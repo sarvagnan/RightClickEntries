@@ -31,7 +31,6 @@ struct PaneHost: NSViewControllerRepresentable {
 final class PaneContainerController: NSViewController {
     private let app: AppModel
     private var panes: [MainSection: NSHostingController<PaneRoot>] = [:]
-    private var laidOutSizes: [MainSection: CGSize] = [:]
     private var shown: MainSection?
     private var buildScheduled = false
 
@@ -69,10 +68,7 @@ final class PaneContainerController: NSViewController {
             pane.rootView = PaneRoot(app: app, section: section, isActive: true)
         }
         // Lays the pane out again only if the window changed size while it was hidden.
-        if pane.view.frame != view.bounds {
-            pane.view.frame = view.bounds
-            laidOutSizes[section] = view.bounds.size
-        }
+        if pane.view.frame != view.bounds { pane.view.frame = view.bounds }
         pane.view.isHidden = false
         shown = section
     }
@@ -105,11 +101,7 @@ final class PaneContainerController: NSViewController {
                 || NSApp.currentEvent.map { ProcessInfo.processInfo.systemUptime - $0.timestamp < 1 } == true
             if !busy {
                 let start = Measure.now()
-                let host = build(next, isActive: false)
-                if !view.bounds.isEmpty, laidOutSizes[next] != view.bounds.size {
-                    host.view.layoutSubtreeIfNeeded()
-                    laidOutSizes[next] = view.bounds.size
-                }
+                build(next, isActive: false).view.layoutSubtreeIfNeeded()
                 Measure.record("build \(next.rawValue) pane ahead", since: start)
             }
             scheduleBuild()

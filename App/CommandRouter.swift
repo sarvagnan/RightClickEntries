@@ -176,6 +176,8 @@ final class CommandRouter {
         let model = RenameModel(files: items)
         app.windows.busy[id] = { model.isRenaming }
         app.windows.unappliedChanges[id] = {
+            // Text typed just before closing counts, though its pause hasn't passed yet.
+            model.flushPendingTextEdits()
             let changes = model.previewChangeCount
             if changes > 0 {
                 return "Discard the rename of \(changes == 1 ? "1 item" : "\(changes) items")?"

@@ -14,8 +14,6 @@ final class ACLModel {
     /// The users and groups to choose from, loaded after the window opens: reading the
     /// directory takes long enough to delay the window.
     private(set) var principals: [ACLPrincipal] = []
-    private(set) var principalsVersion = 0
-    @ObservationIgnored private var nonGroupPrincipals: [ACLPrincipal] = []
     private(set) var error: String?
     var selection: ACLEntry.ID? {
         didSet {
@@ -89,9 +87,7 @@ final class ACLModel {
     func loadPrincipals() async {
         guard principals.isEmpty, let list = try? await Self.readOffMain({ ACL.principals() }),
               !Task.isCancelled else { return }
-        nonGroupPrincipals = list.filter { !$0.isGroup }
         principals = list
-        principalsVersion += 1
     }
 
     func reload() async {
@@ -233,9 +229,9 @@ final class ACLModel {
     /// The users for Who Can Do What, with the one shown even before the list has loaded,
     /// so its picker never shows blank.
     var users: [ACLPrincipal] {
-        _ = principalsVersion
-        guard let accessUser, !nonGroupPrincipals.contains(accessUser) else { return nonGroupPrincipals }
-        return [accessUser] + nonGroupPrincipals
+        let listed = principals.filter { !$0.isGroup }
+        guard let accessUser, !listed.contains(accessUser) else { return listed }
+        return [accessUser] + listed
     }
 
     /// Changes the selected entry (the Access menu's routes to the entry editor).
@@ -368,7 +364,8 @@ struct ACLView: View {
                 model.editSelected { $0.allow = false }
             },
             // The entry editor's User or group picker.
-            .deferredMenu("User or Group", enabled: model.selection != nil && !model.editingDisabled) {
+            .deferredMenu("User or Group", enabled: model.selection != nil && !model.editingDisabled,
+                          state: [AnyHashable(model.selectedEntry?.principal), AnyHashable(model.principals.count)]) {
                 let selected = model.selectedEntry?.principal
                 return model.principals.map { principal in
                     WindowMenu.Item(id: "principal-\(principal.id)", title: principal.displayName,
@@ -376,32 +373,25 @@ struct ACLView: View {
                                     action: { model.editSelected { $0.principal = principal } })
                 }
             },
-            .deferredMenu("Entry Permissions", enabled: model.selection != nil && !model.editingDisabled) {
-                let permissions = model.selectedEntry?.permissions ?? []
-                let isFolder = model.isFolder
-                return ACLPermission.allCases.map { permission in
-                    .toggle(permission.title(forFolder: isFolder), isOn: permissions.contains(permission)) {
-                        model.editSelected { entry in
-                            if entry.permissions.contains(permission) { entry.permissions.remove(permission) } else { entry.permissions.insert(permission) }
-                        }
+            .menu("Entry Permissions", enabled: model.selection != nil && !model.editingDisabled, ACLPermission.allCases.map { permission in
+                .toggle(permission.title(forFolder: model.isFolder), isOn: model.selectedEntry?.permissions.contains(permission) == true) {
+                    model.editSelected { entry in
+                        if entry.permissions.contains(permission) { entry.permissions.remove(permission) } else { entry.permissions.insert(permission) }
                     }
                 }
-            },
-            .deferredMenu("Applies To", enabled: model.isFolder && model.selection != nil && !model.editingDisabled) {
-                let inheritance = model.selectedEntry?.inheritance ?? []
-                return ACLInheritance.allCases.map { flag in
-                    .toggle(flag.title, isOn: inheritance.contains(flag)) {
-                        model.editSelected { entry in
-                            if entry.inheritance.contains(flag) { entry.inheritance.remove(flag) } else { entry.inheritance.insert(flag) }
-                        }
+            }),
+            .menu("Applies To", enabled: model.isFolder && model.selection != nil && !model.editingDisabled, ACLInheritance.allCases.map { flag in
+                .toggle(flag.title, isOn: model.selectedEntry?.inheritance.contains(flag) == true) {
+                    model.editSelected { entry in
+                        if entry.inheritance.contains(flag) { entry.inheritance.remove(flag) } else { entry.inheritance.insert(flag) }
                     }
                 }
-            },
+            }),
             .divider("view"),
             .toggle("Entries", isOn: !showingAccess) { showingAccess = false },
             .toggle("Who Can Do What", isOn: showingAccess) { showingAccess = true },
             // Who Can Do What's User picker.
-            .deferredMenu("Show Access For") {
+            .deferredMenu("Show Access For", state: [AnyHashable(model.accessUser), AnyHashable(model.users.count)]) {
                 let selected = model.accessUser
                 return model.users.map { user in
                     WindowMenu.Item(id: "access-\(user.id)", title: user.name, checked: selected == user,
@@ -493,8 +483,7 @@ struct ACLView: View {
             .frame(width: 260)
             Divider()
             if let index = model.entries.firstIndex(where: { $0.id == model.selection }) {
-                EntryEditor(entry: $model.entries[index], principals: model.principals,
-                            principalsVersion: model.principalsVersion, isFolder: model.isFolder)
+                EntryEditor(entry: $model.entries[index], principals: model.principals, isFolder: model.isFolder)
                     .frame(maxWidth: .infinity)
             } else {
                 EmptyState("No Entry Selected", systemImage: "person.2.badge.key",
@@ -546,29 +535,9 @@ struct ACLView: View {
     }
 }
 
-private struct ACLPrincipalPicker: View, Equatable {
-    let principals: [ACLPrincipal]
-    let principalsVersion: Int
-    let selection: ACLPrincipal
-    let onSelect: @MainActor (ACLPrincipal) -> Void
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.principalsVersion == rhs.principalsVersion && lhs.selection == rhs.selection
-    }
-
-    var body: some View {
-        Picker("User or group", selection: Binding(get: { selection }, set: { onSelect($0) })) {
-            ForEach(principals) { Text($0.displayName).tag($0) }
-            if !principals.contains(selection) { Text(selection.displayName).tag(selection) }
-        }
-        .labelsHidden()
-    }
-}
-
 private struct EntryEditor: View {
     @Binding var entry: ACLEntry
     let principals: [ACLPrincipal]
-    let principalsVersion: Int
     let isFolder: Bool
 
     var body: some View {
@@ -582,9 +551,11 @@ private struct EntryEditor: View {
                     .pickerStyle(.segmented).tint(.accentFill)
                     .labelsHidden()
                     .fixedSize()
-                    ACLPrincipalPicker(principals: principals, principalsVersion: principalsVersion,
-                                       selection: entry.principal, onSelect: { entry.principal = $0 })
-                        .equatable()
+                    Picker("User or group", selection: $entry.principal) {
+                        ForEach(principals) { Text($0.displayName).tag($0) }
+                        if !principals.contains(entry.principal) { Text(entry.principal.displayName).tag(entry.principal) }
+                    }
+                    .labelsHidden()
                 }
             }
             Section {
@@ -599,7 +570,7 @@ private struct EntryEditor: View {
                 .padding(.vertical, 4)
             } header: {
                 HStack {
-                    Text("Permissions")
+                    Text("Permissions").accessibilityAddTraits(.isHeader)
                     Spacer()
                     Menu("Preset") {
                         Button("Read Only") { entry.permissions = ACLPermission.readOnly }
@@ -612,12 +583,14 @@ private struct EntryEditor: View {
                 }
             }
             if isFolder {
-                Section("Applies to") {
+                Section {
                     ForEach(ACLInheritance.allCases, id: \.self) { flag in
                         Toggle(flag.title, isOn: Binding(
                             get: { entry.inheritance.contains(flag) },
                             set: { if $0 { entry.inheritance.insert(flag) } else { entry.inheritance.remove(flag) } }))
                     }
+                } header: {
+                    Text("Applies to").accessibilityAddTraits(.isHeader)
                 }
             }
         }
