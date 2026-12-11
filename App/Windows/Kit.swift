@@ -625,6 +625,9 @@ struct WindowMenu: Equatable {
         var enabled = true
         var children: [Item]?
         var deferredChildren: (@MainActor () -> [Item])?
+        /// What `deferredChildren` shows (a checkmark, how many items), compared in place of
+        /// the closure so the menu bar takes a new one when it changes.
+        var deferredState: AnyHashable?
         var isDivider = false
         /// Shown with a checkmark when true; nil for an ordinary command.
         var checked: Bool?
@@ -632,7 +635,7 @@ struct WindowMenu: Equatable {
 
         static func == (a: Item, b: Item) -> Bool {
             a.id == b.id && a.title == b.title && a.enabled == b.enabled && a.children == b.children && a.checked == b.checked
-                && (a.deferredChildren == nil) == (b.deferredChildren == nil)
+                && (a.deferredChildren == nil) == (b.deferredChildren == nil) && a.deferredState == b.deferredState
         }
 
         static func toggle(_ title: String, isOn: Bool, enabled: Bool = true, _ action: @escaping @MainActor () -> Void) -> Item {
@@ -648,10 +651,12 @@ struct WindowMenu: Equatable {
             Item(id: title, title: title, enabled: enabled, children: children)
         }
 
-        /// Builds large submenus in the menu's own view. Read live state in `children` so a
-        /// registered menu can keep using the same closure while its window changes.
-        static func deferredMenu(_ title: String, enabled: Bool = true, children: @escaping @MainActor () -> [Item]) -> Item {
-            Item(id: title, title: title, enabled: enabled, deferredChildren: children)
+        /// Builds large submenus in the menu's own view. `state` is everything `children`
+        /// reads that can change, such as the checked item: the registered menu is replaced
+        /// only when it changes.
+        static func deferredMenu(_ title: String, enabled: Bool = true, state: AnyHashable,
+                                 children: @escaping @MainActor () -> [Item]) -> Item {
+            Item(id: title, title: title, enabled: enabled, deferredChildren: children, deferredState: state)
         }
 
         static func divider(_ id: String) -> Item {

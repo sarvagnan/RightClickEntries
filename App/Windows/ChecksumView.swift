@@ -230,7 +230,7 @@ struct ChecksumView: View {
                     model.completedRows.first?.digests[algorithm].map(Self.copy)
                 }
             }
-            return .deferredMenu("Copy \(algorithm.title)", enabled: enabled) {
+            return .deferredMenu("Copy \(algorithm.title)", enabled: enabled, state: model.completedRows.count) {
                 [
                     .button("All Files") {
                         Self.copy(model.completedRows.compactMap { row in
