@@ -145,7 +145,7 @@ echo "Starting a throwaway copy of ${vm}…"
 clone="findertools-run-$run_id"
 tart clone "$vm" "$clone"
 developer="$(xcode-select -p)"
-tart run --no-graphics --no-audio --dir="run:$run" --dir="repo:$repo:ro" \
+tart run --no-graphics --no-audio --no-clipboard --dir="run:$run" --dir="repo:$repo:ro" \
     --dir="xcode:${developer%/Contents/Developer}:ro" "$clone" > "$out/vm.log" 2>&1 &
 vm_pid=$!
 for ((i = 0; i < 300; i++)); do
