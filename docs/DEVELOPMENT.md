@@ -66,6 +66,8 @@ The copy is deleted afterwards. The output folder holds `Tests.xcresult`, the ex
 
 `UITests/UpdateTests.swift` checks the update commands: `testU01` runs in both editions (the App Store edition needs `RIGHTCLICKENTRIES_EDITION=appstore RIGHTCLICKENTRIES_ONLY=UpdateTests`, since it runs only ScriptTests by default). Every GitHub-edition VM build gets a throwaway Sparkle key pair and a feed at `http://127.0.0.1:8787`, so the VM never contacts GitHub. `RIGHTCLICKENTRIES_UPDATE_TEST=1 scripts/vm-check.sh <dir>` also builds the next build number as a signed update and runs `testU02`: Sparkle finds it, installs it and relaunches, and Finder's menu still works with the new extension.
 
+`UITests/ListingTests.swift` takes the App Store listing's screenshots at 2880 × 1800, using a sample folder and scripts: `RIGHTCLICKENTRIES_LISTING=1 RIGHTCLICKENTRIES_EDITION=appstore scripts/vm-check.sh <dir>`. They're in the results' `attachments` folder; don't commit them.
+
 `UITests/GradingTests.swift` captures every screen at its default and minimum size, in Light or Dark Mode, and records each main task step by step, for design reviews. It runs only on request (`RIGHTCLICKENTRIES_GRADING=1`, plus `RIGHTCLICKENTRIES_APPEARANCE=dark`). In those runs the app also times its own responses (`App/Measure.swift`, off unless the `RightClickEntries.measure` default is set); the times are in `diagnostics/measure.txt`.
 
 ## Linting, warnings and the pre-commit hook

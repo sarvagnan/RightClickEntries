@@ -120,6 +120,29 @@ if [ -f "$shared/run/perf" ]; then
     for ((i = 0; i < 2000; i++)); do head -c $((i * 13 % 7000 + 1)) /dev/zero > "$perf/Sizes/top-$i.bin"; done
     defaults write "$app_id" RightClickEntries.measure -bool true
 fi
+if [ -f "$shared/run/listing" ]; then
+    # A sample folder for the App Store screenshots, and a desktop with nothing else on it.
+    trip="/Users/Shared/Travel/Lisbon Trip"
+    rm -rf /Users/Shared/Travel
+    mkdir -p "$trip/Photos" "$trip/Videos" "$trip/Documents"
+    number=4021
+    while IFS= read -r picture && [ "$number" -lt 4029 ]; do
+        sips -s format jpeg -Z $((2400 + (number * 37) % 900)) "$picture" --out "$trip/Photos/IMG_$number.jpg" >/dev/null 2>&1 || continue
+        number=$((number + 1))
+    done < <(find "/System/Library/Desktop Pictures" \( -name '*.heic' -o -name '*.jpg' -o -name '*.png' \) | sort)
+    [ "$number" -gt 4024 ] || { echo 'Too few pictures for the sample folder' >&2; exit 1; }
+    mkfile 48m "$trip/Videos/Tram 28.mov"
+    mkfile 21m "$trip/Videos/Sunset at the River.mov"
+    mkfile 6m "$trip/Documents/Museum Map.pdf"
+    mkfile 900k "$trip/Documents/Tickets.pdf"
+    printf 'Day,Food,Travel\nMon,42,12\nTue,38,9\n' > "$trip/Documents/Budget.csv"
+    printf '# Itinerary\n\n- Monday: Alfama\n- Tuesday: Belém\n' > "$trip/Itinerary.md"
+    printf 'Passport\nCharger\nSunscreen\n' > "$trip/Packing List.txt"
+    defaults write com.apple.finder CreateDesktop -bool false
+    defaults write com.apple.WindowManager StandardHideWidgets -bool true
+    defaults write com.apple.dock autohide -bool true
+    killall Dock WindowManager 2>/dev/null || true
+fi
 # Dark runs switch appearance inside the tests (GradingTests.testG00_appearance).
 defaults delete -g AppleInterfaceStyle 2>/dev/null || true
 
@@ -161,14 +184,25 @@ else
     # The first launch puts the example script in the Scripts folder.
     publish "Count Lines"
 fi
+if [ -f "$shared/run/listing" ]; then
+    # Scripts someone might really have, instead of the test ones.
+    sample() { printf '#!/bin/bash\n%s\n' "$2" > "$scripts_dir/$1.sh"; chmod +x "$scripts_dir/$1.sh"; echo "$3" > "$scripts_dir/$1.sh.json"; }
+    sample "Resize for Web" 'for file in "$@"; do sips -Z 1600 "$file" --out "${file%.*} web.jpg"; done' \
+        '{ "symbol": "photo", "requires": "filesOnly", "extensions": ["jpg", "png", "heic"] }'
+    sample "Convert to MP3" 'for file in "$@"; do lame "$file"; done' '{ "symbol": "music.note", "requires": "filesOnly", "extensions": ["wav", "aiff"] }'
+    sample "Backup to Server" 'rsync -a "$@" server:Backup/' '{ "symbol": "externaldrive", "showOutput": true }'
+    last_script="Resize for Web"
+else
 ditto "$shared/repo/scripts/vm-fixtures/Scripts" "$scripts_dir"
 osacompile -o "$scripts_dir/Compiled Args.scpt" "$scripts_dir/Compiled Args.applescript.source"
 osacompile -l JavaScript -o "$scripts_dir/Compiled JavaScript.scpt" "$scripts_dir/Compiled JavaScript.jxa.source"
 rm "$scripts_dir/"*.source
+last_script="Workflow Args"
+fi
 # Python's first start is slow (Xcode's python3 comes over the shared folder).
 python3 -c pass || true
-publish "Workflow Args"
-grep -qs "Workflow Args" "$config_file" || echo "Couldn't confirm the published menu has the test scripts" >&2
+publish "$last_script"
+grep -qs "$last_script" "$config_file" || echo "Couldn't confirm the published menu has the test scripts" >&2
 
 # Restart Finder so it loads the extension and sees the new volume; the host stays quit.
 osascript -e "tell application id \"$app_id\" to quit" 2>/dev/null || true
@@ -205,6 +239,7 @@ rm -rf "$run/products/$config/RightClickEntries.app"
 rm -rf "$run/products/$config/Sparkle.framework"
 only=()
 grading=(TEST_RUNNER_FT_EDITION="$edition")
+[ ! -f "$shared/run/listing" ] || grading+=(TEST_RUNNER_FT_LISTING=1)
 # The Developer ID build has a throwaway Sparkle key (scripts/vm-check.sh), so it has an updater.
 [ ! -f "$shared/run/updates-key" ] || grading+=(TEST_RUNNER_FT_UPDATES_KEY=1)
 # RIGHTCLICKENTRIES_UPDATE_TEST=1: serve the newer build and its appcast where the app's feed points.

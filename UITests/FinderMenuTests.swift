@@ -89,14 +89,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         let granted = main.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'can work in your home folder'")).firstMatch
         XCTAssertFalse(granted.exists, "Nothing has allowed the home folder yet")
         screenshot(main, "Setup without home access")
-        let button = main.buttons.matching(NSPredicate(format: "label CONTAINS 'Allow'")).firstMatch
-        if !button.waitForExistence(timeout: 5) {
-            attach(main.debugDescription, named: "setup tree")
-            XCTFail("Setup has no button to allow the home folder")
-        }
-        // The row is one element for VoiceOver, so its center is the text; the button is in its
-        // top-right corner.
-        button.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0)).withOffset(CGVector(dx: -50, dy: 13)).click()
+        clickAllowAccess(in: main)
         XCTAssertTrue(allow.waitForExistence(timeout: 10), "Setup didn’t ask for the home folder")
         screenshot(host, "Home folder panel")
         allow.click()
