@@ -17,8 +17,8 @@ configs:
 
 settings:
   base:
-    MARKETING_VERSION: 1.1.0
-    CURRENT_PROJECT_VERSION: 3
+    MARKETING_VERSION: 1.1.1
+    CURRENT_PROJECT_VERSION: 4
     SWIFT_VERSION: "6.0"
     # Signed as team KWC2STWM87, so permissions (Full Disk Access, Finder control) survive
     # rebuilds. Everyday builds use Apple Development; scripts/release.sh signs with Developer ID,
