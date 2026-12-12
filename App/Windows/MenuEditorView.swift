@@ -548,7 +548,7 @@ private struct RuleEditor: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.controlOutline))
                             .accessibilityIdentifier("rule-name")
                         Toggle("Rule is on", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
                             .accessibilityLabel("Use this rule in Finder’s menu")
@@ -594,9 +594,7 @@ private struct RuleEditor: View {
             Section {
                 // One form row holding the whole list: the grouped form pads each of its own
                 // rows to about 49 pt, so items stacked inside one row keep a list's rhythm.
-                VStack(spacing: 0) {
-                    ItemList(entries: $rule.entries, scripts: scripts, selection: $model.selectedItem, model: model, ruleID: rule.id)
-                }
+                ItemList(entries: $rule.entries, scripts: scripts, selection: $model.selectedItem, model: model, ruleID: rule.id)
             } header: {
                 HStack {
                     Text("Items").accessibilityAddTraits(.isHeader)
@@ -986,73 +984,52 @@ private struct ItemList: View {
     @State private var editingSubmenu: LayoutEntry.ID?
     @FocusState private var focused: LayoutEntry.ID?
     @State private var typeSelect = TypeSelect()
-    /// The item being dragged, and the row it's over, for the insertion line.
-    @State private var dragging: LayoutEntry.ID?
-    @State private var dropTarget: LayoutEntry.ID?
 
     var body: some View {
-        if entries.isEmpty {
-            Text("No items yet. Use Add to put commands, apps or scripts here.").foregroundStyle(Color.secondaryText)
-        }
-        ForEach($entries) { $entry in
-            ItemRow(entry: $entry,
-                    isSelected: selection == entry.id,
-                    // The accent only while the list has keyboard focus, like a system list.
-                    emphasized: focused != nil,
-                    editSubmenu: { editingSubmenu = entry.id },
-                    move: { move(entry.id, by: $0) },
-                    // Items in a submenu keep no icon setting, so the sheet doesn't offer it.
-                    toggleIcon: model == nil ? nil : { toggleIcon(entry.id) },
-                    remove: { remove(entry.id) })
-                // About 30 pt a row, a list's rhythm, with a hairline between rows.
-                .padding(.vertical, 1)
-                .overlay(alignment: .bottom) {
-                    if entry.id != entries.last?.id { Divider().padding(.leading, 34) }
-                }
-                .focusable()
-                .focused($focused, equals: entry.id)
-                .onTapGesture { select(entry.id) }
-                // VoiceOver's VO-Space selects it, as a click does.
-                .accessibilityAction { select(entry.id) }
-                .onMoveCommand { direction in
-                    guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
-                    let next = direction == .up ? index - 1 : direction == .down ? index + 1 : index
-                    if entries.indices.contains(next) { select(entries[next].id) }
-                }
-                .onDeleteCommand { remove(entry.id) }
-                .onKeyPress(characters: .alphanumerics) { press in
-                    guard let index = typeSelect.match(press.characters, in: entries.map { title(of: $0.item) }) else { return .ignored }
-                    select(entries[index].id)
-                    return .handled
-                }
-                .onKeyPress(.return) {
-                    guard case .submenu = entry.item else { return .ignored }
-                    editingSubmenu = entry.id
-                    return .handled
-                }
-                .draggable(entry.id.uuidString) {
-                    Label(title(of: entry.item), systemImage: "line.3.horizontal")
-                        .padding(6)
-                        .onAppear { dragging = entry.id }
-                }
-                .dropDestination(for: String.self) { ids, _ in
-                    defer { dragging = nil; dropTarget = nil }
-                    guard let id = ids.first.flatMap(UUID.init(uuidString:)) else { return false }
-                    guard let placed = drop(id, onto: entry.id) else { return false }
-                    select(placed)  // the moved item is the selection, as after Move Item Up/Down
-                    return true
-                } isTargeted: { over in
-                    if over { dropTarget = entry.id } else if dropTarget == entry.id { dropTarget = nil }
-                }
-                // Where the item will land: above the row, or below it when moving an item down.
-                .overlay(alignment: insertionEdge(at: entry.id)) {
-                    if dropTarget == entry.id, dragging != entry.id {
-                        Capsule().fill(Color.accentColor).frame(height: 3).padding(.horizontal, 4)
-                            .offset(y: insertionEdge(at: entry.id) == .top ? -2 : 2)
-                            .accessibilityHidden(true)
+        VStack(spacing: 0) {
+            if entries.isEmpty {
+                Text("No items yet. Use Add to put commands, apps or scripts here.").foregroundStyle(Color.secondaryText)
+            }
+            ForEach($entries) { $entry in
+                ItemRow(entry: $entry,
+                        isSelected: selection == entry.id,
+                        // The accent only while the list has keyboard focus, like a system list.
+                        emphasized: focused != nil,
+                        editSubmenu: { editingSubmenu = entry.id },
+                        move: { move(entry.id, by: $0) },
+                        // Items in a submenu keep no icon setting, so the sheet doesn't offer it.
+                        toggleIcon: model == nil ? nil : { toggleIcon(entry.id) },
+                        remove: { remove(entry.id) })
+                    // About 30 pt a row, a list's rhythm, with a hairline between rows.
+                    .padding(.vertical, 1)
+                    .overlay(alignment: .bottom) {
+                        if entry.id != entries.last?.id { Divider().padding(.leading, 34) }
                     }
-                }
+                    .focusable()
+                    .focused($focused, equals: entry.id)
+                    .onTapGesture { select(entry.id) }
+                    // VoiceOver's VO-Space selects it, as a click does.
+                    .accessibilityAction { select(entry.id) }
+                    .onMoveCommand { direction in
+                        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+                        let next = direction == .up ? index - 1 : direction == .down ? index + 1 : index
+                        if entries.indices.contains(next) { select(entries[next].id) }
+                    }
+                    .onDeleteCommand { remove(entry.id) }
+                    .onKeyPress(characters: .alphanumerics) { press in
+                        guard let index = typeSelect.match(press.characters, in: entries.map { title(of: $0.item) }) else { return .ignored }
+                        select(entries[index].id)
+                        return .handled
+                    }
+                    .onKeyPress(.return) {
+                        guard case .submenu = entry.item else { return .ignored }
+                        editingSubmenu = entry.id
+                        return .handled
+                    }
+            }
+            .reorderable()
         }
+        .reorderContainer(for: LayoutEntry.self) { drop($0.sources, before: $0.destination.target) }
         .onChange(of: focused) { if let focused { selection = focused } }
         // Rule ▸ Edit Submenu… opens the selected submenu's sheet.
         .onChange(of: model?.request) {
@@ -1075,14 +1052,6 @@ private struct ItemList: View {
     }
 
     private struct SubmenuID: Identifiable { let id: LayoutEntry.ID }
-
-    /// A moved item lands after a row below it and before a row above it.
-    private func insertionEdge(at target: LayoutEntry.ID) -> Alignment {
-        guard let dragging,
-              let from = entries.firstIndex(where: { $0.id == dragging }),
-              let to = entries.firstIndex(where: { $0.id == target }), from < to else { return .top }
-        return .bottom
-    }
 
     private func select(_ id: LayoutEntry.ID) {
         selection = id
@@ -1110,15 +1079,12 @@ private struct ItemList: View {
         if selection == id { selection = entries.indices.contains(index) ? entries[index].id : entries.last?.id }
     }
 
-    /// Moves the dragged item to where `target` is. Returns the moved item.
-    private func drop(_ id: LayoutEntry.ID, onto target: LayoutEntry.ID) -> LayoutEntry.ID? {
-        guard id != target, let from = entries.firstIndex(where: { $0.id == id }),
-              let to = entries.firstIndex(where: { $0.id == target }) else { return nil }
-        change("Move Item") {
-            let entry = entries.remove(at: from)
-            entries.insert(entry, at: to)
-        }
-        return id
+    /// The moved item is the selection, as after Move Item Up and Down. Dropped back where it
+    /// was, it leaves no undo step.
+    private func drop(_ ids: [LayoutEntry.ID], before target: LayoutEntry.ID?) {
+        var moved = entries
+        if moved.move(ids, before: target) { change("Move Item") { entries = moved } }
+        if let id = ids.first { select(id) }
     }
 }
 
@@ -1299,9 +1265,7 @@ struct SubmenuEditor: View {
                     }
                 }
                 Section {
-                    VStack(spacing: 0) {
-                        ItemList(entries: $sheet.entries, scripts: scripts, selection: $sheet.selection, model: nil)
-                    }
+                    ItemList(entries: $sheet.entries, scripts: scripts, selection: $sheet.selection, model: nil)
                 } header: {
                     HStack {
                         Text("Items").accessibilityAddTraits(.isHeader)

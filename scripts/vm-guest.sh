@@ -90,6 +90,11 @@ if [ -f "$shared/run/grading" ]; then
     # A file big enough that its checksums arrive late, and keyboard navigation for the walks.
     mkdir -p "$fixtures/Big"
     head -c 800000000 /dev/zero > "$fixtures/Big/big.iso"
+    # A file with one entry of its own and one inherited, for the Access Control capture.
+    mkdir -p "$fixtures/Inherited"
+    echo i > "$fixtures/Inherited/inherited.txt"
+    chmod +a "admin allow read,write" "$fixtures/Inherited/inherited.txt"
+    chmod +ai "staff allow read" "$fixtures/Inherited/inherited.txt"
     defaults write -g AppleKeyboardUIMode -int 2
     # The app times its own responses (App/Measure.swift) only when asked.
     defaults write "$app_id" RightClickEntries.measure -bool true

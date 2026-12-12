@@ -280,7 +280,7 @@ struct TemplatesPane: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 4)
                     // Like a selected name in Finder: accent while the grid has focus, gray when not.
-                    .background(selected ? (windowIsKey && gridFocused ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)) : .clear,
+                    .background(selected ? (windowIsKey && gridFocused ? Color.accentFill : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)) : .clear,
                                 in: RoundedRectangle(cornerRadius: 4))
                     .foregroundStyle(selected && windowIsKey && gridFocused ? .white : .primary)
             }
@@ -349,13 +349,13 @@ struct TemplatesPane: View {
                 Image(systemName: dropTargeted ? "plus.circle.fill" : "plus").font(.title2)
                 Text(dropTargeted ? "Release to add" : "Drop files here\nor click to add").font(.caption).multilineTextAlignment(.center)
             }
-            .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondaryText)
+            .foregroundStyle(dropTargeted ? Color.accentText : Color.secondaryText)
             .frame(maxWidth: .infinity, minHeight: 104)
             .background {
                 RoundedRectangle(cornerRadius: 10).fill(dropTargeted ? Color.accentColor.opacity(0.12) : .clear)
                 RoundedRectangle(cornerRadius: 10)
                     .strokeBorder(style: StrokeStyle(lineWidth: dropTargeted ? 2.5 : 1.5, dash: dropTargeted ? [] : [5, 4]))
-                    .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.5))
+                    .foregroundStyle(dropTargeted ? Color.accentText : Color.controlOutline)
             }
         }
         .buttonStyle(.plain)
@@ -925,9 +925,6 @@ private struct OpenInEditorSection: View {
     @State private var appCache: [String: AppRef] = [:]
     @State private var existsCache: Set<String> = []
     @State private var activeKnown: [String] = []
-    /// The row a dragged app would land beside; "" for the end.
-    @State private var dropTarget: String?
-    @State private var dragging: String?
     @State private var confirmingReset = false
 
     private struct Row: Identifiable, Equatable {
@@ -942,17 +939,27 @@ private struct OpenInEditorSection: View {
         Section {
             Text("Finder’s Open in Editor submenu lists the apps turned on here, in this order. Drag to reorder.")
                 .foregroundStyle(Color.secondaryText)
-            ForEach(rows) { row in
-                let isDropTarget = dropTarget == row.id && dragging != row.id
-                let dropEdge = isDropTarget ? insertionEdge(at: row.id) : .top
-                OpenInEditorRow(row: row, isDropTarget: isDropTarget, dropEdge: dropEdge,
-                                onToggle: { toggle(row.id, isOn: $0) },
-                                onMove: { move(row.id, by: $0) },
-                                onRemove: { remove(row.id) },
-                                onDragStart: { dragging = row.id },
-                                onDrop: { drop($0, before: row.id) },
-                                onTarget: { target(row.id, $0) })
-                    .equatable()
+            if !rows.isEmpty {
+                // One form row holding the whole list, which makes it a reorder container. The
+                // paddings give its rows the same height and hairlines as the form's own.
+                VStack(spacing: 0) {
+                    ForEach(rows) { row in
+                        OpenInEditorRow(row: row,
+                                        onToggle: { toggle(row.id, isOn: $0) },
+                                        onMove: { move(row.id, by: $0) },
+                                        onRemove: { remove(row.id) })
+                            .equatable()
+                            .padding(.top, 10)
+                            .padding(.bottom, 11)
+                            .overlay(alignment: .bottom) {
+                                if row.id != rows.last?.id { Divider() }
+                            }
+                    }
+                    .reorderable()
+                }
+                .reorderContainer(for: Row.self) { drop($0.sources, before: $0.destination.target) }
+                .padding(.top, -10)
+                .padding(.bottom, -11)
             }
             HStack {
                 Spacer()
@@ -961,8 +968,6 @@ private struct OpenInEditorSection: View {
                 Button("Add App…", action: add)
                     .accessibilityIdentifier("open-in-editor-add")
             }
-            .overlay(alignment: .top) { dropLine(for: "") }
-            .dropDestination(for: String.self) { paths, _ in drop(paths, before: nil) } isTargeted: { target("", $0) }
         } header: {
             Text("Open in Editor").accessibilityAddTraits(.isHeader)
         }
@@ -984,17 +989,12 @@ private struct OpenInEditorSection: View {
 
     private struct OpenInEditorRow: View, Equatable {
         let row: Row
-        let isDropTarget: Bool
-        let dropEdge: Alignment
         let onToggle: (Bool) -> Void
         let onMove: (Int) -> Void
         let onRemove: () -> Void
-        let onDragStart: () -> Void
-        let onDrop: ([String]) -> Bool
-        let onTarget: (Bool) -> Void
 
         nonisolated static func == (lhs: OpenInEditorRow, rhs: OpenInEditorRow) -> Bool {
-            lhs.row == rhs.row && lhs.isDropTarget == rhs.isDropTarget && lhs.dropEdge == rhs.dropEdge
+            lhs.row == rhs.row
         }
 
         var body: some View {
@@ -1022,57 +1022,19 @@ private struct OpenInEditorSection: View {
                 .accessibilityLabel("Remove \(name)")
                 .accessibilityIdentifier("open-in-editor-remove-\(name)")
             }
-            .overlay(alignment: dropEdge) {
-                if isDropTarget {
-                    Capsule().fill(Color.accentColor).frame(height: 3)
-                        .offset(y: dropEdge == .top ? -6 : 6)
-                        .accessibilityHidden(true)
-                }
-            }
+            // The gap between the name and the switch drags the row too.
+            .contentShape(Rectangle())
             // A container, so the switch and Remove keep their own identifiers.
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("open-in-editor-row-\(name)")
-            .draggable(row.id) {
-                Label(name, systemImage: "line.3.horizontal").padding(4).onAppear(perform: onDragStart)
-            }
-            .dropDestination(for: String.self) { paths, _ in onDrop(paths) } isTargeted: { onTarget($0) }
         }
     }
 
-    /// Where a dragged row would land: above the row, or below it when moving down.
-    @ViewBuilder private func dropLine(for id: String) -> some View {
-        if dropTarget == id, dragging != id {
-            Capsule().fill(Color.accentColor).frame(height: 3)
-                .offset(y: insertionEdge(at: id) == .top ? -6 : 6)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func insertionEdge(at target: String) -> Alignment {
-        guard let dragging, let from = rows.firstIndex(where: { $0.id == dragging }),
-              let to = rows.firstIndex(where: { $0.id == target }), from < to else { return .top }
-        return .bottom
-    }
-
-    private func target(_ id: String, _ isTargeted: Bool) {
-        if isTargeted {
-            dropTarget = id
-        } else if dropTarget == id {
-            dropTarget = nil
-        }
-    }
-
-    /// Only this list's own rows can be dropped here. Dropped on a row further down, an app
-    /// lands below it; further up, above it.
-    private func drop(_ paths: [String], before target: String?) -> Bool {
-        defer { dropTarget = nil; dragging = nil }
-        guard let path = paths.first, let from = rows.firstIndex(where: { $0.id == path }) else { return false }
-        var before = target
-        if let target, let to = rows.firstIndex(where: { $0.id == target }), from < to {
-            before = rows.indices.contains(to + 1) ? rows[to + 1].id : nil
-        }
-        reorder(path, before: before)
-        return true
+    /// Dropped back where it was, nothing is saved.
+    private func drop(_ paths: [String], before target: String?) {
+        var moved = rows
+        guard let path = paths.first, moved.move([path], before: target), let index = moved.firstIndex(where: { $0.id == path }) else { return }
+        reorder(path, before: moved.indices.contains(index + 1) ? moved[index + 1].id : nil)
     }
 
     private func move(_ id: String, by offset: Int) {

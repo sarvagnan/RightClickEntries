@@ -684,9 +684,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
             XCTAssertEqual(chosen.value as? String, "Script Editor", "\(picker) doesn't show the app chosen with Other…")
         }
 
-        // Open in Editor: add Script Editor and turn TextEdit off. (Dragging to reorder isn't
-        // tested here: XCUITest's synthesized drags don't start a SwiftUI drag session in the VM.
-        // EditorListTests covers the order.)
+        // Open in Editor: add Script Editor and turn TextEdit off. (test99 drags to reorder.)
         general.descendants(matching: .any)["open-in-editor-add"].firstMatch.click()
         chooseInPanel(other, button: "Add", on: general)
         let added = general.descendants(matching: .any)["open-in-editor-row-Script Editor"].firstMatch
@@ -759,6 +757,53 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         sleep(1)
         sheet.buttons[button].firstMatch.click()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "The app picker didn't close")
+    }
+
+    /// Dragging a row reorders the Finder Menu item list, with one undo step, and Settings ▸
+    /// General's Open in Editor list.
+    func test99_dragToReorder() throws {
+        let main = openMain("menu")
+        let items = removeButtons(in: main)
+        let order = items.map(\.label)
+        XCTAssertGreaterThan(order.count, 3, "The first rule should list its items")
+        dragRow(of: items[0], below: items[2])
+        let moved = removeButtons(in: main).map(\.label)
+        XCTAssertEqual(Array(moved.prefix(3)), [order[1], order[2], order[0]], "Dragging the first item below the third didn't move it")
+        screenshot(main, "Reordered items")
+        main.typeKey("z", modifierFlags: .command)
+        sleep(1)
+        XCTAssertEqual(removeButtons(in: main).map(\.label), order, "One Undo didn't put the item back")
+
+        let general = openSettings("General", from: main)
+        general.descendants(matching: .any)["open-in-editor-add"].firstMatch.click()
+        chooseInPanel("/System/Applications/Utilities/Script Editor.app", button: "Add", on: general)
+        let added = general.buttons["open-in-editor-remove-Script Editor"].firstMatch
+        XCTAssertTrue(added.waitForExistence(timeout: 5), "Add App… didn't add Script Editor")
+        let apps = removeButtons(in: general)
+        let appOrder = apps.map(\.label)
+        dragRow(of: apps[0], below: apps[apps.count - 1])
+        XCTAssertEqual(removeButtons(in: general).map(\.label), Array(appOrder.dropFirst()) + [appOrder[0]],
+                       "Dragging the first app to the end didn't move it")
+        screenshot(general, "Reordered editors")
+        general.descendants(matching: .any)["open-in-editor-reset"].firstMatch.click()
+        general.sheets.firstMatch.buttons["Reset"].click()
+        general.typeKey("w", modifierFlags: .command)
+        main.typeKey("w", modifierFlags: .command)
+    }
+
+    /// Each list row's Remove button, top to bottom: the rows' order.
+    private func removeButtons(in window: XCUIElement) -> [XCUIElement] {
+        window.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove '")).allElementsBoundByIndex
+            .sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// Drags a row by the empty space left of its Remove button to just under another row.
+    private func dragRow(of button: XCUIElement, below target: XCUIElement) {
+        let start = button.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: -120, dy: 0))
+        let distance = target.frame.midY - button.frame.midY + target.frame.height * 0.4
+        start.click(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                    withVelocity: .slow, thenHoldForDuration: 1)
+        sleep(1)
     }
 
     func test96_setupTreatsFullDiskAccessAsOptional() throws {

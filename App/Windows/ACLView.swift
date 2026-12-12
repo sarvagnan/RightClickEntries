@@ -445,12 +445,16 @@ struct ACLView: View {
                             }
                             .frame(width: 64, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(entry.principal.displayName)
+                                // Gray, not faded: an inherited entry still has to be readable.
+                                if entry.inherited {
+                                    Text(entry.principal.displayName).rowSecondaryText()
+                                } else {
+                                    Text(entry.principal.displayName)
+                                }
                                 Text(entry.inherited ? "Inherited" : summary(entry))
                                     .font(.callout).rowSecondaryText().lineLimit(1)
                             }
                         }
-                        .opacity(entry.inherited ? 0.6 : 1)
                         .padding(.vertical, 2)
                         .tag(entry.id)
                         .contextMenu {
