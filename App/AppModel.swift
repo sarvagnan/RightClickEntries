@@ -41,7 +41,7 @@ final class AppModel {
         let scrollOffsets = ScrollOffsets()
         self.scrollOffsets = scrollOffsets
         menuEditor = MenuEditorModel(publisher: publisher, savedLayout: initialLayout, scrollOffsets: scrollOffsets)
-        scriptOptions = ScriptOptions(publisher: publisher, fileActions: paneFiles)
+        scriptOptions = ScriptOptions(publisher: publisher, fileActions: paneFiles, fileAccess: fileAccess)
         sidebarSelection = section
         AppModel.current = self
         jobs.onLongJob = { [weak self] in self?.showProgress() }

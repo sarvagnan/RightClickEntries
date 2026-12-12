@@ -254,8 +254,7 @@ struct CompareFoldersView: View {
             .toggle("Compare Contents", isOn: model.compareContents, enabled: !model.scanning) { model.compareContents.toggle() },
             .button("Compare Again", key: "r", enabled: !model.scanning) { Task { await model.scan() } },
             .button("Stop Comparing", key: ".", enabled: model.scanning) { model.stopScanning() },
-            .button("Open Privacy Settings", enabled: model.problem?.recovery == .permission) { Problem.openPrivacySettings() },
-        ])
+        ] + Problem.privacySettingsItems(for: model.problem))
         .toolbar {
             // Two separate controls, each labelled the same way.
             ToolbarItem {

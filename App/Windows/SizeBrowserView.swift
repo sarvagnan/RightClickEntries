@@ -234,8 +234,7 @@ struct SizeBrowserView: View {
             .divider("scan"),
             .button("Scan Again", key: "r", enabled: !model.scanning && !model.trashing) { Task { await model.scan() } },
             .button("Stop Scanning", key: ".", enabled: model.scanning) { model.stopScanning() },
-            .button("Open Privacy Settings", enabled: model.problem?.recovery == .permission) { Problem.openPrivacySettings() },
-        ])
+        ] + Problem.privacySettingsItems(for: model.problem))
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button { if model.path.count > 1 { model.path.removeLast() } } label: { Label("Back", systemImage: "chevron.left") }

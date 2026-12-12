@@ -232,6 +232,64 @@ final class ScriptTests: XCTestCase, FinderDriving {
         try expectPasteboard("sidebar|/Applications")
     }
 
+    // MARK: Changing scripts
+
+    /// The App Store edition reads its Scripts folder freely but needs the home folder allowed
+    /// to change it: it asks before the first change, not again once allowed, and never sends
+    /// anyone to Full Disk Access. Needs a run where nothing has allowed the home folder yet.
+    func testS22_appStoreAsksBeforeChangingScripts() throws {
+        try XCTSkipUnless(isAppStore, "The Developer ID edition isn't sandboxed")
+        let main = openMain("scripts")
+        let allow = host.buttons["Allow Access"].firstMatch
+        func text(_ words: String) -> XCUIElement {
+            main.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", words, words)).firstMatch
+        }
+        func newScript() {
+            control("new-script", orLabel: "New Script", in: main).click()
+            main.menuItems["Shell Script"].click()
+        }
+        func cancelPanel() {
+            XCTAssertTrue(allow.waitForExistence(timeout: 8), "Nothing asked for access")
+            host.buttons["Cancel"].firstMatch.click()
+            XCTAssertTrue(allow.waitForNonExistence(timeout: 5), "The access panel stayed open")
+        }
+
+        // Turned down: nothing is created, and nothing is reported as a failure.
+        newScript()
+        cancelPanel()
+        XCTAssertFalse(text("New Script.sh").exists, "A script was created without access")
+        XCTAssertFalse(text("Couldn’t").exists, "Cancelling was shown as an error")
+
+        // An option can't be saved without access; it says so, and where to allow it.
+        text("Files Only").click()
+        main.radioButtons["Always"].firstMatch.click()
+        cancelPanel()
+        XCTAssertTrue(text("Couldn’t save").waitForExistence(timeout: 5), "The failed save wasn’t shown")
+        XCTAssertFalse(text("Full Disk Access").exists, "The sandbox ignores Full Disk Access")
+        screenshot(main, "Script options without access")
+        main.buttons["Try Saving Again"].click()
+        XCTAssertTrue(allow.waitForExistence(timeout: 8), "Trying again didn’t ask for access")
+        screenshot(host, "Access panel")
+        allow.click()
+        XCTAssertTrue(text("Couldn’t save").waitForNonExistence(timeout: 10), "Allowing access didn’t save the option")
+
+        // Allowed: no more questions, and the new script reaches Finder's menu.
+        newScript()
+        XCTAssertTrue(text("New Script.sh").waitForExistence(timeout: 10), "The script wasn’t created")
+        XCTAssertFalse(allow.exists, "It asked again")
+        screenshot(main, "New script with access")
+        let window = openFolder(Self.lab)
+        rightClick(["three.txt"], in: window)
+        XCTAssertTrue(hasMenuItem("New Script"), "The new script isn’t in Finder’s menu")
+        finder.typeKey(.escape, modifierFlags: [])
+
+        host.activate()
+        text("New Script.sh").click()
+        control("trash-script", orLabel: "Move to Trash", in: main).click()
+        XCTAssertTrue(text("New Script.sh").waitForNonExistence(timeout: 10), "The script wasn’t moved to the Trash")
+        main.typeKey("w", modifierFlags: .command)
+    }
+
     // MARK: Helpers
 
     /// Selects `names` (⌘-clicking after the first) and right-clicks the last.

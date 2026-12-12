@@ -74,6 +74,12 @@ final class ScriptOptions {
 
     private let publisher: ConfigPublisher
     private let fileActions: PaneFileActions
+    private let fileAccess: FileAccess
+    /// The App Store edition can read its scripts but needs the home folder allowed to change
+    /// them. The panel is up, or it was turned down: later edits then show the failed save and
+    /// Try Saving Again, rather than asking every time.
+    @ObservationIgnored private var askingForAccess = false
+    @ObservationIgnored private var accessDeclined = false
     private var pending: [URL: ScriptManifest] = [:]
     private var writing: [URL: (generation: Int, manifest: ScriptManifest)] = [:]
     private var fileChanges: [URL: FileChange] = [:]
@@ -89,9 +95,10 @@ final class ScriptOptions {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private(set) var publication: Task<Void, Never>?
 
-    init(publisher: ConfigPublisher, fileActions: PaneFileActions) {
+    init(publisher: ConfigPublisher, fileActions: PaneFileActions, fileAccess: FileAccess) {
         self.publisher = publisher
         self.fileActions = fileActions
+        self.fileAccess = fileAccess
     }
 
     func draft(for url: URL) -> ScriptManifest? {
@@ -156,9 +163,20 @@ final class ScriptOptions {
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled else { return }
-            self?.flushPendingAsync()
+            guard !Task.isCancelled, let self else { return }
+            if Edition.isAppStore, !accessDeclined {
+                // While the panel is up, its answer saves every edit made meanwhile.
+                guard !askingForAccess else { return }
+                await askForAccess()
+            }
+            flushPendingAsync()
         }
+    }
+
+    private func askForAccess() async {
+        askingForAccess = true
+        accessDeclined = !(await fileAccess.ensure([ScriptCatalog.folder], for: "save script options"))
+        askingForAccess = false
     }
 
     private func flushPendingAsync() {
@@ -203,6 +221,16 @@ final class ScriptOptions {
     }
 
     func retry(_ url: URL) {
+        guard Edition.isAppStore else { return saveAgain(url) }
+        guard !askingForAccess else { return }
+        Task {
+            await askForAccess()
+            // Access covers the whole folder, so anything else that failed can be saved too.
+            for failed in Set(accessDeclined ? [url] : failedURLs + [url]) { saveAgain(failed) }
+        }
+    }
+
+    private func saveAgain(_ url: URL) {
         guard !isChangingFile(url) else { return }
         if let manifest = pending.removeValue(forKey: url) ?? failures[url]?.manifest {
             saveAsync(manifest, for: url)
@@ -303,7 +331,7 @@ final class ScriptOptions {
             }
         case let .failure(error):
             let problem = Problem(error)
-            failures[script] = (manifest, "Couldn’t save \(Self.manifestURL(for: script).lastPathComponent)’s options: \(problem.message) \(problem.advice)", generation)
+            failures[script] = (manifest, "Couldn’t save \(script.lastPathComponent)’s options: \(problem.message) \(problem.advice)", generation)
         }
     }
 }
@@ -453,7 +481,7 @@ struct ScriptsPane: View {
     private func handle(_ request: AppModel.PaneRequest?) {
         guard isActive else { return }
         switch request {
-        case let .newScript(ext): create(ext)
+        case let .newScript(ext): withAccess(to: "create scripts") { create(ext) }
         case .editSelected: if let selected { Editing.open(selected.url) }
         case .revealSelected: if let selected { NSWorkspace.shared.activateFileViewerSelecting([selected.url]) }
         case .trashSelected: trashSelected()
@@ -488,6 +516,15 @@ struct ScriptsPane: View {
         guard url != selection else { return }
         selectionRevision += 1
         selection = url
+    }
+
+    /// The App Store edition can read its Scripts folder, but asks for the home folder before
+    /// the first change there. Does nothing if that's cancelled.
+    private func withAccess(to purpose: String, _ change: @escaping @MainActor () -> Void) {
+        guard Edition.isAppStore else { return change() }
+        Task {
+            if await app.fileAccess.ensure([ScriptCatalog.folder], for: purpose) { change() }
+        }
     }
 
     private func create(_ ext: String) {
@@ -552,7 +589,10 @@ struct ScriptsPane: View {
     /// Moves a script (and its options file) to the Trash; the selection moves on only if it
     /// was this script.
     private func trash(_ script: Script) {
-        let script = script.url
+        withAccess(to: "move scripts to the Trash") { trash(script.url) }
+    }
+
+    private func trash(_ script: URL) {
         guard let change = app.scriptOptions.beginFileChange(for: script) else { return }
         let undoManager = undoManager
         app.paneFiles.enqueue(changingFiles: true) {
