@@ -180,6 +180,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         RightClickEntriesAppGroup: $(RCE_APP_GROUP)
+        LSUIElement: true  # App Store Connect refuses a Finder extension without it
         NSExtension:
           NSExtensionPointIdentifier: com.apple.FinderSync
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FinderSync
