@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import RightClickEntriesCore
 
-/// exFAT can't rename exclusively (`renamex_np` fails with `ENOTSUP`), and FAT can't on every
-/// macOS version, so these run on real disk images of each.
+/// exFAT can't rename exclusively (`renamex_np` fails with `ENOTSUP`), and FAT can't on some
+/// macOS versions, so these run on real disk images of each.
 @Suite(.serialized) struct StagedOutputVolumeTests {
     enum Check: CaseIterable { case publish, compress, rename }
 
@@ -47,19 +47,20 @@ import Testing
         let a = volume.appending(path: "a.txt"), b = volume.appending(path: "b.txt")
         try write("A", to: a)
         try write("B", to: b)
-        // Make sure the fallback is tested: always on exFAT, and on FAT unless macOS says that
-        // volume can rename exclusively.
-        let probe = volume.appending(path: "probe")
+        // exFAT always takes the fallback. FAT does on macOS 27.2, but 27.0 renames exclusively
+        // there (though the volume says it can't), so it must refuse to replace an item itself.
+        let probe = volume.appending(path: "probe"), renamed = volume.appending(path: "renamed probe")
         try write("probe", to: probe)
-        let status = renamex_np(probe.path, volume.appending(path: "renamed probe").path, UInt32(RENAME_EXCL))
+        let status = renamex_np(probe.path, renamed.path, UInt32(RENAME_EXCL))
         let code = errno
-        let isSupported = try volume.resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]).volumeSupportsExclusiveRenaming
-        let details = "\(format): rename returned \(status), errno \(code); volume says supported: \(String(describing: isSupported))"
         if format != "ExFAT", status == 0 {
-            print(details)
-            #expect(isSupported == true, "\(details)")
+            try write("another", to: probe)
+            let secondStatus = renamex_np(probe.path, renamed.path, UInt32(RENAME_EXCL))
+            let secondCode = errno
+            #expect(secondStatus == -1 && secondCode == EEXIST, "returned \(secondStatus), errno \(secondCode)")
+            #expect(try read(renamed) == "probe" && read(probe) == "another")
         } else {
-            #expect(status == -1 && code == ENOTSUP, "\(details)")
+            #expect(status == -1 && code == ENOTSUP, "\(format): returned \(status), errno \(code)")
         }
 
         let plan = RenamePlan(items: [
