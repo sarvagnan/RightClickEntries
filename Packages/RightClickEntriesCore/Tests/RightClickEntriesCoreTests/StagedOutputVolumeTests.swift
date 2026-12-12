@@ -86,20 +86,19 @@ import Testing
         let volume = try fixture.folder("Mount").resolvingSymlinksInPath()
         let image = fixture.root.appending(path: "Drive.dmg")
         let name = "FT" + UUID().uuidString.prefix(8)
+        let device: String
         do {
             try hdiutil(["create", "-quiet", "-size", "32m", "-fs", format, "-volname", name, image.path])
-            try hdiutil(["attach", "-quiet", "-nobrowse", "-mountpoint", volume.path, image.path])
+            // Its first line starts with the whole disk: "/dev/disk4  FDisk_partition_scheme".
+            let attached = try hdiutil(["attach", "-nobrowse", "-mountpoint", volume.path, image.path])
+            let disk = attached.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("/dev/disk") }
+            device = String(try #require(disk, "hdiutil attach named no disk: \(attached)"))
         } catch {
             try Test.cancel("Couldn’t create or mount the \(format) test disk image: \(error)")
         }
-        // Detach before Fixture removes the mount point and deletes the disk image.
-        defer {
-            do {
-                try hdiutil(["detach", volume.path])
-            } catch {
-                #expect(throws: Never.self) { try hdiutil(["detach", "-force", volume.path]) }
-            }
-        }
+        // Detach before Fixture removes the mount point and deletes the disk image. By device: on
+        // GitHub's Macs a detach has failed with nothing left at the mount point.
+        defer { detach(device) }
         // attach can return before the volume is in place (seen on GitHub's Macs). Until then,
         // files written here would land in the folder underneath it.
         let deadline = ContinuousClock.now + .seconds(20)
@@ -110,6 +109,21 @@ import Testing
         try run(volume)
     }
 
+    /// A failed detach matters only if it leaves the disk attached.
+    private func detach(_ device: String) {
+        var errors: [String] = []
+        for options in [[], ["-force"]] {
+            do {
+                try hdiutil(["detach", device] + options)
+                return
+            } catch {
+                errors.append(error.localizedDescription)
+                if !FileManager.default.fileExists(atPath: device) { return }
+            }
+        }
+        Issue.record("\(device) is still attached: \(errors.joined(separator: "; "))")
+    }
+
     private func isMounted(_ volume: URL) throws -> Bool {
         var info = statfs()
         guard statfs(volume.path, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -117,7 +131,8 @@ import Testing
         return ["exfat", "msdos"].contains(type)
     }
 
-    private func hdiutil(_ arguments: [String]) throws {
+    @discardableResult
+    private func hdiutil(_ arguments: [String]) throws -> String {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(filePath: "/usr/bin/hdiutil")
@@ -127,10 +142,12 @@ import Testing
         try process.run()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self)
         guard process.terminationStatus == 0 else {
             throw NSError(domain: "hdiutil", code: Int(process.terminationStatus),
-                          userInfo: [NSLocalizedDescriptionKey: String(decoding: data, as: UTF8.self)])
+                          userInfo: [NSLocalizedDescriptionKey: text])
         }
+        return text
     }
 
     private func write(_ content: String, to url: URL) throws {
