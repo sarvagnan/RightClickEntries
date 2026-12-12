@@ -500,10 +500,10 @@ struct ProgressWindow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(job.title).lineLimit(1).truncationMode(.middle)
                         if let fraction = job.fraction {
-                            ProgressView(value: fraction)
+                            ProgressView(value: fraction).accessibilityLabel(job.title)
                             Text("\(Int(fraction * 100))% done").font(.caption).foregroundStyle(Color.secondaryText)
                         } else {
-                            ProgressView().progressViewStyle(.linear)
+                            ProgressView().progressViewStyle(.linear).accessibilityLabel(job.title)
                         }
                     }
                     Button { job.cancel.cancel() } label: { Image(systemName: "xmark.circle.fill") }
@@ -512,7 +512,7 @@ struct ProgressWindow: View {
                         // Out of VoiceOver's way while it isn't shown.
                         .accessibilityHidden(!job.canStop)
                         .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondaryText)
                         .help("Stop \(job.title)")
                         .accessibilityLabel("Stop \(job.title)")
                 }
@@ -800,7 +800,7 @@ struct EmptyState<Actions: View>: View {
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(Color.secondaryText)
                 .accessibilityHidden(true)
-            Text(title).font(.title3.weight(.semibold))
+            Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if let description {
                 description
                     .foregroundStyle(Color.secondaryText)
@@ -1065,6 +1065,11 @@ extension Text {
     /// colour is about 3.9:1 on a light window, too faint for prompts that carry meaning.
     static func hint(_ string: String) -> Text {
         Text(string).foregroundStyle(Color.secondaryText)
+    }
+
+    /// Short facts on one line, separated by " · " on screen and by pauses in VoiceOver.
+    static func facts(_ string: String) -> Text {
+        Text(string).accessibilityLabel(string.replacingOccurrences(of: " · ", with: ", "))
     }
 }
 

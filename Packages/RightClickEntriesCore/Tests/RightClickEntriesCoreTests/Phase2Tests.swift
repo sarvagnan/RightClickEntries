@@ -426,6 +426,16 @@ struct AttributeTests {
         #expect(try FileAttributes.readPermissionMode(folder) == 0o755)
     }
 
+    @Test(arguments: [
+        (0o640, "Owner can read and write; group can read; everyone else has no access"),
+        (0o755, "Owner can read, write and run; group can read and run; everyone else can read and run"),
+        (0o4700, "Owner can read, write and run; group has no access; everyone else has no access; set user ID"),
+        (0o3000, "Owner has no access; group has no access; everyone else has no access; set group ID; sticky"),
+    ])
+    func spokenPermissions(mode: Int, words: String) {
+        #expect(FileAttributes.spoken(mode) == words)
+    }
+
     @Test func symbolicAndOctal() {
         #expect(FileAttributes.symbolic(0o755) == "rwxr-xr-x")
         #expect(FileAttributes.symbolic(0o4755) == "rwsr-xr-x")

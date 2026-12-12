@@ -166,6 +166,8 @@ struct SizeBrowserView: View {
                                 .buttonStyle(.borderless)
                                 .fontWeight(index == model.path.count - 1 ? .semibold : .regular)
                                 .foregroundStyle(index == model.path.count - 1 ? Color.primary : Color.secondaryText)
+                                // The open folder, shown in bold; VoiceOver says it's selected.
+                                .accessibilityAddTraits(index == model.path.count - 1 ? .isSelected : [])
                         }
                     }
                 }
@@ -174,7 +176,7 @@ struct SizeBrowserView: View {
                 Spacer()
                 if let current = model.current {
                     let _ = model.revision
-                    Text("\(SizeFormatters.byteCount.string(fromByteCount: current.size)) · \(current.itemCount.formatted()) items")
+                    Text.facts("\(SizeFormatters.byteCount.string(fromByteCount: current.size)) · \(current.itemCount.formatted()) items")
                         .foregroundStyle(Color.secondaryText)
                 }
             }
@@ -386,7 +388,9 @@ private final class SizeNameCellView: NSTableCellView {
         chevronView.translatesAutoresizingMaskIntoConstraints = false
         chevronView.image = Self.chevronImage
         chevronView.imageScaling = .scaleProportionallyDown
-        chevronView.setAccessibilityElement(false)
+        // The chevron is what marks a folder that opens, so VoiceOver reads it as "Folder".
+        chevronView.setAccessibilityRole(.image)
+        chevronView.setAccessibilityLabel("Folder")
         chevronView.setContentHuggingPriority(.required, for: .horizontal)
         chevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -429,6 +433,7 @@ private final class SizeNameCellView: NSTableCellView {
         if nameField.font != font { nameField.font = font }
         let showChevron = node.isDirectory && !node.children.isEmpty
         if chevronView.isHidden != !showChevron { chevronView.isHidden = !showChevron }
+        chevronView.setAccessibilityElement(showChevron)
 
         if representedPath != node.path {
             iconTask?.cancel()

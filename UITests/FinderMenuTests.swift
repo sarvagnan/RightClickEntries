@@ -300,7 +300,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         perms = hostWindow("Permissions: perms.txt")
         let symbolic = perms.staticTexts["symbolic"]
         XCTAssertTrue(symbolic.waitForExistence(timeout: 5))
-        XCTAssertEqual(symbolic.value as? String ?? symbolic.label, "rw-------")
+        XCTAssertTrue(reads(symbolic, "Owner can read and write; group has no access; everyone else has no access"), "\(symbolic.debugDescription)")
         perms.typeKey(.escape, modifierFlags: [])
     }
 
@@ -454,6 +454,14 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         sizes.typeKey(.downArrow, modifierFlags: [])
         XCTAssertTrue(sizes.buttons["sizes-show"].isEnabled, "The arrow key should select a row without clicking the list first")
         screenshot(sizes, "Sizes")
+        // VoiceOver hears which rows open and which folder is open, not only sees a chevron and bold.
+        let folder = list.images.matching(NSPredicate(format: "label == 'Folder'")).firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 5), "Nested isn’t marked as a folder")
+        folder.doubleClick()
+        XCTAssertTrue(list.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'inner.bin' OR value CONTAINS 'inner.bin'")).firstMatch
+            .waitForExistence(timeout: 5), "Nested didn’t open")
+        XCTAssertTrue(sizes.buttons["Nested"].isSelected, "The open folder isn’t marked in the path")
+        XCTAssertFalse(sizes.buttons["Roomy"].isSelected)
         sizes.typeKey("w", modifierFlags: .command)
     }
 
@@ -532,7 +540,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         perms = hostWindow("Permissions: root-owned.txt")
         let symbolic = perms.staticTexts["symbolic"]
         XCTAssertTrue(symbolic.waitForExistence(timeout: 5))
-        XCTAssertEqual(symbolic.value as? String ?? symbolic.label, "rw-r-----")
+        XCTAssertTrue(reads(symbolic, "Owner can read and write; group can read; everyone else has no access"), "\(symbolic.debugDescription)")
         perms.typeKey(.escape, modifierFlags: [])
     }
 
@@ -897,7 +905,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
                               "The Text File template isn’t listed")
             case "undo":
                 // Undo history lasts only as long as the app, so it may be empty here.
-                XCTAssertTrue(main.buttons["Undo"].exists || main.staticTexts["Nothing to Undo"].exists, "The Undo section is blank")
+                XCTAssertTrue(main.buttons["undo-last"].exists || main.descendants(matching: .any)["Nothing to Undo"].exists, "The Undo section is blank")
             case "guide":
                 control("guide-compress", orLabel: "Compress", in: main).click()
                 let how = main.staticTexts.matching(NSPredicate(format: "value CONTAINS 'ZIP uses ditto' OR label CONTAINS 'ZIP uses ditto'")).firstMatch

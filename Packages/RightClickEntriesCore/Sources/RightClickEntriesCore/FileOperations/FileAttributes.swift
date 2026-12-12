@@ -456,6 +456,23 @@ public enum FileAttributes {
             + triad(0, special: mode & 0o1000 != 0, specialChar: "t")
     }
 
+    /// The same permissions in words, for VoiceOver: "Owner can read and write; group can read;
+    /// everyone else has no access".
+    public static func spoken(_ mode: Int) -> String {
+        func access(_ who: String, _ shift: Int) -> String {
+            let verbs = [(4, "read"), (2, "write"), (1, "run")].filter { (mode >> shift) & $0.0 != 0 }.map(\.1)
+            return switch verbs.count {
+            case 0: "\(who) has no access"
+            case 1: "\(who) can \(verbs[0])"
+            case 2: "\(who) can \(verbs[0]) and \(verbs[1])"
+            default: "\(who) can \(verbs[0]), \(verbs[1]) and \(verbs[2])"
+            }
+        }
+        let special = [(0o4000, "set user ID"), (0o2000, "set group ID"), (0o1000, "sticky")]
+            .filter { mode & $0.0 != 0 }.map(\.1)
+        return ([access("Owner", 6), access("group", 3), access("everyone else", 0)] + special).joined(separator: "; ")
+    }
+
     /// Parses "755", "0755" or "4755"; nil if it isn’t octal or is out of range.
     public static func parseOctal(_ text: String) -> Int? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)

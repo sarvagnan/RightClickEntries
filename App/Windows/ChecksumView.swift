@@ -145,6 +145,13 @@ final class ChecksumModel {
             return (.mismatch, "Doesn’t match any checksum: check the value and which algorithm it’s for, or download the file again")
         }
     }
+
+    /// The result for a complete checksum once it's known; nil while one is still being typed
+    /// or the files are still being read, so VoiceOver doesn't announce every keystroke.
+    var settledResult: String? {
+        guard matchedDigest != nil, let match = matchDescription, match.state != .pending else { return nil }
+        return match.text
+    }
 }
 
 /// File size and bytes read, written by the hashing thread and read by the UI poll.
@@ -274,7 +281,7 @@ private struct ChecksumPasteHeader: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(match == nil ? 0.3 : 0.8)))
+            .background(RoundedRectangle(cornerRadius: 8).strokeBorder(match == nil ? Color.controlOutline : color.opacity(0.8)))
             // The result has a line of its own, kept even when empty, so the field never
             // changes size when a result arrives.
             Text(match?.text ?? " ")
@@ -283,6 +290,17 @@ private struct ChecksumPasteHeader: View {
                 .accessibilityHidden(match == nil)
         }
         .padding([.horizontal, .top], 16)
+        // The cursor stays in the field, so VoiceOver is told the result.
+        .onChange(of: model.settledResult) { _, result in
+            if let result { Self.announce(result) }
+        }
+    }
+
+    private static func announce(_ result: String) {
+        var speech = AttributedString(result)
+        // High, so the echo of what was just pasted doesn't cut it off.
+        speech.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(speech).post()
     }
 
     private func matchColor(_ state: ChecksumModel.MatchState?) -> Color {

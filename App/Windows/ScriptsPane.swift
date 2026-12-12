@@ -349,7 +349,7 @@ struct ScriptsPane: View {
                         SymbolTile(symbol: script.manifest.symbol ?? ScriptEditor.defaultSymbol, color: script.kind.tint, size: 24)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(script.title)
-                            Text(Self.summary(script)).font(.caption).rowSecondaryText().lineLimit(1)
+                            Text.facts(Self.summary(script)).font(.caption).rowSecondaryText().lineLimit(1)
                         }
                     }
                     .padding(.vertical, 2)
@@ -767,7 +767,7 @@ struct ScriptEditor: View {
                     .onSubmit { commitDrafts(clearing: true) }
                     .returnFinishesEditing()
                 // One line: in a narrow window the file name shortens rather than the line breaking at "·".
-                Text("\(script.url.lastPathComponent) · \(script.kind.title)")
+                Text.facts("\(script.url.lastPathComponent) · \(script.kind.title)")
                     .font(.callout).foregroundStyle(Color.secondaryText)
                     .lineLimit(1).truncationMode(.middle)
             }
