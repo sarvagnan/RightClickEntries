@@ -60,21 +60,19 @@ for old in FinderTools:local.findertools.FinderTools RightClickTools:local.right
   rm -rf "$OLD"
 done
 
-# Unregister every other copy of the extension, under this ID or an earlier one, wherever
-# macOS found it (build folders, VM test products); otherwise Finder can show two sets of items.
-# An earlier ID is unregistered even at the installed path, which the new build has replaced.
-for id in "$EXT_ID" local.rightclickentries.RightClickEntries.Extension local.clickwright.Clickwright.Extension \
+# Forget every other copy (build folders, VM test products); otherwise Finder can show two sets
+# of items or load the wrong one. Then the same for the extension's earlier IDs, even at the
+# installed path, which the new build has replaced.
+scripts/forget-builds.sh || true
+for id in local.rightclickentries.RightClickEntries.Extension local.clickwright.Clickwright.Extension \
           local.rightclicktools.RightClickTools.Extension local.findertools.FinderTools.Extension; do
-  pluginkit -mAvvv -i "$id" 2>/dev/null | sed -n 's/^[[:space:]]*Path = //p' | while IFS= read -r ext; do
-    if [ "$id" = "$EXT_ID" ]; then case "$ext" in "$INSTALLED"/*) continue ;; esac; fi
+  pluginkit -mADvvv -i "$id" 2>/dev/null | sed -n 's/^[[:space:]]*Path = //p' | while IFS= read -r ext; do
     pluginkit -r "$ext" 2>/dev/null || true
     case "$ext" in "$INSTALLED"/*) ;; *) "$LSREGISTER" -u "${ext%/Contents/PlugIns/*}" 2>/dev/null || true ;; esac
   done
 done
 
-# Forget the build-folder copy; register and enable the installed one.
-"$LSREGISTER" -u "$BUILT" 2>/dev/null || true
-pluginkit -r "$BUILT/Contents/PlugIns/RightClickEntriesExtension.appex" 2>/dev/null || true
+# Register and enable the installed one.
 "$LSREGISTER" -f "$INSTALLED"
 pluginkit -a "$INSTALLED/Contents/PlugIns/RightClickEntriesExtension.appex"
 pluginkit -e use -i "$EXT_ID"
