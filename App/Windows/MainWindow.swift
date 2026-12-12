@@ -111,7 +111,7 @@ private struct SetupBadge: View {
 
     var body: some View {
         if health.hasFailures {
-            Circle().fill(.orange).frame(width: 7, height: 7)
+            Circle().rowStatusColor(.warningSymbol).frame(width: 7, height: 7)
                 .accessibilityLabel("Needs attention")
         }
     }

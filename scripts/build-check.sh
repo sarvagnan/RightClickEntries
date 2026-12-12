@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
 if [ "$#" -gt 0 ]; then editions=("$@"); else editions=(dev appstore); fi
 
 xcodegen generate --quiet
+# Xcode registers each build with macOS; this Mac's Finder should only know the installed copy.
+trap 'scripts/forget-builds.sh build.noindex || true' EXIT
 
 for edition in "${editions[@]}"; do
     case "$edition" in

@@ -548,6 +548,16 @@ extension Color {
                                       dark: NSColor(srgbRed: 1, green: 0.70, blue: 0.25, alpha: 1),
                                       lightHigh: NSColor(srgbRed: 0.45, green: 0.22, blue: 0.0, alpha: 1),
                                       darkHigh: NSColor(srgbRed: 1, green: 0.82, blue: 0.50, alpha: 1))
+    /// Orange for warning symbols: 4:1 on white (the system orange is about 2.3:1) but still
+    /// orange, where `warningText` would look brown at a symbol's size.
+    static let warningSymbol = adaptive(light: NSColor(srgbRed: 0.784, green: 0.392, blue: 0, alpha: 1),
+                                        dark: .systemOrange,
+                                        lightHigh: NSColor(srgbRed: 0.62, green: 0.33, blue: 0, alpha: 1),
+                                        darkHigh: NSColor(srgbRed: 1, green: 0.82, blue: 0.50, alpha: 1))
+    /// The edge of a field, tag or drop area the app draws itself, at 3:1 or better (the
+    /// system's separator is about 1.3:1).
+    static let controlOutline = adaptive(light: NSColor(white: 0, alpha: 0.45), dark: NSColor(white: 1, alpha: 0.38),
+                                         lightHigh: NSColor(white: 0, alpha: 0.7), darkHigh: NSColor(white: 1, alpha: 0.7))
     /// Red for problem text, readable on white (the system red is about 3.6:1).
     static let dangerText = adaptive(light: NSColor(srgbRed: 0.75, green: 0.11, blue: 0.11, alpha: 1),
                                      dark: NSColor(srgbRed: 1, green: 0.55, blue: 0.53, alpha: 1),
@@ -923,6 +933,15 @@ extension View {
     }
 }
 
+// MARK: Reordering
+
+extension ReorderDifference.Destination {
+    /// The item a dragged one lands in front of; nil for the end of the list.
+    var target: ItemID? {
+        if case let .before(id) = position { id } else { nil }
+    }
+}
+
 // MARK: Secondary text in list rows
 
 /// Secondary text in a list row: the readable secondary colour normally, and the system's
@@ -982,6 +1001,17 @@ extension Color {
         let high = appearance.bestMatch(from: [.darkAqua, .accessibilityHighContrastDarkAqua]) == .accessibilityHighContrastDarkAqua
         return high ? NSColor(srgbRed: 0, green: 0x52 / 255, blue: 0xA8 / 255, alpha: 1)
                     : NSColor(srgbRed: 0, green: 0x62 / 255, blue: 0xC4 / 255, alpha: 1)
+    })
+
+    /// The accent as text on a window or card. In Dark, with the system accent left at
+    /// Multicolor, it's a lighter blue than the app's accent, which is about 4:1 there. A
+    /// person's own accent choice is always kept.
+    static let accentText = Color(nsColor: NSColor(name: "accentText") { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        guard dark, UserDefaults.standard.object(forKey: "AppleAccentColor") == nil else { return .controlAccentColor }
+        let high = appearance.bestMatch(from: [.darkAqua, .accessibilityHighContrastDarkAqua]) == .accessibilityHighContrastDarkAqua
+        return high ? NSColor(srgbRed: 0x7A / 255, green: 0xBB / 255, blue: 1, alpha: 1)
+                    : NSColor(srgbRed: 0x3D / 255, green: 0x9B / 255, blue: 1, alpha: 1)
     })
 }
 

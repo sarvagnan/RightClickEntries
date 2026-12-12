@@ -83,6 +83,8 @@ xcodegen generate --quiet
 # Package resolution downloads Sparkle, with its sign_update and generate_keys tools. The netrc
 # provider keeps SwiftPM from looking up github.com credentials in the keychain.
 derived=build.noindex/release-derived
+# Xcode registers the archived app with macOS; this Mac's Finder should only know the installed copy.
+trap 'scripts/forget-builds.sh build.noindex || true' EXIT
 xcodebuild -resolvePackageDependencies -project "$APP_NAME.xcodeproj" -scheme "$APP_NAME" \
   -derivedDataPath "$derived" -packageAuthorizationProvider netrc > "$derived.log" 2>&1 \
   || { tail -30 "$derived.log" >&2; exit 1; }

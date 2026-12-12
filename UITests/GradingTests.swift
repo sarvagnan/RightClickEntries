@@ -269,6 +269,14 @@ final class GradingTests: XCTestCase, FinderDriving {
             acl.typeKey("w", modifierFlags: .command)
         }
         dismissSaveQuestion()
+
+        let inherited = both("acl", "access-control-inherited") {
+            let folder = openFolder("\(Self.fixtures)/Inherited")
+            rightClick(item(named: "inherited.txt", in: folder).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), until: "Access Control…")
+            choose("Access Control…")
+            return hostWindow("Access Control: inherited.txt")
+        }
+        inherited.typeKey("w", modifierFlags: .command)
     }
 
     func testG06_inspectWindows() throws {

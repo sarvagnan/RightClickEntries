@@ -63,7 +63,7 @@ struct SetupView: View {
         return HStack(spacing: 14) {
             Image(systemName: problems.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                 .font(.system(size: 34))
-                .foregroundStyle(problems.isEmpty ? .green : .orange)
+                .foregroundStyle(problems.isEmpty ? Color.successText : Color.warningSymbol)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(problems.isEmpty ? "RightClickEntries is set up"
@@ -85,7 +85,7 @@ struct StatusIcon: View {
         switch status {
         case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.successText).accessibilityLabel(Self.name(status))
         case .info: Image(systemName: "info.circle.fill").foregroundStyle(.blue).accessibilityLabel(Self.name(status))
-        case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel(Self.name(status))
+        case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.warningSymbol).accessibilityLabel(Self.name(status))
         case .failure: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color.dangerText).accessibilityLabel(Self.name(status))
         }
     }

@@ -144,11 +144,11 @@ private struct NeedTag: View {
     var body: some View {
         Text(need.label)
             .font(.caption.weight(.medium))
-            .foregroundStyle(need == .required ? Color.accentColor : Color.secondaryText)
+            .foregroundStyle(need == .required ? Color.accentText : Color.secondaryText)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(
-                Capsule().strokeBorder(need == .required ? Color.accentColor : Color.secondary.opacity(0.5))
+                Capsule().strokeBorder(need == .required ? Color.accentText : Color.controlOutline)
             )
     }
 }

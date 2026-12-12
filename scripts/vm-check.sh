@@ -32,6 +32,8 @@ cleanup() {
         tart delete "$clone" >/dev/null 2>&1 || true
     fi
     rm -rf "$run" "$private"
+    # Again here, in case a build registered its copy and then failed.
+    scripts/forget-builds.sh build.noindex || true
 }
 trap cleanup EXIT
 
@@ -104,10 +106,9 @@ if [ "$update_test" = 1 ]; then
         --url "http://127.0.0.1:8787/$(basename "$dmg")" --length "$(stat -f %z "$dmg")" --ed-signature "$signature" \
         --output "$run/update/appcast.xml"
     echo "$next" > "$run/update-build"
-    # xcodebuild registered the update's build folder copy; this Mac should only know the installed one.
-    pluginkit -r "$update_app/Contents/PlugIns/RightClickEntriesExtension.appex" 2>/dev/null || true
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$update_app" 2>/dev/null || true
 fi
+# The builds registered their copies on this Mac; its Finder should only know the installed one.
+scripts/forget-builds.sh build.noindex || true
 # RIGHTCLICKENTRIES_ONLY=test05_newFileFromTemplate,test90_... runs just those tests (of
 # FinderMenuTests); a name starting with a capital, such as ScriptTests or
 # ScriptTests/testS04_zsh, is a class or a test in another class.
