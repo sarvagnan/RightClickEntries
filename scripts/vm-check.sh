@@ -45,8 +45,10 @@ case "$config" in Debug) derived=build.noindex/vm-derived ;; Release) derived=bu
 scheme=RightClickEntries
 signing=(CODE_SIGN_IDENTITY=-)
 # RIGHTCLICKENTRIES_EDITION=appstore tests the sandboxed App Store edition. Its App Group needs
-# a team signature, so it's signed with Apple Development rather than ad hoc. Its other Finder
-# checks would stop at the folder-access panel, so only the script checks run by default.
+# a team signature, so it's signed with Apple Development rather than ad hoc. The script checks run
+# by default, because they need a Mac where the home folder hasn't been allowed yet. The others
+# allow it first (test01b), in a run of their own:
+#   RIGHTCLICKENTRIES_EDITION=appstore RIGHTCLICKENTRIES_ONLY=FinderMenuTests,WindowCloseTests,UpdateTests
 edition="${RIGHTCLICKENTRIES_EDITION:-developerid}"
 case "$edition" in
     developerid) ;;

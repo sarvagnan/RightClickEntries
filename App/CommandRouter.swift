@@ -423,7 +423,7 @@ final class CommandRouter {
                             return try ACL.write(entries, to: url, expecting: snapshot)
                         } catch let error as ACLError where error.requiresAdministrator {
                             guard !Edition.isAppStore else {
-                                throw Failure("\(error.description). The App Store edition can’t request administrator access.")
+                                throw Failure("\(error.description). RightClickEntries can’t ask for administrator access.")
                             }
                             return try await Admin.applyACL(entries, to: url, expecting: snapshot)
                         }

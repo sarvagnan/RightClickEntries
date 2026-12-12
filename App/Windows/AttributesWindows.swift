@@ -573,7 +573,7 @@ private struct PermissionsEditor: View {
                 } else if requiredAccess == .administrator {
                     Label("The selected changes ask for an administrator.", systemImage: "lock")
                 } else if Edition.isAppStore {
-                    Text("Changing the owner or group in Permissions requires the Developer ID edition.").lineLimit(nil)
+                    Text("Only an administrator can change the owner or group.").lineLimit(nil)
                 } else {
                     Text(files.count == 1 ? "" : "\(files.count) items get the same permissions.")
                 }

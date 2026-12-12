@@ -327,7 +327,7 @@ struct ACLView: View {
                 } else if let reason = model.writeAccess.blockingReason {
                     Label(reason, systemImage: "lock").lineLimit(nil)
                 } else if Edition.isAppStore {
-                    Text("Earlier entries win. The App Store edition can save changes that macOS allows with your current access.")
+                    Text("Earlier entries win. You can save changes that macOS allows for your account.")
                 } else {
                     Text("Earlier entries win. Apply can ask for an administrator if macOS refuses the change.")
                 }

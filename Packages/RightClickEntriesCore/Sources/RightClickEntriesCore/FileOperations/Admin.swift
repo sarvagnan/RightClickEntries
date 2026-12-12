@@ -106,7 +106,7 @@ public enum Admin {
         "set -e\n" + commands.map { $0.map(quote).joined(separator: " ") }.joined(separator: "\n") + "\n"
     }
 
-    public static let appStoreRefusal = "This change needs administrator access, which the App Store edition can’t request."
+    public static let appStoreRefusal = "This change needs administrator access, which RightClickEntries can’t ask for."
 
     public struct Failure: Error, CustomStringConvertible, Sendable {
         public var description: String

@@ -142,7 +142,7 @@ extension BuiltIn {
                 details: "Sets the Unix permission bits (what chmod does). When you change items inside a folder too, files only get execute permission if they already had it.",
                 undo: "Yes, until RightClickEntries quits.", needs: "A selection.",
                 administrator: Edition.isAppStore
-                    ? "The App Store edition changes permissions within your current access. Changing the owner or group in Permissions requires the Developer ID edition."
+                    ? "You can change the permissions of items you own. Only an administrator can change the owner or group."
                     : "macOS asks for administrator access when it’s needed to change permissions or when you change the owner or group.")
         case .flags:
             CommandInfo(
@@ -160,7 +160,7 @@ extension BuiltIn {
                 details: "Access control entries are extra allow and deny rules that macOS checks before the Unix permission bits. “Who Can Do What” combines them with the permission bits and the enclosing folder to explain each permission.",
                 undo: "Yes, until RightClickEntries quits.", needs: "A selection.",
                 administrator: Edition.isAppStore
-                    ? "The App Store edition saves ACL changes within your current access."
+                    ? "You can save changes that macOS allows for your account."
                     : "If macOS refuses a change because you lack permission, RightClickEntries can ask for administrator access to apply it.")
         case .compareFiles:
             CommandInfo(
@@ -180,7 +180,8 @@ extension BuiltIn {
         case .compress:
             CommandInfo(
                 summary: "Makes an archive of the selection next to it.",
-                details: "ZIP uses ditto, like Finder’s Compress, so it keeps macOS metadata. The TAR formats use bsdtar without Mac metadata, so there are no ._ files on other systems. 7z needs 7-Zip (brew install sevenzip); with a password, file names are encrypted too.",
+                details: "ZIP uses ditto, like Finder’s Compress, so it keeps macOS metadata. The TAR formats use bsdtar without Mac metadata, so there are no ._ files on other systems."
+                    + (Edition.isAppStore ? "" : " 7z needs 7-Zip (brew install sevenzip); with a password, file names are encrypted too."),
                 undo: "Yes: the archive goes to the Trash.", needs: "A selection.")
         case .scripts:
             CommandInfo(
