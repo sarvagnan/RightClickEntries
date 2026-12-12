@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import RightClickEntriesCore
 
-/// exFAT and FAT can't rename exclusively (`renamex_np` fails with `ENOTSUP`), so these run on
-/// real disk images of each.
+/// exFAT can't rename exclusively (`renamex_np` fails with `ENOTSUP`), and FAT can't on some
+/// macOS versions, so these run on real disk images of each.
 @Suite(.serialized) struct StagedOutputVolumeTests {
     enum Check: CaseIterable { case publish, compress, rename }
 
@@ -14,7 +14,7 @@ import Testing
             switch check {
             case .publish: try checkPublish(on: volume)
             case .compress: try checkCompress(on: volume)
-            case .rename: try checkRename(on: volume)
+            case .rename: try checkRename(on: volume, format: format)
             }
         }
     }
@@ -43,14 +43,25 @@ import Testing
     }
 
     /// Batch Rename, its undo and redo, and refusing to replace an item.
-    private func checkRename(on volume: URL) throws {
+    private func checkRename(on volume: URL, format: String) throws {
         let a = volume.appending(path: "a.txt"), b = volume.appending(path: "b.txt")
         try write("A", to: a)
         try write("B", to: b)
-        // Make sure this volume takes the fallback.
-        let status = renamex_np(a.path, volume.appending(path: "probe").path, UInt32(RENAME_EXCL))
+        // exFAT always takes the fallback. FAT does on macOS 27.2, but 27.0 renames exclusively
+        // there (though the volume says it can't), so it must refuse to replace an item itself.
+        let probe = volume.appending(path: "probe"), renamed = volume.appending(path: "renamed probe")
+        try write("probe", to: probe)
+        let status = renamex_np(probe.path, renamed.path, UInt32(RENAME_EXCL))
         let code = errno
-        #expect(status == -1 && code == ENOTSUP)
+        if format != "ExFAT", status == 0 {
+            try write("another", to: probe)
+            let secondStatus = renamex_np(probe.path, renamed.path, UInt32(RENAME_EXCL))
+            let secondCode = errno
+            #expect(secondStatus == -1 && secondCode == EEXIST, "returned \(secondStatus), errno \(secondCode)")
+            #expect(try read(renamed) == "probe" && read(probe) == "another")
+        } else {
+            #expect(status == -1 && code == ENOTSUP, "\(format): returned \(status), errno \(code)")
+        }
 
         let plan = RenamePlan(items: [
             .init(id: 0, source: a, newName: "b.txt"),
@@ -84,12 +95,26 @@ import Testing
         // Detach before Fixture removes the mount point and deletes the disk image.
         defer {
             do {
-                try hdiutil(["detach", "-quiet", volume.path])
+                try hdiutil(["detach", volume.path])
             } catch {
-                #expect(throws: Never.self) { try hdiutil(["detach", "-quiet", "-force", volume.path]) }
+                #expect(throws: Never.self) { try hdiutil(["detach", "-force", volume.path]) }
             }
         }
+        // attach can return before the volume is in place (seen on GitHub's Macs). Until then,
+        // files written here would land in the folder underneath it.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while try !isMounted(volume) {
+            try #require(ContinuousClock.now < deadline, "The \(format) disk image never appeared at its mount point")
+            usleep(50_000)
+        }
         try run(volume)
+    }
+
+    private func isMounted(_ volume: URL) throws -> Bool {
+        var info = statfs()
+        guard statfs(volume.path, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let type = withUnsafeBytes(of: &info.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return ["exfat", "msdos"].contains(type)
     }
 
     private func hdiutil(_ arguments: [String]) throws {

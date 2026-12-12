@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 @testable import RightClickEntriesCore
 
@@ -28,11 +29,12 @@ struct FileOperationCancellationTests {
         let second = try f.file("second.txt", "second")
         let original = try f.file("Archive.zip", "existing")
         let files = ZIPStagingFiles()
+        let copies = files.copies
 
         #expect(throws: CancellationError.self) {
-            try Archiver.compress([first, second], format: .zip, fileManager: files, isCancelled: { files.copies > 0 })
+            try Archiver.compress([first, second], format: .zip, fileManager: files, isCancelled: { copies.count > 0 })
         }
-        #expect(files.copies == 1)
+        #expect(copies.count == 1)
         #expect(try names(in: f.root) == ["Archive.zip", "first.txt", "second.txt"])
         #expect(try String(contentsOf: original, encoding: .utf8) == "existing")
         #expect(try String(contentsOf: first, encoding: .utf8) == "first")
@@ -80,11 +82,19 @@ private final class ChecksumStopProbe: @unchecked Sendable {
     }
 }
 
-private final class ZIPStagingFiles: FileManager, @unchecked Sendable {
-    private(set) var copies = 0
+/// Counts finished copies. Separate from the file manager, which can't be Sendable, so the
+/// Stop check can read it.
+private final class CopyCounter: Sendable {
+    private let copies = Mutex(0)
+    var count: Int { copies.withLock { $0 } }
+    func add() { copies.withLock { $0 += 1 } }
+}
+
+private final class ZIPStagingFiles: FileManager {
+    let copies = CopyCounter()
 
     override func copyItem(at source: URL, to destination: URL) throws {
         try super.copyItem(at: source, to: destination)
-        copies += 1
+        copies.add()
     }
 }

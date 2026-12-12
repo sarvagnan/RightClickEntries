@@ -83,6 +83,8 @@ s chmod 644 "$fixtures/root-owned.txt"
 mkdir -p "$fixtures/Roomy"
 echo x > "$fixtures/Roomy/x.txt"
 head -c 300000 /dev/zero > "$fixtures/Roomy/big.bin"
+mkdir -p "$fixtures/Roomy/Nested"
+head -c 100000 /dev/zero > "$fixtures/Roomy/Nested/inner.bin"
 hdiutil create -quiet -size 20m -fs APFS -volname FTExternal "$run/external.dmg"
 hdiutil attach -quiet "$run/external.dmg"
 echo e > /Volumes/FTExternal/external.txt

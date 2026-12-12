@@ -468,7 +468,7 @@ struct MenuEditorView: View {
                         .accessibilityIdentifier("rule-enabled-\(index)")
                     VStack(alignment: .leading, spacing: 1) {
                         Text(rule.name).font(.content()).foregroundStyle(rule.enabled ? Color.primary : Color.secondaryText)
-                        Text(Self.summary(rule)).font(.caption).rowSecondaryText().lineLimit(2)
+                        Text.facts(Self.summary(rule)).font(.caption).rowSecondaryText().lineLimit(2)
                     }
                 }
                 .padding(.vertical, 3)
@@ -1123,7 +1123,7 @@ private struct ItemRow: View {
                 Spacer()
                 // Most items are commands; only the other kinds are labelled.
                 if case .builtIn = entry.item {} else {
-                    Text(kind).font(.caption).foregroundStyle(Color.secondaryText)
+                    Text.facts(kind).font(.caption).foregroundStyle(Color.secondaryText)
                 }
                 if case let .builtIn(command) = entry.item {
                     Button { explaining = true } label: { Image(systemName: "info.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }
@@ -1144,7 +1144,7 @@ private struct ItemRow: View {
         .selectionBackground(isSelected, emphasized: emphasized)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(entry.item == .separator ? "Separator" : "\(spokenTitle(title(of: entry.item))), \(kind)")
+        .accessibilityLabel(entry.item == .separator ? "Separator" : "\(spokenTitle(title(of: entry.item))), \(kind.replacingOccurrences(of: " · ", with: ", "))")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button("Move Up") { move(-1) }
@@ -1367,7 +1367,8 @@ private struct MenuPreview: View {
     }
 
     private func menu(_ lines: [MenuEditorModel.PreviewSnapshot.Line]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let scale = AppModel.current?.textScale ?? 1
+        return VStack(alignment: .leading, spacing: 0) {
             if lines.isEmpty {
                 Text("Nothing from RightClickEntries").foregroundStyle(Color.secondaryText).padding(8)
             }
@@ -1375,22 +1376,23 @@ private struct MenuPreview: View {
                 switch line {
                 case let .item(title, symbol, submenu):
                     HStack(spacing: 7) {
-                        Image(systemName: symbol ?? "circle").opacity(symbol == nil ? 0 : 1).frame(width: 16).foregroundStyle(Color.secondaryText)
+                        Image(systemName: symbol ?? "circle").opacity(symbol == nil ? 0 : 1)
+                            .frame(width: 16 * scale).foregroundStyle(Color.secondaryText)
                             .accessibilityHidden(true)
                         Text(title).lineLimit(1)
                         Spacer()
-                        if submenu { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.secondaryText).accessibilityHidden(true) }
+                        if submenu { Image(systemName: "chevron.right").font(.content(.caption2, weight: .medium)).foregroundStyle(Color.secondaryText).accessibilityHidden(true) }
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(submenu ? "\(title), submenu" : title)
                     .padding(.horizontal, 8)
-                    .frame(height: 22)
+                    .frame(height: max(22, 17.5 * scale))  // tall enough for the tallest icon, so rows stay even
                 case .separator:
                     Divider().padding(.vertical, 4).padding(.horizontal, 8)
                 }
             }
         }
-        .font(.system(size: 13))
+        .font(.content())
         .padding(5)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.separator))

@@ -27,13 +27,15 @@ struct UndoPane: View {
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.title).font(.content())
-                                    Text("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summaries.text(for: entry))")
+                                    Text.facts("\(entry.date.formatted(date: .omitted, time: .shortened)) · \(summaries.text(for: entry))")
                                         .font(.caption).foregroundStyle(Color.secondaryText)
                                 }
                                 Spacer()
                                 if index == 0 {
                                     Button("Undo") { Task { await jobs.undoLast() } }
                                         .disabled(jobs.undoing)
+                                        .accessibilityLabel("Undo \(entry.title)")
+                                        .accessibilityIdentifier("undo-last")
                                 }
                             }
                             .padding(.vertical, 2)

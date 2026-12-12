@@ -118,6 +118,46 @@ final class GradingTests: XCTestCase, FinderDriving {
         main.typeKey("w", modifierFlags: .command)
     }
 
+    /// The menu preview with View ▸ Make Text Bigger, and lists with a selected row in the
+    /// focused window, where secondary text sits on the accent colour.
+    func testG15_biggerTextAndSelectedRows() throws {
+        let main = openMain("menu")
+        func textSize(_ command: String) {
+            host.menuBars.menuBarItems["View"].click()
+            host.menuBars.menuItems[command].click()
+        }
+        let preview = main.descendants(matching: .any)["menu-preview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), "No menu preview")
+        let line = preview.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Copy Path' OR value BEGINSWITH 'Copy Path'")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 5), "No Copy Path in the preview")
+        let normal = line.frame.height
+        capture(main, "main-menu-text-normal")
+        for _ in 0..<3 { textSize("Make Text Bigger") }
+        sleep(1)
+        capture(main, "main-menu-text-bigger")
+        let bigger = line.frame.height
+        for _ in 0..<3 { textSize("Make Text Smaller") }
+        XCTAssertGreaterThan(bigger, normal, "The menu preview didn’t grow with the text size")
+
+        selectSection("scripts", in: main)
+        let script = main.staticTexts.matching(NSPredicate(format: "label == 'Count Lines' OR value == 'Count Lines'")).firstMatch
+        XCTAssertTrue(script.waitForExistence(timeout: 5), "No Count Lines script")
+        script.click()
+        sleep(1)
+        capture(main, "main-scripts-selected-row")
+        main.typeKey("w", modifierFlags: .command)
+
+        let roomy = openFolder(FinderMenuTests.roomy)
+        rightClick(emptySpace(in: roomy), until: "Show Sizes…")
+        choose("Show Sizes…")
+        let sizes = hostWindow("Show Sizes: Roomy")
+        _ = sizes.descendants(matching: .any)["size-list"].waitForExistence(timeout: 20)
+        sizes.typeKey(.downArrow, modifierFlags: [])
+        sleep(1)
+        capture(sizes, "sizes-selected-row")
+        sizes.typeKey("w", modifierFlags: .command)
+    }
+
     /// The Finder Menu editor’s states: a selected rule, the Add menu, the command picker, a
     /// submenu row, the More menu, and an item’s ⓘ popover.
     func testG02_menuEditorStates() throws {

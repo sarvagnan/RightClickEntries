@@ -419,7 +419,8 @@ struct Problem: Equatable {
     enum Recovery: Equatable {
         /// Something transient: trying again may work.
         case retry
-        /// macOS kept RightClickEntries out: Full Disk Access fixes it.
+        /// macOS kept RightClickEntries out: Full Disk Access fixes it, or in the App Store
+        /// edition, whose sandbox ignores that, allowing the folder in Setup.
         case permission
         /// The item isn’t where it was.
         case missing
@@ -446,16 +447,27 @@ struct Problem: Equatable {
         message = ns.localizedDescription
     }
 
+    /// Whether Full Disk Access is the next step, so worth a button to System Settings.
+    var offersPrivacySettings: Bool { recovery == .permission && !Edition.isAppStore }
+
     /// Full Disk Access in System Settings: the next step for a `.permission` problem (also in
     /// the window's menu).
     @MainActor static func openPrivacySettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
     }
 
+    /// Open Privacy Settings for a window's menu; nothing in the App Store edition.
+    @MainActor static func privacySettingsItems(for problem: Problem?) -> [WindowMenu.Item] {
+        guard !Edition.isAppStore else { return [] }
+        return [.button("Open Privacy Settings", enabled: problem?.offersPrivacySettings == true) { openPrivacySettings() }]
+    }
+
     /// The next step, in a sentence.
     var advice: String {
         switch recovery {
         case .retry: "Try again. If it keeps happening, check that the disk is still connected."
+        case .permission where Edition.isAppStore:
+            "In RightClickEntries’ Setup, check that it has access to your files. If it does, check who can open this item in Finder’s Get Info. Then try again."
         case .permission: "macOS didn’t let RightClickEntries read it. Turn on Full Disk Access for RightClickEntries in System Settings ▸ Privacy & Security, then try again."
         case .missing: "It may have been moved, renamed or deleted. Choose it again in Finder."
         case .stopped: "Nothing was changed."
@@ -474,7 +486,7 @@ struct ProblemView: View {
         EmptyState(title, systemImage: problem.recovery == .stopped ? "stop.circle" : "exclamationmark.triangle",
                    description: Text(problem.recovery == .stopped ? problem.advice : "\(problem.message) \(problem.advice)")) {
             HStack {
-                if problem.recovery == .permission {
+                if problem.offersPrivacySettings {
                     Button("Open Privacy Settings", action: Problem.openPrivacySettings)
                 }
                 if problem.recovery != .missing {
@@ -500,10 +512,10 @@ struct ProgressWindow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(job.title).lineLimit(1).truncationMode(.middle)
                         if let fraction = job.fraction {
-                            ProgressView(value: fraction)
+                            ProgressView(value: fraction).accessibilityLabel(job.title)
                             Text("\(Int(fraction * 100))% done").font(.caption).foregroundStyle(Color.secondaryText)
                         } else {
-                            ProgressView().progressViewStyle(.linear)
+                            ProgressView().progressViewStyle(.linear).accessibilityLabel(job.title)
                         }
                     }
                     Button { job.cancel.cancel() } label: { Image(systemName: "xmark.circle.fill") }
@@ -512,7 +524,7 @@ struct ProgressWindow: View {
                         // Out of VoiceOver's way while it isn't shown.
                         .accessibilityHidden(!job.canStop)
                         .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondaryText)
                         .help("Stop \(job.title)")
                         .accessibilityLabel("Stop \(job.title)")
                 }
@@ -800,7 +812,7 @@ struct EmptyState<Actions: View>: View {
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(Color.secondaryText)
                 .accessibilityHidden(true)
-            Text(title).font(.title3.weight(.semibold))
+            Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if let description {
                 description
                     .foregroundStyle(Color.secondaryText)
@@ -1065,6 +1077,11 @@ extension Text {
     /// colour is about 3.9:1 on a light window, too faint for prompts that carry meaning.
     static func hint(_ string: String) -> Text {
         Text(string).foregroundStyle(Color.secondaryText)
+    }
+
+    /// Short facts on one line, separated by " · " on screen and by pauses in VoiceOver.
+    static func facts(_ string: String) -> Text {
+        Text(string).accessibilityLabel(string.replacingOccurrences(of: " · ", with: ", "))
     }
 }
 

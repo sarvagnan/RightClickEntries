@@ -525,6 +525,7 @@ private struct PermissionsEditor: View {
                 Section {
                     HStack {
                         Text(FileAttributes.symbolic(mode)).font(.body.monospaced()).foregroundStyle(Color.secondaryText)
+                            .accessibilityLabel(FileAttributes.spoken(mode))
                             .accessibilityIdentifier("symbolic")
                         if metadata.isMixed { Text("Items differ now").font(.callout).foregroundStyle(Color.warningText) }
                         Spacer()
