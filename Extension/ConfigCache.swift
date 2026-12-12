@@ -6,12 +6,7 @@ import Synchronization
 /// Keeps menu requests on a memory-only snapshot while the worker follows host saves.
 final class ConfigCache: @unchecked Sendable {
     static let shared = ConfigCache()
-    private static let fallback: MenuConfig = {
-        var config = MenuConfig.makeDefault()
-        // Wait for a host-published config before opting into compressed `?z=` URLs.
-        config.commandProtocolVersion = nil
-        return config
-    }()
+    private static let fallback = MenuConfig.makeDefault()
 
     private struct FileVersion: Equatable {
         let info: stat
@@ -40,7 +35,6 @@ final class ConfigCache: @unchecked Sendable {
     // These properties are accessed only on queue, including source callbacks and retries.
     private lazy var url = MenuConfigStore.configURL
     private var watch: Watch?
-    private var parentWatch: DispatchSourceFileSystemObject?
     private var loadedVersion: FileVersion?
     private var retry: DispatchWorkItem?
 
@@ -63,7 +57,6 @@ final class ConfigCache: @unchecked Sendable {
             fileDescriptor: fd, eventMask: [.write, .extend, .attrib, invalidated], queue: queue
         )
         watch = Watch(source: source, file: FileVersion(info: info))
-        stopWatchingParent()
 
         // Wait for the vnode registration before reading so a save cannot slip between
         // the first read and the start of event delivery.
@@ -86,34 +79,6 @@ final class ConfigCache: @unchecked Sendable {
         watch = nil
     }
 
-    private func startWatchingParent() -> Bool {
-        let dirPath = url.deletingLastPathComponent().path(percentEncoded: false)
-        let fd = open(dirPath, O_EVTONLY | O_DIRECTORY | O_CLOEXEC)
-        guard fd >= 0 else { return false }
-        let invalidated: DispatchSource.FileSystemEvent = [.delete, .rename, .revoke]
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd, eventMask: [.write, invalidated], queue: queue
-        )
-        parentWatch = source
-        source.setRegistrationHandler { [weak self, weak source] in
-            guard let self, let source, self.parentWatch === source else { return }
-            self.refresh()
-        }
-        source.setEventHandler { [weak self, weak source] in
-            guard let self, let source, self.parentWatch === source else { return }
-            if !source.data.intersection(invalidated).isEmpty { self.stopWatchingParent() }
-            self.refresh()
-        }
-        source.setCancelHandler { close(fd) }
-        source.resume()
-        return true
-    }
-
-    private func stopWatchingParent() {
-        parentWatch?.cancel()
-        parentWatch = nil
-    }
-
     private func fileVersion() -> FileVersion? {
         var info = stat()
         guard stat(url.path(percentEncoded: false), &info) == 0 else { return nil }
@@ -128,9 +93,7 @@ final class ConfigCache: @unchecked Sendable {
             stopWatching()
             loadedVersion = nil
             snapshot.withLock { $0 = Self.fallback }
-            if parentWatch == nil, !startWatchingParent() {
-                scheduleRetry()
-            }
+            scheduleRetry()
             return
         }
         // Atomic replacement changes the inode. This also catches a replacement that

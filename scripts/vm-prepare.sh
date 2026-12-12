@@ -18,7 +18,7 @@ xcode="${developer%/Contents/Developer}"
 
 tart clone "$base" "$vm"
 tart set "$vm" --cpu 4 --memory 8192 --display 1920x1200pt
-tart run --no-graphics --dir="xcode:$xcode:ro" "$vm" > /dev/null 2>&1 &
+tart run --no-graphics --no-clipboard --dir="xcode:$xcode:ro" "$vm" > /dev/null 2>&1 &
 vm_pid=$!
 trap 'tart stop "$vm" > /dev/null 2>&1 || true; wait "$vm_pid" 2> /dev/null || true' EXIT
 for ((i = 0; i < 300; i++)); do

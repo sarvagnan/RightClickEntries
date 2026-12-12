@@ -130,7 +130,7 @@ public enum Undo {
                     renames.append((URL(filePath: to), URL(filePath: from)))
                     if case .renamed? = steps.last { current = steps.popLast() } else { current = nil }
                 }
-                do { try BatchMove.apply(renames, fileManager: fileManager) } catch {
+                do { try BatchMove.apply(renames) } catch {
                     failures.append(Failure(path: renames.first?.0.path(percentEncoded: false) ?? "", message: describe(error)))
                 }
                 continue
@@ -159,7 +159,7 @@ public enum Undo {
                     if case .renamed? = steps.last { current = steps.popLast() } else { current = nil }
                 }
                 do {
-                    try BatchMove.apply(renames, fileManager: fileManager)
+                    try BatchMove.apply(renames)
                     inverse += renames.map { .renamed(from: $0.0.path(percentEncoded: false), to: $0.1.path(percentEncoded: false)) }
                 } catch {
                     failures.append(Failure(path: renames.first?.0.path(percentEncoded: false) ?? "", message: describe(error)))
@@ -246,11 +246,7 @@ public enum Undo {
     }
 
     private static func exists(_ path: String, _ fileManager: FileManager) -> Bool {
-        if fileManager === FileManager.default {
-            var info = stat()
-            return lstat(path, &info) == 0
-        }
-        return (try? fileManager.attributesOfItem(atPath: path)) != nil
+        (try? fileManager.attributesOfItem(atPath: path)) != nil
     }
 
     static func describe(_ error: Error) -> String {
@@ -286,14 +282,6 @@ extension UndoStep {
 /// name), so swaps, cycles and case-only renames work. Rolls back on failure, and on Stop
 /// (`isCancelled`, checked before each move), so it's all or nothing.
 public enum BatchMove {
-    private static func tempPath(nextTo path: String, batchID: String, index: Int) -> String {
-        let name = ".ft-move-\(batchID)-\(index)"
-        let utf8 = path.utf8
-        guard let slash = utf8.lastIndex(of: 0x2F) else { return name }
-        if slash == utf8.startIndex { return "/" + name }
-        return String(decoding: utf8[..<slash], as: UTF8.self) + "/" + name
-    }
-
     public struct RollbackPreservedError: Error, LocalizedError, Sendable {
         public let underlying: Error
         public let preserved: [(staged: String, original: String)]
@@ -304,13 +292,15 @@ public enum BatchMove {
         }
     }
 
-    private static func moveExclusive(from: String, to: String, reportOccupied: Bool) throws {
+    /// Renames without replacing anything at `to`.
+    static func moveExclusive(from: String, to: String) throws {
         if renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 { return }
         let code = errno
-        if code == EEXIST {
-            throw reportOccupied ? UndoError.occupied(to) : POSIXError(.EEXIST)
-        }
-        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        var info = stat()
+        // exFAT, FAT and many SMB servers can't rename exclusively. Check for dangling links too.
+        if code == EEXIST || (code == ENOTSUP && lstat(to, &info) == 0) { throw POSIXError(.EEXIST) }
+        // Renames there, and otherwise fails again with FileManager's readable error.
+        try FileManager.default.moveItem(atPath: from, toPath: to)
     }
 
     private struct FileIdentity: Equatable {
@@ -327,126 +317,66 @@ public enum BatchMove {
         }
     }
 
-    /// Restores a staged item without overwriting any newly created item at `to`, and without
-    /// relocating `from` if its identity could not be verified or was replaced by another process.
-    /// Returns `false` when `from` was not restored and should be reported as preserved.
-    @discardableResult
-    private static func rollbackMove(from: String, to: String, expectedIdentity: FileIdentity?) -> Bool {
-        guard let expectedIdentity, FileIdentity.read(at: from) == expectedIdentity else {
-            return false
-        }
-        return renamex_np(from, to, UInt32(RENAME_EXCL)) == 0
+    private struct Staged {
+        let temp: String
+        let from: String
+        let to: String
+        let id: FileIdentity?
     }
 
-    public static func apply(_ moves: [(from: URL, to: URL)], fileManager: FileManager = .default,
-                             isCancelled: () -> Bool = { false }) throws {
-        let batchID = UUID().uuidString
-        if fileManager === FileManager.default {
-            var staged: [(temp: String, from: String, to: String, id: FileIdentity?)] = []
-            staged.reserveCapacity(moves.count)
-            do {
-                for (index, move) in moves.enumerated() {
-                    if isCancelled() { throw CancellationError() }
-                    let from = FileAttributes.fastPosixPath(move.from)
-                    let temp = tempPath(nextTo: from, batchID: batchID, index: index)
-                    try moveExclusive(from: from, to: temp, reportOccupied: false)
-                    staged.append((temp, from, FileAttributes.fastPosixPath(move.to), FileIdentity.read(at: temp)))
-                }
-            } catch {
-                var preserved: [(staged: String, original: String)] = []
-                for item in staged.reversed() {
-                    if !rollbackMove(from: item.temp, to: item.from, expectedIdentity: item.id) {
-                        preserved.append((staged: item.temp, original: item.from))
-                    }
-                }
-                if !preserved.isEmpty { throw RollbackPreservedError(underlying: error, preserved: preserved) }
-                throw error
-            }
-            var done: [(temp: String, from: String, to: String, id: FileIdentity?)] = []
-            done.reserveCapacity(staged.count)
-            do {
-                for item in staged {
-                    if isCancelled() { throw CancellationError() }
-                    try moveExclusive(from: item.temp, to: item.to, reportOccupied: true)
-                    done.append(item)
-                }
-            } catch {
-                var preserved: [(staged: String, original: String)] = []
-                var inStaging = Array(repeating: true, count: staged.count)
-                for idx in (0..<done.count).reversed() {
-                    let item = staged[idx]
-                    if !rollbackMove(from: item.to, to: item.temp, expectedIdentity: item.id) {
-                        inStaging[idx] = false
-                        preserved.append((staged: item.to, original: item.from))
-                    }
-                }
-                for idx in staged.indices.reversed() where inStaging[idx] {
-                    let item = staged[idx]
-                    if !rollbackMove(from: item.temp, to: item.from, expectedIdentity: item.id) {
-                        preserved.append((staged: item.temp, original: item.from))
-                    }
-                }
-                if !preserved.isEmpty { throw RollbackPreservedError(underlying: error, preserved: preserved) }
-                throw error
-            }
-            return
-        }
+    /// Puts a staged item back without replacing anything now at `to`, and only if `from` is
+    /// still the item that was staged. False means it was left where it is.
+    private static func rollbackMove(from: String, to: String, expectedIdentity: FileIdentity?) -> Bool {
+        guard let expectedIdentity, FileIdentity.read(at: from) == expectedIdentity else { return false }
+        return (try? moveExclusive(from: from, to: to)) != nil
+    }
 
-        var staged: [(temp: URL, from: URL, to: URL, id: FileIdentity?)] = []
-        staged.reserveCapacity(moves.count)
+    public static func apply(_ moves: [(from: URL, to: URL)], isCancelled: () -> Bool = { false }) throws {
+        let batchID = UUID().uuidString
+        var staged: [Staged] = []
         do {
             for (index, move) in moves.enumerated() {
                 if isCancelled() { throw CancellationError() }
-                let from = URL(filePath: PathFormat.posixPath(move.from))
-                let temp = from.deletingLastPathComponent().appending(path: ".ft-move-\(batchID)-\(index)")
-                try fileManager.moveItem(at: from, to: temp)
-                staged.append((temp, from, URL(filePath: PathFormat.posixPath(move.to)),
-                               FileIdentity.read(at: temp.path(percentEncoded: false))))
+                let from = PathFormat.posixPath(move.from)
+                let temp = ((from as NSString).deletingLastPathComponent as NSString)
+                    .appendingPathComponent(".ft-move-\(batchID)-\(index)")
+                try moveExclusive(from: from, to: temp)
+                staged.append(Staged(temp: temp, from: from, to: PathFormat.posixPath(move.to),
+                                     id: FileIdentity.read(at: temp)))
             }
         } catch {
             var preserved: [(staged: String, original: String)] = []
             for item in staged.reversed() {
-                let tempPath = item.temp.path(percentEncoded: false)
-                let identityMatches = item.id != nil && FileIdentity.read(at: tempPath) == item.id
-                if !identityMatches || (try? fileManager.moveItem(at: item.temp, to: item.from)) == nil {
-                    preserved.append((staged: tempPath,
-                                      original: item.from.path(percentEncoded: false)))
+                if !rollbackMove(from: item.temp, to: item.from, expectedIdentity: item.id) {
+                    preserved.append((staged: item.temp, original: item.from))
                 }
             }
             if !preserved.isEmpty { throw RollbackPreservedError(underlying: error, preserved: preserved) }
             throw error
         }
-        var done: [(temp: URL, from: URL, to: URL, id: FileIdentity?)] = []
-        done.reserveCapacity(staged.count)
+        var done = 0
         do {
             for item in staged {
                 if isCancelled() { throw CancellationError() }
-                if (try? fileManager.attributesOfItem(atPath: item.to.path(percentEncoded: false))) != nil {
-                    throw UndoError.occupied(item.to.path(percentEncoded: false))
+                do {
+                    try moveExclusive(from: item.temp, to: item.to)
+                } catch let error as POSIXError where error.code == .EEXIST {
+                    throw UndoError.occupied(item.to)
                 }
-                try fileManager.moveItem(at: item.temp, to: item.to)
-                done.append(item)
+                done += 1
             }
         } catch {
             var preserved: [(staged: String, original: String)] = []
             var inStaging = Array(repeating: true, count: staged.count)
-            for idx in (0..<done.count).reversed() {
-                let item = staged[idx]
-                let toPath = item.to.path(percentEncoded: false)
-                let identityMatches = item.id != nil && FileIdentity.read(at: toPath) == item.id
-                if !identityMatches || (try? fileManager.moveItem(at: item.to, to: item.temp)) == nil {
-                    inStaging[idx] = false
-                    preserved.append((staged: toPath,
-                                      original: item.from.path(percentEncoded: false)))
+            for (index, item) in staged.prefix(done).enumerated().reversed() {
+                if !rollbackMove(from: item.to, to: item.temp, expectedIdentity: item.id) {
+                    inStaging[index] = false
+                    preserved.append((staged: item.to, original: item.from))
                 }
             }
-            for idx in staged.indices.reversed() where inStaging[idx] {
-                let item = staged[idx]
-                let tempPath = item.temp.path(percentEncoded: false)
-                let identityMatches = item.id != nil && FileIdentity.read(at: tempPath) == item.id
-                if !identityMatches || (try? fileManager.moveItem(at: item.temp, to: item.from)) == nil {
-                    preserved.append((staged: tempPath,
-                                      original: item.from.path(percentEncoded: false)))
+            for (index, item) in staged.enumerated().reversed() where inStaging[index] {
+                if !rollbackMove(from: item.temp, to: item.from, expectedIdentity: item.id) {
+                    preserved.append((staged: item.temp, original: item.from))
                 }
             }
             if !preserved.isEmpty { throw RollbackPreservedError(underlying: error, preserved: preserved) }

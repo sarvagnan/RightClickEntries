@@ -104,7 +104,7 @@ private struct PermissionRow: View {
             SymbolTile(symbol: item.symbol, color: Color(nsColor: item.color), size: 30)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(item.title).font(.headline)
+                    Text(item.title).font(.headline).accessibilityAddTraits(.isHeader)
                     NeedTag(need: item.need)
                 }
                 Text(item.detail)

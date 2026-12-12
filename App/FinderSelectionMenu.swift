@@ -129,8 +129,7 @@ extension AppModel {
 
 /// Queries Finder's current selection and insertion location directly over Carbon Apple Events
 /// on a dedicated serial queue (no subprocess spawn or NSAppleScript overhead).
-struct FinderSelection: Codable, Sendable {
-    static let workerArgument = "--finder-selection-worker"
+struct FinderSelection: Sendable {
     // Keep queries in the order requested and avoid overlapping Automation requests.
     fileprivate static let queue = DispatchQueue(label: "com.sarvagnan.RightClickEntries.finder-selection", qos: .userInitiated)
 
@@ -141,11 +140,6 @@ struct FinderSelection: Codable, Sendable {
 
     let paths: [String]
     let folder: String
-
-    private enum Reply: Codable {
-        case selection(FinderSelection)
-        case failure(String)
-    }
 
     private struct QueryError: LocalizedError {
         var message = "Finder didn’t answer."
@@ -161,25 +155,6 @@ struct FinderSelection: Codable, Sendable {
         let paths = try querySelectionPaths()
         let folder = try queryInsertionLocation()
         return FinderSelection(paths: paths, folder: folder)
-    }
-
-    /// Kept for compatibility if anything invokes `--finder-selection-worker` directly.
-    @MainActor static func writeWorkerReply() -> Int32 {
-        guard !Edition.isAppStore else { return EXIT_FAILURE }
-        let reply: Reply
-        do {
-            reply = .selection(try query())
-        } catch let error as QueryError {
-            reply = .failure(error.message)
-        } catch {
-            reply = .failure(error.localizedDescription)
-        }
-        do {
-            try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(reply))
-            return EXIT_SUCCESS
-        } catch {
-            return EXIT_FAILURE
-        }
     }
 
     private static func querySelectionPaths() throws -> [String] {
@@ -201,24 +176,22 @@ struct FinderSelection: Codable, Sendable {
     private static func queryInsertionLocation() throws -> String {
         var result = try sendGetData(property: insertionLocation, requestedType: DescType(typeAlias))
         defer { AEDisposeDesc(&result) }
-        if let path = filePath(from: &result) {
-            return path
-        }
-        // `insertion location` is a Finder specifier property: Finder returns an object specifier
-        // (`obj `) for the container, which a follow-up `getd` resolves to `typeAlias` / `pURL`.
-        if result.descriptorType == DescType(typeObjectSpecifier) {
-            var resolved = try sendGetData(directObject: &result, requestedType: DescType(typeAlias))
-            defer { AEDisposeDesc(&resolved) }
-            if let path = filePath(from: &resolved) {
-                return path
-            }
-            var urlDesc = try sendGetProperty(0x7055_524C, of: &result) // 'pURL'
-            defer { AEDisposeDesc(&urlDesc) }
-            if let path = decodeURLText(from: &urlDesc) {
-                return path
-            }
-        }
-        throw QueryError()
+        guard let path = try resolvedPath(from: &result) else { throw QueryError() }
+        return path
+    }
+
+    /// The path of an alias or file URL, or of an object specifier Finder answered with instead.
+    /// `insertion location` is a Finder specifier property, and Finder can answer `selection` with
+    /// specifiers too (`obj `): a follow-up `getd` resolves one to `typeAlias`, else its `pURL`.
+    private static func resolvedPath(from desc: UnsafePointer<AEDesc>) throws -> String? {
+        if let path = filePath(from: desc) { return path }
+        guard desc.pointee.descriptorType == DescType(typeObjectSpecifier) else { return nil }
+        var resolved = try sendGetData(directObject: desc, requestedType: DescType(typeAlias))
+        defer { AEDisposeDesc(&resolved) }
+        if let path = filePath(from: &resolved) { return path }
+        var urlDesc = try sendGetProperty(0x7055_524C, of: desc) // 'pURL'
+        defer { AEDisposeDesc(&urlDesc) }
+        return decodeURLText(from: &urlDesc)
     }
 
     private struct AEStatusError: Error {
@@ -342,12 +315,12 @@ struct FinderSelection: Codable, Sendable {
                     throw QueryError()
                 }
                 defer { AEDisposeDesc(&item) }
-                guard let path = filePath(from: &item) else { throw QueryError() }
+                guard let path = try resolvedPath(from: &item) else { throw QueryError() }
                 paths.append(path)
             }
             return paths
         }
-        guard let single = filePath(from: &desc) else { throw QueryError() }
+        guard let single = try resolvedPath(from: &desc) else { throw QueryError() }
         return [single]
     }
 

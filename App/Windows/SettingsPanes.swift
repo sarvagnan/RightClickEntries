@@ -21,17 +21,8 @@ struct TemplatesPane: View {
         let name: String
     }
 
-    private struct TemplateEntry: Identifiable, Equatable {
-        let name: String
-        let stem: String
-        let ext: String
-        let url: URL
-        var id: String { name }
-    }
-
     let app: AppModel
     @State private var names: [String] = []
-    @State private var entries: [TemplateEntry] = []
     @State private var lastDiskReloadRevision: Int?
     @State private var renaming: String? {
         didSet { app.templateRenaming = renaming != nil }
@@ -77,8 +68,9 @@ struct TemplatesPane: View {
         added = []
     }
     /// Kept between launches with the anchor, so a multiple selection comes back whole.
-    @State private var added: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "templateExtraSelection") ?? [])
-    @State private var saveAddedTask: Task<Void, Never>?
+    @State private var added: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "templateExtraSelection") ?? []) {
+        didSet { UserDefaults.standard.set(Array(added), forKey: "templateExtraSelection") }
+    }
     /// The moving end of a ⇧-arrow selection (the anchor is `selection`).
     @State private var cursor: String?
     /// Every selected template, in grid order.
@@ -109,51 +101,10 @@ struct TemplatesPane: View {
     }
 
     var body: some View {
-        let _ = editorPath
-        let editorName = Editing.editorName
-        let emphasizedSelection = windowIsKey && gridFocused
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 116, maximum: 140), spacing: 14)], spacing: 14) {
-                ForEach(entries) { entry in
-                    let isSelected = selection == entry.name || added.contains(entry.name)
-                    if renaming == entry.name {
-                        renamingTile(entry, selected: isSelected)
-                    } else {
-                        TemplateTile(entry: entry, isSelected: isSelected,
-                                     emphasized: isSelected && emphasizedSelection,
-                                     editorName: editorName,
-                                     onTap: {
-                                         guard renaming != entry.name, commitRename() else { return }
-                                         click(entry.name)
-                                         gridFocused = true
-                                     },
-                                     onDoubleTap: { Editing.open(entry.url) },
-                                     onSelect: { selection = entry.name },
-                                     onToggleSelection: {
-                                         selectionRevision += 1
-                                         if selection == nil {
-                                             selection = entry.name
-                                         } else if added.contains(entry.name) {
-                                             added.remove(entry.name)
-                                         } else if selection != entry.name {
-                                             added.insert(entry.name)
-                                         }
-                                     },
-                                     onOpen: { Editing.open(entry.url) },
-                                     onRename: { startRename(entry.name) },
-                                     onDuplicate: { duplicate(entry.name) },
-                                     onReveal: { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) },
-                                     onTrash: { trash([entry.name]) },
-                                     contextGroup: {
-                                         let currentlySelected = selection == entry.name || added.contains(entry.name)
-                                         return currentlySelected && selectedNames.count > 1 ? selectedNames : [entry.name]
-                                     },
-                                     onRevealGroup: { group in
-                                         NSWorkspace.shared.activateFileViewerSelecting(group.map { folder.appending(path: $0) })
-                                     },
-                                     onTrashGroup: { trash($0) })
-                            .equatable()
-                    }
+                ForEach(names, id: \.self) { name in
+                    tile(name)
                 }
                 ForEach(pending) { item in
                     pendingTile(item.name)
@@ -233,32 +184,12 @@ struct TemplatesPane: View {
                 handle(app.paneRequest)
             } else if wasActive {
                 finishRename()
-                flushSaveAdded()
             }
         }
         // Closing the window ends the pane.
-        .onDisappear {
-            finishRename()
-            flushSaveAdded()
-        }
-        .onChange(of: added) { scheduleSaveAdded() }
+        .onDisappear { finishRename() }
         .onChange(of: app.publisher.templatesRevision) { reloadPublishedNames() }
         .onChange(of: app.paneFiles.changesInProgress) { reloadPublishedNames() }
-    }
-
-    private func scheduleSaveAdded() {
-        saveAddedTask?.cancel()
-        saveAddedTask = Task {
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            flushSaveAdded()
-        }
-    }
-
-    private func flushSaveAdded() {
-        saveAddedTask?.cancel()
-        saveAddedTask = nil
-        UserDefaults.standard.set(Array(added), forKey: "templateExtraSelection")
     }
 
     /// Resumes a rename that was still being typed when the window closed, or that couldn't
@@ -322,117 +253,78 @@ struct TemplatesPane: View {
         }
     }
 
-    private func renamingTile(_ entry: TemplateEntry, selected: Bool) -> some View {
-        VStack(spacing: 6) {
-            FileIcon(url: entry.url, size: 56)
-            // A visible label while the field is filled (the prompt disappears once typed in).
-            Text("Template name").font(.caption).foregroundStyle(Color.secondaryText)
-            TextField("Name", text: $newName, prompt: .hint("Name"))
-                .multilineTextAlignment(.center)
-                .disabled(renameInFlight)
-                .accessibilityLabel("Name of the \(entry.stem) template")
-                .onSubmit { commitRename() }
-                .onExitCommand { cancelRename() }
-                .onChange(of: newName) { renameProblem = nil }
-            if let renameProblem {
-                Text(renameProblem)
-                    .font(.caption).foregroundStyle(Color.dangerText)
+    private func tile(_ name: String) -> some View {
+        let url = folder.appending(path: name)
+        let selected = selection == name || added.contains(name)
+        return VStack(spacing: 6) {
+            FileIcon(url: url, size: 56)
+            if renaming == name {
+                // A visible label while the field is filled (the prompt disappears once typed in).
+                Text("Template name").font(.caption).foregroundStyle(Color.secondaryText)
+                TextField("Name", text: $newName, prompt: .hint("Name"))
                     .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .disabled(renameInFlight)
+                    .accessibilityLabel("Name of the \((name as NSString).deletingPathExtension) template")
+                    .onSubmit { commitRename() }
+                    .onExitCommand { cancelRename() }
+                    .onChange(of: newName) { renameProblem = nil }
+                if let renameProblem {
+                    Text(renameProblem)
+                        .font(.caption).foregroundStyle(Color.dangerText)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text((name as NSString).deletingPathExtension)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 4)
+                    // Like a selected name in Finder: accent while the grid has focus, gray when not.
+                    .background(selected ? (windowIsKey && gridFocused ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)) : .clear,
+                                in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(selected && windowIsKey && gridFocused ? .white : .primary)
             }
-            Text(entry.ext.isEmpty ? "no extension" : ".\(entry.ext)")
+            Text(url.pathExtension.isEmpty ? "no extension" : ".\(url.pathExtension)")
                 .font(.caption).foregroundStyle(Color.secondaryText)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .selectionBackground(selected, cornerRadius: 10, emphasized: gridFocused)
         .contentShape(Rectangle())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(entry.stem), \(entry.ext.isEmpty ? "no extension" : entry.ext) template")
+        .onTapGesture(count: 2) { Editing.open(url) }
+        .onTapGesture {
+            guard renaming != name, commitRename() else { return }
+            click(name)
+            gridFocused = true
+        }
+        // Drag templates out to put copies of them in Finder or another app.
+        .draggable(containerItemID: name)
+        // One element for VoiceOver: the template's name, whether it's selected, and its actions.
+        // While it's being renamed, its name field is reachable instead.
+        .accessibilityElement(children: renaming == name ? .contain : .ignore)
+        .accessibilityLabel("\((name as NSString).deletingPathExtension), \(url.pathExtension.isEmpty ? "no extension" : url.pathExtension) template")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-
-    private struct TemplateTile: View, Equatable {
-        let entry: TemplateEntry
-        let isSelected: Bool
-        let emphasized: Bool
-        let editorName: String
-        let onTap: () -> Void
-        let onDoubleTap: () -> Void
-        let onSelect: () -> Void
-        let onToggleSelection: () -> Void
-        let onOpen: () -> Void
-        let onRename: () -> Void
-        let onDuplicate: () -> Void
-        let onReveal: () -> Void
-        let onTrash: () -> Void
-        let contextGroup: () -> [String]
-        let onRevealGroup: ([String]) -> Void
-        let onTrashGroup: ([String]) -> Void
-
-        nonisolated static func == (lhs: TemplateTile, rhs: TemplateTile) -> Bool {
-            lhs.entry == rhs.entry
-                && lhs.isSelected == rhs.isSelected
-                && lhs.emphasized == rhs.emphasized
-                && lhs.editorName == rhs.editorName
+        .accessibilityAction { selection = name }
+        .accessibilityAction(named: selected ? "Remove from Selection" : "Add to Selection") {
+            selectionRevision += 1
+            if selection == nil { selection = name } else if added.contains(name) { added.remove(name) } else if selection != name { added.insert(name) }
         }
-
-        var body: some View {
-            tileContent
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .selectionBackground(isSelected, cornerRadius: 10, emphasized: emphasized)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2, perform: onDoubleTap)
-                .onTapGesture(perform: onTap)
-                // Drag templates out to put copies of them in Finder or another app.
-                .draggable(containerItemID: entry.name)
-                // One element for VoiceOver: the template's name, whether it's selected, and its actions.
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(entry.stem), \(entry.ext.isEmpty ? "no extension" : entry.ext) template")
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-                .accessibilityAction { onSelect() }
-                .accessibilityAction(named: isSelected ? "Remove from Selection" : "Add to Selection", onToggleSelection)
-                .accessibilityAction(named: "Open in \(editorName)", onOpen)
-                .accessibilityAction(named: "Rename", onRename)
-                .accessibilityAction(named: "Duplicate", onDuplicate)
-                .accessibilityAction(named: "Show in Finder", onReveal)
-                .accessibilityAction(named: "Move to Trash", onTrash)
-                .contextMenu { contextMenuContent }
-        }
-
-        private var tileContent: some View {
-            let nameBackground: Color = if isSelected {
-                emphasized ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
-            } else {
-                .clear
-            }
-            return VStack(spacing: 6) {
-                FileIcon(url: entry.url, size: 56)
-                Text(entry.stem)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 4)
-                    // Like a selected name in Finder: accent while the grid has focus, gray when not.
-                    .background(nameBackground, in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(isSelected && emphasized ? .white : .primary)
-                Text(entry.ext.isEmpty ? "no extension" : ".\(entry.ext)")
-                    .font(.caption).foregroundStyle(Color.secondaryText)
-            }
-        }
-
-        @ViewBuilder
-        private var contextMenuContent: some View {
+        .accessibilityAction(named: "Open in \(Editing.editorName)") { Editing.open(url) }
+        .accessibilityAction(named: "Rename") { startRename(name) }
+        .accessibilityAction(named: "Duplicate") { duplicate(name) }
+        .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        .accessibilityAction(named: "Move to Trash") { trash([name]) }
+        .contextMenu {
             // On a template in a multiple selection, the commands that can act on several do.
-            let group = contextGroup()
+            let group = selected && selectedNames.count > 1 ? selectedNames : [name]
             if group.count == 1 {
-                Button("Open in \(editorName)", action: onOpen)
-                Button("Rename…", action: onRename)
-                Button("Duplicate", action: onDuplicate)
+                Button("Open in \(Editing.editorName)") { Editing.open(url) }
+                Button("Rename…") { startRename(name) }
+                Button("Duplicate") { duplicate(name) }
             }
-            Button("Show in Finder") { onRevealGroup(group) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(group.map { folder.appending(path: $0) }) }
             Divider()
-            Button(group.count == 1 ? "Move to Trash" : "Move \(group.count) Templates to Trash") { onTrashGroup(group) }
+            Button(group.count == 1 ? "Move to Trash" : "Move \(group.count) Templates to Trash") { trash(group) }
         }
     }
 
@@ -506,12 +398,6 @@ struct TemplatesPane: View {
 
     private func applyNames(_ names: [String]) {
         self.names = names
-        let folder = folder
-        entries = names.map { name in
-            let url = folder.appending(path: name)
-            return TemplateEntry(name: name, stem: (name as NSString).deletingPathExtension,
-                                 ext: url.pathExtension, url: url)
-        }
         if let selection, !names.contains(selection) { selectAutomatically(nil) }
         added.formIntersection(names)
     }
@@ -753,6 +639,7 @@ struct ShortcutsPane: View {
                                                             set: { app.hotKeys.combos[command] = $0 }),
                                              name: "Shortcut for \(command.title)")
                                 .frame(width: 170)
+                                .accessibilityValue(combos[command]?.display ?? "None")
                             // Delete while recording does the same; this makes it visible.
                             Button { app.hotKeys.combos[command] = nil } label: {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondaryText)
@@ -762,6 +649,8 @@ struct ShortcutsPane: View {
                             .opacity(combos[command] == nil ? 0 : 1)
                             .help("Remove this shortcut")
                             .accessibilityLabel("Remove the shortcut for \(command.title)")
+                            // Out of VoiceOver's way while it isn't shown.
+                            .accessibilityHidden(combos[command] == nil)
                         }
                     } label: {
                         Label {
@@ -780,16 +669,18 @@ struct ShortcutsPane: View {
                     }
                 }
             } header: {
-                Text("Work in any app. All but Open RightClickEntries act on Finder’s selection.")
+                Text("Work in any app. All but Open RightClickEntries act on Finder’s selection.").accessibilityAddTraits(.isHeader)
             } footer: {
                 Text("The first use asks for permission to control Finder.").foregroundStyle(Color.secondaryText)
             }
-            Section("Services") {
+            Section {
                 LabeledContent("RightClickEntries’ five Services can have shortcuts too") {
                     Button("Open Keyboard Settings…") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
                     }
                 }
+            } header: {
+                Text("Services").accessibilityAddTraits(.isHeader)
             }
         }
         .formStyle(.grouped)
@@ -863,16 +754,18 @@ struct GeneralSettings: View {
             }
             // Developer ID edition only, once it has an updater (AppUpdates).
             if app.updates.isAvailable {
-                Section("Updates") {
+                Section {
                     @Bindable var updates = app.updates
                     Toggle(isOn: $updates.automaticallyChecks) {
                         Text("Check for updates automatically")
                         Text("Once a day, RightClickEntries asks GitHub whether a newer version is out. The request carries only the app’s version, nothing about you or this Mac. Check for Updates… in the RightClickEntries menu checks now.").foregroundStyle(Color.secondaryText)
                     }
                     .accessibilityIdentifier("automatic-update-checks")
+                } header: {
+                    Text("Updates").accessibilityAddTraits(.isHeader)
                 }
             }
-            Section("Apps") {
+            Section {
                 if let installed {
                     Picker("Open in Terminal uses", selection: choosingOther($terminalPath, choose: chooseTerminal)) {
                         ForEach(installed.terminals, id: \.path) { terminal in
@@ -908,6 +801,8 @@ struct GeneralSettings: View {
                 } else {
                     ProgressView("Looking for installed apps…")
                 }
+            } header: {
+                Text("Apps").accessibilityAddTraits(.isHeader)
             }
             if let installed {
                 OpenInEditorSection(app: app, known: installed.knownEditors, resolvedApps: installed.editors) {
@@ -919,7 +814,7 @@ struct GeneralSettings: View {
                 }
             }
             if let installed {
-                Section("Optional tools") {
+                Section {
                     LabeledContent {
                         if let path = installed.sevenZip {
                             Text(path).foregroundStyle(Color.secondaryText)
@@ -937,6 +832,8 @@ struct GeneralSettings: View {
                         Text("7-Zip")
                         Text("Adds 7z and password-protected archives to Compress.").foregroundStyle(Color.secondaryText)
                     }
+                } header: {
+                    Text("Optional tools").accessibilityAddTraits(.isHeader)
                 }
             }
         }
@@ -1067,7 +964,7 @@ private struct OpenInEditorSection: View {
             .overlay(alignment: .top) { dropLine(for: "") }
             .dropDestination(for: String.self) { paths, _ in drop(paths, before: nil) } isTargeted: { target("", $0) }
         } header: {
-            Text("Open in Editor")
+            Text("Open in Editor").accessibilityAddTraits(.isHeader)
         }
         .onAppear(perform: syncFromResolved)
         .onChange(of: known) { syncFromResolved() }

@@ -6,15 +6,11 @@ import os
 /// the host if it isn’t running.
 enum Forwarder {
     private static let log = Logger(subsystem: "com.sarvagnan.RightClickEntries.Extension", category: "Forwarder")
-    private static let schemeURL = URL(string: "\(CommandURL.scheme)://run")!
 
     static func send(_ envelope: CommandEnvelope) {
-        let hostURL = NSWorkspace.shared.urlForApplication(toOpen: schemeURL)
-        let compressed = ConfigCache.shared.config.commandProtocolVersion == CommandEnvelope.currentProtocolVersion
-            && CommandURL.hostSupportsCompressedCommands(at: hostURL)
         let url: URL
         do {
-            url = try CommandURL.encode(envelope, compressed: compressed)
+            url = try CommandURL.encode(envelope)
         } catch {
             log.error("Couldn’t encode \(String(describing: envelope.action), privacy: .public): \(error)")
             return

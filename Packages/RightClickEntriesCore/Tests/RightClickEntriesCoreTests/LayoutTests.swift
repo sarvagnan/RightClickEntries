@@ -147,16 +147,53 @@ struct LayoutTests {
                                                         .submenu(title: "More", items: [.builtIn(.rename)])])
     }
 
-    @Test func anchoredAlternationWithEscapedClassMatchesLikeICU() {
-        let escaped = Condition.nameMatches(regex: #"^[\d]|b"#)
-        #expect(escaped.matches(kind: .items, selection: [URL(filePath: "/tmp/xb")]))
-        #expect(escaped.matches(kind: .items, selection: [URL(filePath: "/tmp/3xyz")]))
-        #expect(!escaped.matches(kind: .items, selection: [URL(filePath: "/tmp/x3")]))
+    @Test func extensionsAreURLPathExtensions() {
+        // URL.pathExtension: none when the text after the last dot has a space, or for a dotfile.
+        let listed = ["2 final", "gz", "jpg", "hidden"]
+        for name in ["Version 1.2 final", "a.txt", "Archive.tar.gz", ".hidden", "Photo.JPG", "notes."] {
+            let url = URL(filePath: "/tmp/\(name)")
+            let expected = listed.contains(url.pathExtension.lowercased())
+            #expect(Condition.fileExtension(listed).matches(kind: .items, selection: [url]) == expected, "\(name)")
+            let entry = MenuEntry("Script", action: .makeSymlink, extensions: listed)
+            #expect(entry.isVisible(in: .items, selection: [url]) == expected, "\(name)")
+        }
+        #expect(!Condition.fileExtension(listed).matches(kind: .items, selection: [URL(filePath: "/tmp/Version 1.2 final")]))
+    }
 
-        let doubleCaret = Condition.nameMatches(regex: #"^[^^]|b"#)
-        #expect(doubleCaret.matches(kind: .items, selection: [URL(filePath: "/tmp/^b")]))
-        #expect(doubleCaret.matches(kind: .items, selection: [URL(filePath: "/tmp/a")]))
-        #expect(!doubleCaret.matches(kind: .items, selection: [URL(filePath: "/tmp/^")]))
-        #expect(!doubleCaret.matches(kind: .items, selection: [URL(filePath: "/tmp/^^")]))
+    /// Swift String equality treats “é” and “e” + U+0301 as equal, but ICU doesn’t, so each
+    /// spelling of a pattern needs its own compiled regex.
+    @Test func regexCacheKeepsCanonicallyEquivalentPatternsApart() throws {
+        let composed = "^\u{E9}t\u{E9} cache$"
+        let decomposed = "^e\u{301}te\u{301} cache$"
+        #expect(composed == decomposed)
+        let url = try #require(URL(string: "file:///tmp/%C3%A9t%C3%A9%20cache"))
+        func icu(_ pattern: String) throws -> Bool {
+            let name = url.lastPathComponent
+            let regex = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            return regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+        }
+        #expect(try icu(composed) != icu(decomposed))
+        for pattern in [composed, decomposed, composed] {
+            #expect(try Condition.nameMatches(regex: pattern).matches(kind: .items, selection: [url]) == icu(pattern))
+        }
+    }
+}
+
+struct EditorScenarioTests {
+    /// The Finder check’s edit: Everything off, a .txt rule with Batch Rename.
+    @Test func txtRuleAloneShowsBatchRename() throws {
+        var layout = MenuLayout.standard
+        layout.rules[0].enabled = false
+        layout.rules.append(MenuRule(name: "New Rule", visibility: .init(conditions: [.fileExtension(["txt"])]),
+                                     entries: [LayoutEntry(.builtIn(.rename))]))
+        let config = layout.compile(MenuContext())
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(MenuConfig.self, from: data)
+        let tree = decoded.visibleTree(for: .items, selection: [URL(filePath: "/Users/Shared/RightClickEntriesFixtures/abc.txt")])
+        #expect(tree.count == 1)
+        if case let .entry(index, entry)? = tree.first {
+            #expect(entry.title == "Batch Rename…")
+            #expect(decoded.entries[index] == entry)
+        }
     }
 }

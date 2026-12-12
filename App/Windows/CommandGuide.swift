@@ -12,10 +12,9 @@ struct CommandGuideView: View {
     @Environment(\.isActivePane) private var isActive
     /// A clicked command, highlighted before its page is built.
     @State private var pendingCommand: PendingSelection<BuiltIn?>?
-    @State private var filterCache = CommandFilterCache()
 
     var body: some View {
-        let matching = filterCache.matching(for: search)
+        let matching = self.matching
         HStack(spacing: 0) {
             VStack(spacing: 0) {
             // In the list's column rather than the toolbar, where macOS draws the prompt
@@ -92,23 +91,14 @@ struct CommandGuideView: View {
         app.paneRequest = nil
         focusSearch = true
     }
-}
 
-private final class CommandFilterCache {
-    private var lastQuery: String?
-    private var cached: [BuiltIn.Group: [BuiltIn]] = [:]
-
-    func matching(for search: String) -> [BuiltIn.Group: [BuiltIn]] {
+    private var matching: [BuiltIn.Group: [BuiltIn]] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        if query == lastQuery { return cached }
         let commands = BuiltIn.allCases.filter {
             query.isEmpty || $0.guideTitle.localizedCaseInsensitiveContains(query)
                 || $0.info.searchableText.localizedCaseInsensitiveContains(query)
         }
-        let grouped = Dictionary(grouping: commands, by: \.group)
-        lastQuery = query
-        cached = grouped
-        return grouped
+        return Dictionary(grouping: commands, by: \.group)
     }
 }
 
@@ -145,24 +135,29 @@ private struct CommandPage: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(command == .newFile ? command.guideTitle : command.title.replacingOccurrences(of: " ▸", with: ""))
                             .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
                         Text(info.summary).font(.content()).foregroundStyle(Color.secondaryText)
                     }
                 }
                 .padding(.vertical, 4)
             }
-            Section("How it works") {
+            Section {
                 Text(info.details)
                     .font(.content())
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .padding(.vertical, 2)
+            } header: {
+                Text("How it works").accessibilityAddTraits(.isHeader)
             }
             // Scripts and templates: what each kind is, what it gets and what it gives.
             ForEach(info.topics, id: \.title) { topic in
-                Section(topic.title) {
+                Section {
                     ForEach(topic.entries, id: \.name) { entry in
                         TopicRow(entry: entry)
                     }
+                } header: {
+                    Text(topic.title).accessibilityAddTraits(.isHeader)
                 }
             }
             Section {

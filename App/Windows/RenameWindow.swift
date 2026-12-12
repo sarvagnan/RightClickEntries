@@ -208,12 +208,16 @@ final class RenameModel {
         immediatePlanUpdate = false
     }
 
+    /// The plan for the steps as typed, once its preview is ready. An edit made while waiting
+    /// replaces the preview being made, so this waits for the newest one.
     func planAfterFlushingEdits() async -> RenamePlan? {
         _ = flushPendingTextEdits()
-        if isPreviewPending, let task = previewTask {
+        while isPreviewPending, let task = previewTask {
             await task.value
+            // The same task, finished without a preview (it failed): nothing more to wait for.
+            guard !Task.isCancelled, previewTask != task else { break }
         }
-        return planForRename
+        return Task.isCancelled ? nil : planForRename
     }
     /// Every Batch Rename window shares one list, so saving in one never drops another's preset.
     var presets: [RenamePreset] {
@@ -417,7 +421,8 @@ struct RenameView: View {
     let onStop: (UUID) -> Void
     let onCancel: () -> Void
     @State private var showingSavePreset = false
-    @State private var awaitingPlanForRename = false
+    /// Rename waiting for the preview of text just typed; Cancel and closing call it off.
+    @State private var pendingRename: Task<Void, Never>?
     @Environment(\.undoManager) private var undoManager
 
     /// Deletes a saved preset; Edit ▸ Undo puts it back where it was.
@@ -510,7 +515,10 @@ struct RenameView: View {
                     }
                 }
             } buttons: {
-                Button("Cancel", role: .cancel) { onCancel() }
+                Button("Cancel", role: .cancel) {
+                    cancelPendingRename()
+                    onCancel()
+                }
                     .keyboardShortcut(.cancelAction)
                     .disabled(model.isRenaming)
                 Button("Rename", action: rename)
@@ -522,7 +530,10 @@ struct RenameView: View {
         .frame(minWidth: 680, minHeight: 520)
         .onAppear { model.undoManager = undoManager }
         // The window's gone (after asking), so its unfinished preset name goes too.
-        .onDisappear { NamePopover.clearDraft(model.presetDraftKey) }
+        .onDisappear {
+            cancelPendingRename()
+            NamePopover.clearDraft(model.presetDraftKey)
+        }
         // Stop Renaming is always there, dimmed unless a rename runs; the rest dims while one does.
         .windowMenu("Rename", (model.isRenaming ? WindowMenu.dimmed(renameMenu) : renameMenu) + [
             .divider("stop"),
@@ -558,17 +569,22 @@ struct RenameView: View {
     }
 
     private func rename() {
-        guard !model.isRenaming, !awaitingPlanForRename else { return }
+        guard !model.isRenaming, pendingRename == nil else { return }
         if !model.flushPendingTextEdits(), let plan = model.planForRename {
             onRename(plan)
             return
         }
-        awaitingPlanForRename = true
-        Task {
-            defer { awaitingPlanForRename = false }
-            guard let plan = await model.planAfterFlushingEdits() else { return }
+        pendingRename = Task {
+            // A cancelled wait was already cleared, and a newer one may be waiting now.
+            defer { if !Task.isCancelled { pendingRename = nil } }
+            guard let plan = await model.planAfterFlushingEdits(), !Task.isCancelled else { return }
             onRename(plan)
         }
+    }
+
+    private func cancelPendingRename() {
+        pendingRename?.cancel()
+        pendingRename = nil
     }
 
     private var renameMenu: [WindowMenu.Item] {

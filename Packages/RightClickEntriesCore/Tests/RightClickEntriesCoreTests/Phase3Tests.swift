@@ -59,6 +59,42 @@ struct FolderSyncTests {
                                                options: .init(compareContents: true))
         #expect(byContent.first?.kind == .different)
     }
+
+    /// The patterns typed into "Skip names matching" (the syncExcludes setting): shell
+    /// patterns and plain names, matched against names at any depth.
+    @Test func excludesMatchShellPatternsAtAnyDepth() throws {
+        let f = try Fixture()
+        for side in ["L", "R"] {
+            try f.file("\(side)/notes.txt", "n")
+            try f.file("\(side)/Sub/notes.txt", "n")
+        }
+        try f.file("L/build.tmp", "t")
+        try f.file("L/Sub/Deeper/cache.tmp", "t")
+        try f.file("L/node_modules/x.js", "x")
+        try f.file("R/Sub/node_modules/y.js", "y")
+        let options = CompareOptions(excludes: ["*.tmp", "node_modules"])
+        let left = try FolderCompare.scan(f.root.appending(path: "L"), options: options)
+        #expect(Set(left.keys) == ["notes.txt", "Sub", "Sub/notes.txt", "Sub/Deeper"])
+        let diff = try FolderCompare.diff(left: f.root.appending(path: "L"), right: f.root.appending(path: "R"), options: options)
+        #expect(diff.map(\.path) == ["notes.txt", "Sub/Deeper", "Sub/notes.txt"])
+        #expect(diff.map(\.kind) == [.same, .leftOnly, .same])
+    }
+
+    /// Sizes are lstat's, folders and links included.
+    @Test func entrySizesMatchLstat() throws {
+        let f = try Fixture()
+        let root = try f.folder("T")
+        try f.file("T/Folder/a.txt", "abc")
+        try f.file("T/Folder/b.txt", "abcdef")
+        try f.fm.createSymbolicLink(atPath: root.appending(path: "link").path, withDestinationPath: "Folder/a.txt")
+        let entries = try FolderCompare.scan(root)
+        for (path, entry) in entries {
+            var info = stat()
+            #expect(lstat(root.appending(path: path).path, &info) == 0)
+            #expect(entry.size == info.st_size, "\(path)")
+        }
+        #expect(entries.count == 4)
+    }
 }
 
 // MARK: Scripts
@@ -208,6 +244,54 @@ struct SizeScanTests {
         #expect(root.size == before - small.size && root.itemCount == 3)
     }
 
+    @Test func cancels() throws {
+        let f = try Fixture()
+        try f.file("T/a.txt")
+        #expect(throws: CancellationError.self) { try SizeScanner.scan(f.root.appending(path: "T"), isCancelled: { true }) }
+    }
+
+    /// Stop partway through a scan that's spread over several workers.
+    @Test func cancelsWhileScanningInParallel() throws {
+        let f = try Fixture()
+        for folder in 0..<40 {
+            for file in 0..<5 { try f.file("T/\(folder)/\(file)/x.txt") }
+        }
+        var checks = 0
+        #expect(throws: CancellationError.self) {
+            try SizeScanner.scan(f.root.appending(path: "T"), isCancelled: {
+                checks += 1
+                return checks > 20
+            })
+        }
+    }
+
+    /// Every scan of the same tree gives the hard-linked bytes to the same folder.
+    @Test func hardLinkedBytesGoToTheSameFolderEveryScan() throws {
+        let f = try Fixture()
+        let original = f.root.appending(path: "T/A/original.bin")
+        try f.fm.createDirectory(at: original.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 200_000).write(to: original)
+        for folder in 0..<16 {
+            try f.fm.createDirectory(at: f.root.appending(path: "T/F\(folder)/Inner"), withIntermediateDirectories: true)
+            try f.fm.linkItem(at: original, to: f.root.appending(path: "T/F\(folder)/Inner/link.bin"))
+        }
+        func sizes() throws -> [String: Int64] {
+            let root = try SizeScanner.scan(f.root.appending(path: "T"))
+            var sizes: [String: Int64] = [:]
+            var stack = [root]
+            while let node = stack.popLast() {
+                sizes[node.path] = node.size
+                stack += node.children
+            }
+            return sizes
+        }
+        let first = try sizes()
+        let linked = first.filter { $0.key.hasSuffix(".bin") }
+        #expect(linked.count == 17)
+        #expect(linked.values.filter { $0 > 0 }.count == 1)
+        for _ in 0..<10 { #expect(try sizes() == first) }
+    }
+
     @Test(arguments: [false, true], [false, true])
     func preservesSameNameReplacement(scannedDirectory: Bool, replacementDirectory: Bool) throws {
         let f = try Fixture()
@@ -336,14 +420,14 @@ struct SizeScanTests {
 // MARK: ACLs
 
 struct ACLTests {
-    var me: ACLPrincipal { ACL.user(named: NSUserName())! }
+    var me: ACLPrincipal { get throws { try #require(ACL.user(named: NSUserName())) } }
 
     @Test func writeSecurityPreflightUsesTheLinkAndKernelAccess() throws {
         let f = try Fixture()
         let file = try f.file("item")
         let link = f.root.appending(path: "link")
         try f.fm.createSymbolicLink(at: link, withDestinationURL: file)
-        let deny = ACLEntry(allow: false, principal: me, permissions: [.writeSecurity])
+        let deny = ACLEntry(allow: false, principal: try me, permissions: [.writeSecurity])
         try ACL.write([deny], to: file)
         #expect(FileAttributes.securityAccess(on: file) == .ordinary)
         try ACL.write([], to: file)
@@ -361,12 +445,12 @@ struct ACLTests {
         let everyone = try #require(ACL.group(named: "everyone"))
         let entries = [
             ACLEntry(allow: false, principal: everyone, permissions: [.delete]),
-            ACLEntry(allow: true, principal: me, permissions: ACLPermission.readOnly),
+            ACLEntry(allow: true, principal: try me, permissions: ACLPermission.readOnly),
         ]
         let journal = try ACL.write(entries, to: file)
         let read = try ACL.read(file)
         #expect(read.map(\.allow) == [false, true])
-        #expect(read.map(\.principal) == [everyone, me])
+        #expect(try read.map(\.principal) == [everyone, me])
         #expect(read[0].permissions == [.delete] && read[1].permissions == ACLPermission.readOnly)
 
         #expect(Undo.undo(journal).isEmpty)
@@ -376,7 +460,7 @@ struct ACLTests {
     @Test func inheritanceFlagsRoundTripOnFolders() throws {
         let f = try Fixture()
         let folder = try f.folder("F")
-        let entry = ACLEntry(allow: true, principal: me, permissions: [.readData, .execute],
+        let entry = ACLEntry(allow: true, principal: try me, permissions: [.readData, .execute],
                              inheritance: [.fileInherit, .directoryInherit])
         try ACL.write([entry], to: folder)
         #expect(try ACL.read(folder).first?.inheritance == [.fileInherit, .directoryInherit])
@@ -400,9 +484,9 @@ struct ACLTests {
         try ACL.write([], to: file)
     }
 
-    @Test func listsPrincipalsWithoutSystemAccounts() {
+    @Test func listsPrincipalsWithoutSystemAccounts() throws {
         let principals = ACL.principals()
-        #expect(principals.contains(me))
+        #expect(try principals.contains(me))
         #expect(principals.contains { $0.isGroup && $0.name == "staff" })
         #expect(!principals.contains { $0.name.hasPrefix("_") })
     }

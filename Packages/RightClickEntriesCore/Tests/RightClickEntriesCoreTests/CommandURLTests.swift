@@ -15,6 +15,16 @@ struct CommandURLTests {
         #expect(try CommandURL.decode(url) == envelope)
     }
 
+    @Test(arguments: [MenuAction.copyPath(.hfs), .newFile(template: "Shell Script.sh"), .makeSymlink,
+                      .toggleFlag(.locked), .checksums, .openWith(appPath: "/Applications/Ä.app"),
+                      .openInTerminal(appPath: "/x"), .rename, .editDates, .editPermissions,
+                      .compress(.tarXz, withPassword: true), .compareFiles(tool: "/usr/bin/opendiff"), .compareFolders,
+                      .runScript(path: "/s/a b.sh", showsOutput: true), .showSizes, .editACL, .undo(id: UUID())])
+    func everyActionRoundTrips(_ action: MenuAction) throws {
+        let envelope = CommandEnvelope(action: action, menuKind: .toolbar, selection: [], folder: nil)
+        #expect(try CommandURL.decode(CommandURL.encode(envelope)) == envelope)
+    }
+
     @Test func rejectsOtherVersions() throws {
         let stale = CommandEnvelope(action: .copyPath(.posix), menuKind: .toolbar, selection: ["/"], folder: nil,
                                     protocolVersion: 1)
@@ -25,7 +35,7 @@ struct CommandURLTests {
 
     @Test func versionErrorWinsOverUnknownFields() throws {
         let json = #"{"protocolVersion":99,"action":{"fromTheFuture":{}},"menuKind":0}"#
-        let url = URL(string: "rightclickentries://run?p=\(Data(json.utf8).base64URLEncodedString())")!
+        let url = try #require(URL(string: "rightclickentries://run?p=\(Data(json.utf8).base64URLEncodedString())"))
         #expect(throws: CommandURL.DecodeError.versionMismatch(received: 99, expected: CommandEnvelope.currentProtocolVersion)) {
             try CommandURL.decode(url)
         }
@@ -38,97 +48,29 @@ struct CommandURLTests {
         "rightclickentries://run?p=!!!",
         "rightclickentries://run?p=e30",  // "{}"
     ])
-    func rejectsMalformedURLs(_ string: String) {
-        #expect(throws: CommandURL.DecodeError.self) { try CommandURL.decode(URL(string: string)!) }
+    func rejectsMalformedURLs(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(throws: CommandURL.DecodeError.self) { try CommandURL.decode(url) }
     }
 
-    @Test func legacyUncompressedEncodingUsesPayloadQueryParam() throws {
-        let envelope = CommandEnvelope(
-            action: .copyPath(.posix),
-            menuKind: .items,
-            selection: (0..<10).map { "/Users/Shared/VeryLongFolderName/file-\($0).txt" },
-            folder: "/Users/Shared/VeryLongFolderName"
-        )
-        let compressedURL = try CommandURL.encode(envelope, compressed: true)
-        let legacyURL = try CommandURL.encode(envelope, compressed: false)
-        #expect(compressedURL.query()?.hasPrefix("z=") == true)
-        #expect(legacyURL.query()?.hasPrefix("p=") == true)
-        #expect(try CommandURL.decode(compressedURL) == envelope)
-        #expect(try CommandURL.decode(legacyURL) == envelope)
+    @Test func roundTripsALargeSelection() throws {
+        let selection = (0..<50_000).map { "/Users/Shared/Projects/Some Client, Inc/Photos/2026/IMG_\($0).HEIC" }
+        let envelope = CommandEnvelope(action: .rename, menuKind: .items, selection: selection, folder: nil)
+        #expect(try CommandURL.decode(CommandURL.encode(envelope)) == envelope)
     }
 
-    @Test func rejectsOversizedExpandedSelectionInCompressedPayload() throws {
-        // Construct a small valid compressed JSON whose prefix * suffixes would expand past 64 MiB.
-        let prefix = "/" + String(repeating: "a", count: 4000) + "/"
-        let suffixes = Array(repeating: "x", count: 20_000) // ~80 MiB expanded, tiny when deflated
-        let json = try JSONSerialization.data(withJSONObject: [
-            "v": CommandEnvelope.currentProtocolVersion,
-            "a": ["copyPath": ["_0": "posix"]],
-            "k": 0,
-            "d": prefix,
-            "s": suffixes,
-        ])
-        let deflated = try #require(CommandURL.deflate(json))
-        let url = URL(string: "rightclickentries://run?z=\(deflated.base64URLEncodedString())")!
-        #expect(throws: CommandURL.DecodeError.badPayload) {
-            try CommandURL.decode(url)
-        }
-    }
-
-    @Test func rejectsOversizedSelectionCountBeforeAllocating() throws {
-        // 250_001 tiny elements exceeds maxSelectionCount (250_000) while compressing to a few KB.
-        let suffixes = Array(repeating: "a", count: 250_001)
-        let json = try JSONSerialization.data(withJSONObject: [
-            "v": CommandEnvelope.currentProtocolVersion,
-            "a": ["copyPath": ["_0": "posix"]],
-            "k": 0,
-            "d": "/x/",
-            "s": suffixes,
-        ])
-        let deflated = try #require(CommandURL.deflate(json))
-        let url = URL(string: "rightclickentries://run?z=\(deflated.base64URLEncodedString())")!
-        #expect(throws: CommandURL.DecodeError.badPayload) {
-            try CommandURL.decode(url)
-        }
-    }
-
-    @Test func hostCapabilityDetectsDowngradeWithUnchangedConfig() throws {
-        let fixture = try Fixture()
-        let appURL = try fixture.folder("RightClickEntries.app")
-        let contents = try fixture.folder("RightClickEntries.app/Contents")
-        let plistURL = contents.appending(path: "Info.plist")
-
-        let modernPlist: [String: Any] = [
-            "CFBundleIdentifier": "com.sarvagnan.RightClickEntries",
-            CommandURL.hostCapabilityPlistKey: CommandEnvelope.currentProtocolVersion,
-        ]
-        try PropertyListSerialization.data(fromPropertyList: modernPlist, format: .xml, options: 0).write(to: plistURL)
-        #expect(CommandURL.hostSupportsCompressedCommands(at: appURL))
-
-        // Simulate downgrading the app bundle at the same path while MenuConfig.json stays untouched.
-        let legacyPlist: [String: Any] = [
-            "CFBundleIdentifier": "com.sarvagnan.RightClickEntries",
-        ]
-        try PropertyListSerialization.data(fromPropertyList: legacyPlist, format: .xml, options: 0).write(to: plistURL)
-        #expect(!CommandURL.hostSupportsCompressedCommands(at: appURL))
-        #expect(!CommandURL.hostSupportsCompressedCommands(at: nil))
-    }
-
-    @Test func rejectsExcessiveQueryFieldCount() throws {
-        let envelope = CommandEnvelope(action: .copyPath(.posix), menuKind: .items, selection: ["/a/b.txt"], folder: "/a")
-        let validURL = try CommandURL.encode(envelope, compressed: false)
-        let payloadParam = try #require(validURL.query(percentEncoded: true))
-
-        // 63 extra fields + 1 valid payload field = 64 total fields -> accepted.
-        let allowedQuery = (Array(repeating: "x=1", count: 63) + [payloadParam]).joined(separator: "&")
-        let allowedURL = URL(string: "rightclickentries://run?\(allowedQuery)")!
-        #expect(try CommandURL.decode(allowedURL) == envelope)
-
-        // 64 extra fields + 1 valid payload field = 65 total fields -> rejected before decoding.
-        let rejectedQuery = (Array(repeating: "x=1", count: 64) + [payloadParam]).joined(separator: "&")
-        let rejectedURL = URL(string: "rightclickentries://run?\(rejectedQuery)")!
-        #expect(throws: CommandURL.DecodeError.badPayload) {
-            try CommandURL.decode(rejectedURL)
+    /// Any web page can open the scheme, so these must fail before the decoder allocates per item.
+    @Test func rejectsHostileURLsCheaply() throws {
+        func payload(_ json: String) -> String { Data(json.utf8).base64URLEncodedString() }
+        let tooMany = #"{"protocolVersion":5,"action":{"rename":{}},"menuKind":0,"selection":["# + String(repeating: #"1,"#, count: 300_000) + "1]}"
+        let tooLong = String(repeating: "A", count: CommandURL.maxURLLength)
+        let ampersands = String(repeating: "&", count: 1_000_000)
+        for string in ["rightclickentries://run?p=\(payload(tooMany))",
+                       "rightclickentries://run?p=\(tooLong)",
+                       "rightclickentries://run?\(ampersands)p=e30",
+                       "rightclickentries://run?x=1&p=e30"] {
+            let url = try #require(URL(string: string))
+            #expect(throws: CommandURL.DecodeError.badPayload) { try CommandURL.decode(url) }
         }
     }
 }
