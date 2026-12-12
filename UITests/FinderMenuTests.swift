@@ -17,6 +17,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
     let host = XCUIApplication(bundleIdentifier: hostID)
 
+    var isAppStore: Bool { ProcessInfo.processInfo.environment["FT_EDITION"] == "appstore" }
+
     override func setUp() async throws {
         continueAfterFailure = false
         finder.activate()
@@ -51,6 +53,48 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         XCTAssertTrue(hostIsRunning, "The click should have launched the host app")
         // A launch from Finder shouldn’t open the Setup window, so the host stays menu-bar-only.
         XCTAssertEqual(hostActivationPolicy, .accessory)
+    }
+
+    /// The App Store edition asks for a folder the first time a command works in it, and not
+    /// again: the fixtures, the external volume, then the home folder from Setup. The tests
+    /// after this one rely on that access, as someone's second use of a command would.
+    func test01b_appStoreAsksForEachPlaceOnce() throws {
+        try XCTSkipUnless(isAppStore, "The Developer ID edition isn't sandboxed")
+        let allow = host.buttons["Allow Access"].firstMatch
+        func checksums(of name: String, in folder: String) {
+            let window = openFolder(folder)
+            let file = item(named: name, in: window)
+            file.click()
+            file.rightClick()
+            choose("Checksums…")
+        }
+        for (name, folder) in [("abc.txt", Self.fixtures), ("external.txt", Self.externalVolume)] {
+            let title = "Checksums: \(name)"
+            // Turned down: the command doesn't run.
+            checksums(of: name, in: folder)
+            XCTAssertTrue(allow.waitForExistence(timeout: 10), "Nothing asked for \(folder)")
+            host.buttons["Cancel"].firstMatch.click()
+            XCTAssertTrue(allow.waitForNonExistence(timeout: 5), "The access panel stayed open")
+            XCTAssertFalse(host.windows[title].exists, "The command ran without access")
+            // Allowed: it runs, and the next time nothing asks.
+            checksums(of: name, in: folder)
+            allowFolderAccessIfAsked(to: URL(filePath: folder).lastPathComponent)
+            hostWindow(title).typeKey("w", modifierFlags: .command)
+            checksums(of: name, in: folder)
+            hostWindow(title).typeKey("w", modifierFlags: .command)
+            XCTAssertFalse(allow.exists, "It asked for \(folder) again")
+        }
+
+        let main = openMain("setup")
+        let granted = main.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'can work in your home folder'")).firstMatch
+        XCTAssertFalse(granted.exists, "Nothing has allowed the home folder yet")
+        screenshot(main, "Setup without home access")
+        clickAllowAccess(in: main)
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "Setup didn’t ask for the home folder")
+        screenshot(host, "Home folder panel")
+        allow.click()
+        XCTAssertTrue(granted.waitForExistence(timeout: 10), "Setup doesn’t show the home folder as allowed")
+        main.typeKey("w", modifierFlags: .command)
     }
 
     func test02_containerMenuCopiesTheFolder() throws {
@@ -138,7 +182,6 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     /// edition should be listed and none should report a problem. It uses the running app;
     /// relaunching it makes Finder reload the extension, which sometimes takes minutes to come back.
     func test11_systemSetupReportsHealthyInstall() throws {
-        let isAppStore = ProcessInfo.processInfo.environment["FT_EDITION"] == "appstore"
         let window = openMain("setup")
         let shared = ["Finder extension enabled", "App and extension from the same build", "Finder menu saved", "Monitored volumes"]
         // The GitHub edition isn't sandboxed, so it checks which copy pluginkit loads and Full
@@ -154,10 +197,8 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
         for title in isAppStore ? developerIDOnly : appStoreOnly {
             XCTAssertFalse(row(title).exists, "The \(isAppStore ? "App Store" : "GitHub") edition shouldn't check \(title)")
         }
-        // The VM never allows the App Store edition's home folder: the fixtures are in
-        // /Users/Shared, allowed folder by folder as the tests ask.
-        let problem = isAppStore ? "label BEGINSWITH 'Problem' AND NOT (label CONTAINS 'Access to your files')" : "label BEGINSWITH 'Problem'"
-        let problems = window.descendants(matching: .any).matching(NSPredicate(format: problem))
+        // In the App Store edition, test01b allowed the home folder.
+        let problems = window.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Problem'"))
         if problems.count > 0 { attach(window.debugDescription, named: "setup tree") }
         XCTAssertEqual(problems.count, 0, "A Setup check failed on a clean install")
         let screenshot = XCTAttachment(screenshot: window.screenshot())
@@ -487,6 +528,7 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     }
 
     func test22_compareFilesInFileMerge() throws {
+        try XCTSkipIf(isAppStore, "The sandbox can't start compare tools")
         let window = openFolder(Self.fixtures)
         item(named: "alpha.txt", in: window).click()
         XCUIElement.perform(withKeyModifiers: .command) { item(named: "abc.txt", in: window).click() }
@@ -505,8 +547,26 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
 
     // MARK: Phase 4
 
+    /// The App Store edition can't ask for an administrator: a root-owned file says so up
+    /// front, and Apply stays off.
+    func test85b_appStoreSaysItCannotAskForAnAdministrator() throws {
+        try XCTSkipUnless(isAppStore, "The Developer ID edition asks for an administrator")
+        let window = openFolder(Self.fixtures)
+        let file = item(named: "root-owned.txt", in: window)
+        file.click()
+        file.rightClick()
+        choose("Permissions…")
+        let perms = hostWindow("Permissions: root-owned.txt")
+        let reason = perms.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", "can’t ask for", "can’t ask for")).firstMatch
+        XCTAssertTrue(reason.waitForExistence(timeout: 10), "Nothing explains why it can’t be changed")
+        XCTAssertFalse(perms.buttons["permissions-apply"].isEnabled)
+        screenshot(perms, "Permissions without an administrator")
+        perms.typeKey(.escape, modifierFlags: [])
+    }
+
     /// A root-owned file: Apply goes through the administrator prompt (the VM’s admin/admin).
     func test85_permissionsAsAdministrator() throws {
+        try XCTSkipIf(isAppStore, "App Store apps can't ask for an administrator")
         try XCTSkipIf(ProcessInfo.processInfo.environment["FT_NO_SYSTEM_PROMPTS"] == "1",
                       "This test answers the system administrator prompt")
         let window = openFolder(Self.fixtures)
@@ -815,7 +875,6 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     }
 
     func test96_setupTreatsFullDiskAccessAsOptional() throws {
-        let isAppStore = ProcessInfo.processInfo.environment["FT_EDITION"] == "appstore"
         if !isAppStore {
             host.launchArguments = ["-RightClickEntries.openSection", "setup"]
             host.launchEnvironment["RIGHTCLICKENTRIES_TEST_NO_FULL_DISK_ACCESS"] = "1"
@@ -844,9 +903,11 @@ final class FinderMenuTests: XCTestCase, FinderDriving {
     func test92_menuBarCommands() throws {
         let main = openMain("setup")
         let bar = host.menuBars.firstMatch
-        for title in ["File", "Edit", "View", "Finder Selection", "Rule", "Window", "Help"] {
+        for title in ["File", "Edit", "View", "Rule", "Window", "Help"] {
             XCTAssertTrue(bar.menuBarItems[title].exists, "No \(title) menu")
         }
+        // It reads Finder's selection with Apple Events, which the sandbox doesn't allow.
+        XCTAssertEqual(bar.menuBarItems["Finder Selection"].exists, !isAppStore)
         bar.menuBarItems["File"].click()
         host.menuItems["New Rule"].click()
         XCTAssertTrue(main.staticTexts["New Rule"].waitForExistence(timeout: 5), "File ▸ New Rule didn’t add a rule")

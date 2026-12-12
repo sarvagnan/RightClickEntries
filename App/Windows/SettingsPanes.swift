@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// The New File templates, as a grid of file icons: each file is one item in Finder’s
 /// New File menu, named after the file.
 struct TemplatesPane: View {
-    /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
+    /// Names the editor in "Open in …".
     @AppStorage(Editing.editorKey) private var editorPath = ""
     private struct PendingTemplate: Identifiable {
         struct ID: Hashable {
@@ -309,7 +309,7 @@ struct TemplatesPane: View {
             selectionRevision += 1
             if selection == nil { selection = name } else if added.contains(name) { added.remove(name) } else if selection != name { added.insert(name) }
         }
-        .accessibilityAction(named: "Open in \(Editing.editorName)") { Editing.open(url) }
+        .accessibilityAction(named: "Open in \(Editing.name(ofEditor: editorPath))") { Editing.open(url) }
         .accessibilityAction(named: "Rename") { startRename(name) }
         .accessibilityAction(named: "Duplicate") { duplicate(name) }
         .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -318,7 +318,7 @@ struct TemplatesPane: View {
             // On a template in a multiple selection, the commands that can act on several do.
             let group = selected && selectedNames.count > 1 ? selectedNames : [name]
             if group.count == 1 {
-                Button("Open in \(Editing.editorName)") { Editing.open(url) }
+                Button("Open in \(Editing.name(ofEditor: editorPath))") { Editing.open(url) }
                 Button("Rename…") { startRename(name) }
                 Button("Duplicate") { duplicate(name) }
             }

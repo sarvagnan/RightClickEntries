@@ -34,7 +34,8 @@ if [ -n "${RCE_APP_GROUP:-}" ]; then
     rm -rf "$framework"
     # Sparkle was the only embedded framework.
     rmdir "$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH" 2>/dev/null || true
-    for key in SUFeedURL SUPublicEDKey SUEnableSystemProfiling; do
+    # It sends no Apple Events, so it has nothing to explain in a permission question either.
+    for key in SUFeedURL SUPublicEDKey SUEnableSystemProfiling NSAppleEventsUsageDescription; do
         /usr/libexec/PlistBuddy -c "Delete :$key" "$info" 2>/dev/null || true
     done
     # The proof: nothing of Sparkle's is left in the bundle, the binary loads no Sparkle, and

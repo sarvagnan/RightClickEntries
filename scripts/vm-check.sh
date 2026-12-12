@@ -45,9 +45,14 @@ case "$config" in Debug) derived=build.noindex/vm-derived ;; Release) derived=bu
 scheme=RightClickEntries
 signing=(CODE_SIGN_IDENTITY=-)
 # RIGHTCLICKENTRIES_EDITION=appstore tests the sandboxed App Store edition. Its App Group needs
-# a team signature, so it's signed with Apple Development rather than ad hoc. Its other Finder
-# checks would stop at the folder-access panel, so only the script checks run by default.
+# a team signature, so it's signed with Apple Development rather than ad hoc. The script checks run
+# by default, because they need a Mac where the home folder hasn't been allowed yet. The others
+# allow it first (test01b), in a run of their own:
+#   RIGHTCLICKENTRIES_EDITION=appstore RIGHTCLICKENTRIES_ONLY=FinderMenuTests,WindowCloseTests,UpdateTests
 edition="${RIGHTCLICKENTRIES_EDITION:-developerid}"
+# RIGHTCLICKENTRIES_LISTING=1 takes only the App Store listing's screenshots (UITests/ListingTests.swift).
+listing="${RIGHTCLICKENTRIES_LISTING:-0}"
+[ "$listing" != 1 ] || RIGHTCLICKENTRIES_ONLY=ListingTests
 case "$edition" in
     developerid) ;;
     appstore)
@@ -122,6 +127,7 @@ scripts/forget-builds.sh build.noindex || true
 # their results are in diagnostics/measure.txt.
 [ -z "${RIGHTCLICKENTRIES_PERF:-}" ] || touch "$run/perf"
 [ "${RIGHTCLICKENTRIES_APPEARANCE:-light}" != dark ] || touch "$run/dark"
+[ "$listing" != 1 ] || touch "$run/listing"
 # As a tar: the guest can't read symlinks through the shared folder, and Sparkle.framework's
 # Resources, Versions/Current and the rest would be missing there.
 tar -C "$derived/Build/Products" -cf "$run/products.tar" .
@@ -145,6 +151,8 @@ done
 echo "Starting a throwaway copy of ${vm}…"
 clone="findertools-run-$run_id"
 tart clone "$vm" "$clone"
+# 2880 × 1800 pixels, a size App Store Connect takes.
+[ "$listing" != 1 ] || tart set "$clone" --display 1440x900
 developer="$(xcode-select -p)"
 tart run --no-graphics --no-audio --no-clipboard --dir="run:$run" --dir="repo:$repo:ro" \
     --dir="xcode:${developer%/Contents/Developer}:ro" "$clone" > "$out/vm.log" 2>&1 &

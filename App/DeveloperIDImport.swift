@@ -71,8 +71,8 @@ enum DeveloperIDImport {
         let available = await Task.detached(priority: .userInitiated) { isAvailable }.value
         guard available else { return }
         let alert = NSAlert()
-        alert.messageText = "Bring over your settings from the GitHub version?"
-        alert.informativeText = "RightClickEntries found the Finder menu, templates and settings of the version from GitHub. Bringing them over replaces the ones here and reopens RightClickEntries. Scripts stay where they are: add them to the Scripts folder again."
+        alert.messageText = "Bring over your settings from your other copy of RightClickEntries?"
+        alert.informativeText = "RightClickEntries found the Finder menu, templates and settings of a copy you used before. Bringing them over replaces the ones here and reopens RightClickEntries. Scripts stay where they are: add them to the Scripts folder again."
         alert.addButton(withTitle: "Bring Over and Reopen")
         alert.addButton(withTitle: "Keep These")
         let response: NSApplication.ModalResponse

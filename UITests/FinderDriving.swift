@@ -86,6 +86,18 @@ extension FinderDriving {
         XCTAssertFalse(message.exists, "The panel asking for \(folder) stayed open")
     }
 
+    /// Clicks Setup's button that asks for the home folder (App Store edition).
+    func clickAllowAccess(in main: XCUIElement) {
+        let row = main.buttons.matching(NSPredicate(format: "label CONTAINS 'Allow'")).firstMatch
+        if !row.waitForExistence(timeout: 5) {
+            attach(main.debugDescription, named: "setup tree")
+            XCTFail("Setup has no button to allow the home folder")
+        }
+        // The row is one element for VoiceOver, so its center is the text; the button is in its
+        // top-right corner.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0)).withOffset(CGVector(dx: -50, dy: 13)).click()
+    }
+
     func hostWindow(_ title: String) -> XCUIElement {
         let window = host.windows[title]
         if !window.waitForExistence(timeout: 15) {

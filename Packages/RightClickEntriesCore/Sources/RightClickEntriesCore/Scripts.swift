@@ -507,7 +507,7 @@ public enum UserScriptRunner {
         var text = error.localizedDescription
         if [.shell, .python].contains(script.kind),
            !FileManager.default.isExecutableFile(atPath: script.url.path(percentEncoded: false)) {
-            text += "\nThe App Store edition runs the script file directly, so it needs a #! line (like #!/bin/bash) and execute permission. In Terminal: chmod +x \(PathFormat.shellEscaped(script.url.path(percentEncoded: false)))"
+            text += "\nmacOS runs the script file directly, so it needs a #! line (like #!/bin/bash) and execute permission. In Terminal: chmod +x \(PathFormat.shellEscaped(script.url.path(percentEncoded: false)))"
         }
         return text + "\n"
     }
@@ -517,7 +517,7 @@ public enum UserScriptRunner {
         var errorDescription: String? { description }
     }
 
-    static let javaScriptAsText = "The App Store edition can’t run JavaScript saved as text. Open it in Script Editor and save it as a script (.scpt), or make it an executable file that starts with #!/usr/bin/osascript -l JavaScript."
+    static let javaScriptAsText = "RightClickEntries can’t run JavaScript saved as text. Open it in Script Editor and save it as a script (.scpt), or make it an executable file that starts with #!/usr/bin/osascript -l JavaScript."
 
     static func fourCharCode(_ string: String) -> UInt32 {
         string.utf8.reduce(0) { $0 << 8 | UInt32($1) }
