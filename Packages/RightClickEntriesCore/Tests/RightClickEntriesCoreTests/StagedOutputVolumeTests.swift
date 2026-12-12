@@ -84,12 +84,28 @@ import Testing
         // Detach before Fixture removes the mount point and deletes the disk image.
         defer {
             do {
-                try hdiutil(["detach", "-quiet", volume.path])
+                try hdiutil(["detach", volume.path])
             } catch {
-                #expect(throws: Never.self) { try hdiutil(["detach", "-quiet", "-force", volume.path]) }
+                #expect(throws: Never.self) { try hdiutil(["detach", "-force", volume.path]) }
             }
         }
+        // attach can return before the volume is in place (seen on GitHub's Macs). Until then,
+        // files written here would land in the folder underneath it.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while try !isMounted(volume) {
+            try #require(ContinuousClock.now < deadline, "The \(format) disk image never appeared at its mount point")
+            usleep(50_000)
+        }
         try run(volume)
+    }
+
+    /// A mounted volume is on a different device from the folder that holds its mount point.
+    private func isMounted(_ volume: URL) throws -> Bool {
+        var mountPoint = stat(), parent = stat()
+        guard stat(volume.path, &mountPoint) == 0, stat(volume.deletingLastPathComponent().path, &parent) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return mountPoint.st_dev != parent.st_dev
     }
 
     private func hdiutil(_ arguments: [String]) throws {
