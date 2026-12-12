@@ -523,7 +523,7 @@ struct ArchiveTests {
 }
 
 /// Installs the competing file as the name probe reports its earlier, empty state.
-private final class LateArchiveDestination: FileManager, @unchecked Sendable {
+private final class LateArchiveDestination: FileManager {
     private let output: URL
     private let contents: Data
 
