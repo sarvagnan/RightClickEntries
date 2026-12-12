@@ -95,6 +95,12 @@ extension FinderDriving {
         return window
     }
 
+    /// Whether VoiceOver would read `words` for this text. macOS puts a text's spoken wording in
+    /// either its label or its value.
+    func reads(_ element: XCUIElement, _ words: String) -> Bool {
+        element.label == words || element.value as? String == words
+    }
+
     func screenshot(_ element: XCUIElement, _ name: String) {
         let shot = XCTAttachment(screenshot: element.screenshot())
         shot.name = name
@@ -199,15 +205,29 @@ extension FinderDriving {
         // Enter at the parent's height. A diagonal move can cross another item
         // in the parent menu and close the submenu before the click.
         let target = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        target.withOffset(CGVector(dx: 0, dy: parent.frame.midY - item.frame.midY)).hover()
-        target.click()
+        for attempt in 1...4 {
+            target.withOffset(CGVector(dx: 0, dy: parent.frame.midY - item.frame.midY)).hover()
+            target.hover()
+            // On a busy Mac the submenu can close as the pointer enters it, and the click would
+            // land on whatever is behind. macOS still reports a closed submenu's frame, so check
+            // that the item is highlighted, and open the submenu again if it isn't.
+            let highlighted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: item)
+            if XCTWaiter.wait(for: [highlighted], timeout: 2) == .completed {
+                if attempt > 1 { NSLog("Submenu item highlighted on attempt %d", attempt) }
+                target.click()
+                return
+            }
+            parent.hover()
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTFail("The submenu closed each time the pointer moved to \(item)")
     }
 
     private func waitForMenuItemFrame(_ item: XCUIElement) -> Bool {
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             MainActor.assumeIsolated { item.exists && !item.frame.isEmpty }
         }, object: nil)
-        return XCTWaiter.wait(for: [visible], timeout: 3) == .completed
+        return XCTWaiter.wait(for: [visible], timeout: 6) == .completed
     }
 
     func waitUntilHittable(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
