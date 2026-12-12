@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import RightClickEntriesCore
 
-/// exFAT and FAT can't rename exclusively (`renamex_np` fails with `ENOTSUP`), so these run on
-/// real disk images of each.
+/// exFAT can't rename exclusively (`renamex_np` fails with `ENOTSUP`), and FAT can't on every
+/// macOS version, so these run on real disk images of each.
 @Suite(.serialized) struct StagedOutputVolumeTests {
     enum Check: CaseIterable { case publish, compress, rename }
 
@@ -14,7 +14,7 @@ import Testing
             switch check {
             case .publish: try checkPublish(on: volume)
             case .compress: try checkCompress(on: volume)
-            case .rename: try checkRename(on: volume)
+            case .rename: try checkRename(on: volume, format: format)
             }
         }
     }
@@ -43,14 +43,24 @@ import Testing
     }
 
     /// Batch Rename, its undo and redo, and refusing to replace an item.
-    private func checkRename(on volume: URL) throws {
+    private func checkRename(on volume: URL, format: String) throws {
         let a = volume.appending(path: "a.txt"), b = volume.appending(path: "b.txt")
         try write("A", to: a)
         try write("B", to: b)
-        // Make sure this volume takes the fallback.
-        let status = renamex_np(a.path, volume.appending(path: "probe").path, UInt32(RENAME_EXCL))
+        // Make sure the fallback is tested: always on exFAT, and on FAT unless macOS says that
+        // volume can rename exclusively.
+        let probe = volume.appending(path: "probe")
+        try write("probe", to: probe)
+        let status = renamex_np(probe.path, volume.appending(path: "renamed probe").path, UInt32(RENAME_EXCL))
         let code = errno
-        #expect(status == -1 && code == ENOTSUP)
+        let isSupported = try volume.resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]).volumeSupportsExclusiveRenaming
+        let details = "\(format): rename returned \(status), errno \(code); volume says supported: \(String(describing: isSupported))"
+        if format != "ExFAT", status == 0 {
+            print(details)
+            #expect(isSupported == true, "\(details)")
+        } else {
+            #expect(status == -1 && code == ENOTSUP, "\(details)")
+        }
 
         let plan = RenamePlan(items: [
             .init(id: 0, source: a, newName: "b.txt"),
@@ -99,13 +109,11 @@ import Testing
         try run(volume)
     }
 
-    /// A mounted volume is on a different device from the folder that holds its mount point.
     private func isMounted(_ volume: URL) throws -> Bool {
-        var mountPoint = stat(), parent = stat()
-        guard stat(volume.path, &mountPoint) == 0, stat(volume.deletingLastPathComponent().path, &parent) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        return mountPoint.st_dev != parent.st_dev
+        var info = statfs()
+        guard statfs(volume.path, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let type = withUnsafeBytes(of: &info.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return ["exfat", "msdos"].contains(type)
     }
 
     private func hdiutil(_ arguments: [String]) throws {

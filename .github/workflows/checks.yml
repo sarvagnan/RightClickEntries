@@ -36,10 +36,13 @@ jobs:
         run: scripts/lint.sh
 
       - name: Package tests
+        if: ${{ !cancelled() }}
         working-directory: Packages/RightClickEntriesCore
         run: swift test
 
+      # The builds run even if lint or the tests fail, so one run reports everything.
       - name: Install XcodeGen
+        if: ${{ !cancelled() }}
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
@@ -48,6 +51,7 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Build both editions
+        if: ${{ !cancelled() }}
         run: scripts/build-check.sh
 
       - name: Keep the build logs
