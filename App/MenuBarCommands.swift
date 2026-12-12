@@ -261,7 +261,7 @@ private struct ScriptOptionCommands: View {
 /// File: new items, the selected script or template, and the folders.
 private struct FileMenuItems: View {
     let app: AppModel
-    /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
+    /// Names the editor in "Open in …".
     @AppStorage(Editing.editorKey) private var editorPath = ""
     /// A script or template is selected in its own section.
     private var hasFileSelection: Bool {
@@ -289,7 +289,7 @@ private struct FileMenuItems: View {
         Button("Add Template Files…") { app.request(.addTemplates, in: .templates) }
             .keyboardShortcut("n", modifiers: [.command, .option])
         Divider()
-        Button("Open in \(Editing.editorName)") { fileRequest(.editSelected) }
+        Button("Open in \(Editing.name(ofEditor: editorPath))") { fileRequest(.editSelected) }
             .keyboardShortcut("o")
             .disabled(!hasFileSelection)
         Button("Show in Finder") { fileRequest(.revealSelected) }

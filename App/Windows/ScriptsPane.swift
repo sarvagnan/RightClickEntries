@@ -10,18 +10,23 @@ enum Editing {
     nonisolated static let editorKey = "scriptEditorPath"
 
     /// The chosen editor, or TextEdit when none is set or it's gone.
-    @MainActor static var editorURL: URL { editor.url }
+    @MainActor static var editorURL: URL { editor(at: chosenPath).url }
 
-    /// Its name, for "Open in …" buttons and menu items.
-    @MainActor static var editorName: String { editor.name }
+    /// Its name, for messages. Views use `name(ofEditor:)`.
+    @MainActor static var editorName: String { name(ofEditor: chosenPath) }
+
+    /// The name for "Open in …" buttons and menu items. A view passes its own
+    /// `@AppStorage(editorKey)` value: SwiftUI redraws a view only for settings its body reads.
+    @MainActor static func name(ofEditor path: String) -> String { editor(at: path).name }
+
+    private static var chosenPath: String { UserDefaults.standard.string(forKey: editorKey) ?? "" }
 
     /// Looked up once per choice of editor: these are read while drawing (template tiles, the
     /// script editor, menus), and the lookup asks the file system and Launch Services. Checked
     /// again before opening a file, in case the app was removed.
     @MainActor private static var cached: (path: String, url: URL, name: String)?
 
-    @MainActor private static var editor: (url: URL, name: String) {
-        let path = UserDefaults.standard.string(forKey: editorKey) ?? ""
+    @MainActor private static func editor(at path: String) -> (url: URL, name: String) {
         if let cached, cached.path == path { return (cached.url, cached.name) }
         let url = !path.isEmpty && FileManager.default.fileExists(atPath: path)
             ? URL(filePath: path) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")!
@@ -339,7 +344,7 @@ final class ScriptOptions {
 /// Lists the scripts in the Scripts folder and edits each one’s options (its `.json` file).
 struct ScriptsPane: View {
     @State private var choosingSymbol = false
-    /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
+    /// Names the editor in "Open in …".
     @AppStorage(Editing.editorKey) private var editorPath = ""
     let app: AppModel
     @Environment(\.undoManager) private var undoManager
@@ -393,7 +398,7 @@ struct ScriptsPane: View {
             // Double-click opens the script in the editor, as Return does.
             .contextMenu(forSelectionType: URL.self) { urls in
                 if let url = urls.first, let script = scripts.first(where: { $0.url == url }) {
-                    Button("Open in \(Editing.editorName)") { Editing.open(script.url) }
+                    Button("Open in \(Editing.name(ofEditor: editorPath))") { Editing.open(script.url) }
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
                     Divider()
                     Button("Move to Trash") { trash(script) }
@@ -652,7 +657,7 @@ struct ScriptEditor: View {
     private enum Field { case title, extensions }
 
     static let defaultSymbol = "chevron.left.forwardslash.chevron.right"
-    /// Redraws "Open in …" when Settings changes the editor (Editing reads it directly).
+    /// Names the editor in "Open in …".
     @AppStorage(Editing.editorKey) private var editorPath = ""
 
     let app: AppModel
@@ -812,7 +817,7 @@ struct ScriptEditor: View {
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            Button("Open in \(Editing.editorName)") { edit() }
+            Button("Open in \(Editing.name(ofEditor: editorPath))") { edit() }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([script.url]) }
         }
     }
